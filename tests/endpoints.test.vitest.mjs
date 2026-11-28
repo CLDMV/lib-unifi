@@ -36,6 +36,22 @@ describe("endpoint table", () => {
 		expect(() => resolveEndpoint("network", "legacy", "no_such_key", {})).toThrow(/no_such_key/);
 	});
 
+	test("substituted {site}/{id} values are encoded and refuse empty, . and .. (review S-B)", () => {
+		expect(resolveEndpoint("network", "unifi_os_v2", "radius_delete", { site: "default", id: "abc?x=1#" })).toBe(
+			"v2/api/site/default/radius/users/abc%3Fx%3D1%23"
+		);
+		expect(resolveEndpoint("network", "legacy", "client_update", { site: "default", id: "../../rest/networkconf/abc" })).toBe(
+			"api/s/default/rest/user/..%2F..%2Frest%2Fnetworkconf%2Fabc"
+		);
+		for (const bad of [null, "", ".", "..", " "]) {
+			expect(() => resolveEndpoint("network", "unifi_os_v2", "radius_delete", { site: "default", id: bad }), String(bad)).toThrow(
+				/VALIDATION_ID_REQUIRED/
+			);
+		}
+		// An absent slot still stays in place (the resolver's documented behaviour).
+		expect(resolveEndpoint("network", "legacy", "device_detail", { site: "default" })).toBe("api/s/default/stat/device/{id}");
+	});
+
 	test("the merged table keeps unifi-cli's legacy rows as written", () => {
 		expect(endpoints.network.legacy).toMatchObject({
 			sites_list: "api/stat/sites",

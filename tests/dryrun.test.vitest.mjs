@@ -155,3 +155,34 @@ describe("every write leaf: dryRun sends nothing", () => {
 		}
 	);
 });
+
+describe("path safety of the {id}/{site} substitutions (review S-B)", () => {
+	test("a traversal or query-injection id stays inside its one path segment", async () => {
+		const fetch = mockFetch(legacyRoutes());
+		const unifi = await createUnifi({
+			baseUrl: CONTROLLER,
+			fetch,
+			credentials: { legacy: { username: "digby", password: "doc-password" } }
+		});
+		const traversal = await unifi.radius.users.delete("../../rest/networkconf/abc", { dryRun: true });
+		expect(new URL(traversal.request.url).pathname).toBe(
+			"/proxy/network/v2/api/site/default/radius/users/..%2F..%2Frest%2Fnetworkconf%2Fabc"
+		);
+		const injection = await unifi.radius.users.delete("abc?x=1#", { dryRun: true });
+		const url = new URL(injection.request.url);
+		expect(url.search).toBe("");
+		expect(url.pathname).toBe("/proxy/network/v2/api/site/default/radius/users/abc%3Fx%3D1%23");
+		await unifi.slothlet.shutdown();
+	});
+
+	test("an official id of . or .. is refused before anything is sent", async () => {
+		const fetch = mockFetch(officialRoutes());
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: { apiKey: "doc-api-key" } });
+		await unifi.capabilities();
+		const before = fetch.calls.length;
+		await expect(unifi.firewall.policies.delete("..", { dryRun: true })).rejects.toMatchObject({ code: "VALIDATION_ID_REQUIRED" });
+		await expect(unifi.firewall.policies.delete(".", { dryRun: true })).rejects.toMatchObject({ code: "VALIDATION_ID_REQUIRED" });
+		expect(fetch.calls.length).toBe(before);
+		await unifi.slothlet.shutdown();
+	});
+});

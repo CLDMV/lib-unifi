@@ -100,7 +100,9 @@ export async function requireLegacy(capability, report) {
 /**
  * The official path for a site-scoped collection, path-escaped —
  * `/sites/{siteId}/<relative>`, the shape every site-scoped Integration API
- * endpoint carries.
+ * endpoint carries. A substitution that is empty, `.`, `..` or carries a `/`
+ * is refused (review S-B): an unrefused `..` normalizes onto the parent
+ * collection.
  * @param {string} siteId
  * @param {string} relative e.g. "firewall/policies" or "firewall/policies/{id}"
  * @param {Record<string,string>} [vars] {id} substitutions
@@ -111,7 +113,14 @@ function siteScopedPath(siteId, relative, vars = {}) {
 		if (/^\{.+\}$/.test(segment)) {
 			const key = segment.slice(1, -1);
 			const substituted = vars[key];
-			if (substituted === undefined || substituted === null || String(substituted).includes("/")) {
+			if (
+				substituted === undefined ||
+				substituted === null ||
+				String(substituted).trim() === "" ||
+				String(substituted) === "." ||
+				String(substituted) === ".." ||
+				String(substituted).includes("/")
+			) {
 				throw new ValidationError("VALIDATION_ID_REQUIRED", `the ${key} path segment is required`);
 			}
 			return encodeURIComponent(String(substituted));

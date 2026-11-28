@@ -13,6 +13,8 @@
  *
  */
 
+import { ValidationError } from "./errors.mjs";
+
 /**
  * @fileoverview The legacy endpoint template table, merged from unifi-cli's
  * two copies (`lib/api/map/map.mjs` and the older standalone
@@ -28,7 +30,10 @@
  * explicitly, and the probe reads it from the version table it classified.
  *
  * Paths are relative to the site's `host_url + apiPrefix` and carry `{site}` /
- * `{id}` substitution, exactly like unifi-cli's `get()`.
+ * `{id}` substitution, exactly like unifi-cli's `get()` — except that every
+ * substituted value is URL-encoded and an empty, `.` or `..` value is refused
+ * (review S-B): an unencoded id could carry `../` traversal or a query string
+ * onto a neighbouring path.
  */
 
 /** Endpoint types, as unifi-cli's detection names them. */
@@ -150,5 +155,16 @@ export function resolveEndpoint(apiEndPointType, apiEndPointVersion, key, vars =
 			`Endpoint not found for type (${apiEndPointType}) on any version (${Object.keys(typeTable ?? {}).join(", ")}) for key "${key}"`
 		);
 	}
-	return template.replace(/\{(\w+)\}/g, (_, name) => (vars[name] !== undefined ? vars[name] : `{${name}}`));
+	return template.replace(/\{(\w+)\}/g, (_, name) => {
+		const value = vars[name];
+		// An absent slot stays in place (the resolver's documented behaviour);
+		// an EXPLICITLY empty, `.` or `..` value is refused (review S-B).
+		if (value === undefined) return `{${name}}`;
+		if (value === null || String(value).trim() === "" || String(value) === "." || String(value) === "..") {
+			throw new ValidationError("VALIDATION_ID_REQUIRED", `the {${name}} path segment refuses ${JSON.stringify(String(value))}`);
+		}
+		// Encoded, so a traversal ("../..") or a query injection ("abc?x=1#") stays
+		// inside the one path segment it was given for.
+		return encodeURIComponent(String(value));
+	});
 }
