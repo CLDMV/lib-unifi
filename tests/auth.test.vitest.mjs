@@ -166,8 +166,9 @@ describe("legacy login", () => {
 		const login = fetch.calls.find((call) => call.pathname === "/api/auth/login");
 		expect(new URL(login.url).host).toBe("192.0.2.1:10443");
 		// And the session's reads carry the custom port too (the session origin
-		// is the origin the OS login succeeded on).
-		const sysinfo = fetch.calls.find((call) => call.pathname === "/api/s/default/stat/sysinfo");
+		// is the origin the OS login succeeded on; the UniFi OS prefix is the
+		// library's own /proxy/network/).
+		const sysinfo = fetch.calls.find((call) => call.pathname.endsWith("/stat/sysinfo"));
 		expect(new URL(sysinfo.url).host).toBe("192.0.2.1:10443");
 		await unifi.slothlet.shutdown();
 	});

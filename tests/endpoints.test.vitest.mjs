@@ -43,9 +43,13 @@ describe("endpoint table", () => {
 			"api/s/default/rest/user/..%2F..%2Frest%2Fnetworkconf%2Fabc"
 		);
 		for (const bad of [null, "", ".", "..", " "]) {
-			expect(() => resolveEndpoint("network", "unifi_os_v2", "radius_delete", { site: "default", id: bad }), String(bad)).toThrow(
-				/VALIDATION_ID_REQUIRED/
-			);
+			let thrown = null;
+			try {
+				resolveEndpoint("network", "unifi_os_v2", "radius_delete", { site: "default", id: bad });
+			} catch (err) {
+				thrown = err;
+			}
+			expect(thrown?.code, String(bad)).toBe("VALIDATION_ID_REQUIRED");
 		}
 		// An absent slot still stays in place (the resolver's documented behaviour).
 		expect(resolveEndpoint("network", "legacy", "device_detail", { site: "default" })).toBe("api/s/default/stat/device/{id}");

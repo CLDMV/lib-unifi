@@ -223,7 +223,10 @@ describe("client and network normalization", () => {
 		).toMatchObject({
 			mac: "00:00:5e:00:53:08",
 			hostname: "dev",
-			network: "n1"
+			// Review S-D: the official row carries the id; the NAME arrives through
+			// the legacy-record enrichment.
+			network: null,
+			networkId: "n1"
 		});
 	});
 
