@@ -108,4 +108,41 @@ describe("the recorder's scrubber", () => {
 		const second = scrub({ mac: "aa:bb:cc:dd:ee:ff", ip: "10.0.14.22" }, scrubber);
 		expect(second).toEqual(first);
 	});
+
+	test("passphrase and psk keys are secrets", () => {
+		const out = scrub({ passphrase: "hunter2-psk", x_passphrase: "hunter2-psk", psk: "wifi-live-psk", wpaPsk: "wpa-live-psk" });
+		const rendered = JSON.stringify(out);
+		for (const secret of ["hunter2-psk", "wifi-live-psk", "wpa-live-psk"]) {
+			expect(rendered.includes(secret), secret).toBe(false);
+		}
+	});
+
+	test("IPv6 addresses map into 2001:db8::/32; MACs and times are not read as IPv6", () => {
+		const out = scrub({ wanIp6: "2001:db8:abcd::1", ipv6Addresses: ["2600:1700:aaaa::5"], nested: { ip6: "fe80::1" } });
+		for (const ip of [out.wanIp6, ...out.ipv6Addresses, out.nested.ip6]) {
+			expect(ip).toMatch(/^2001:db8:/);
+		}
+		expect(out.wanIp6).not.toBe("2001:db8:abcd::1");
+		const untouched = scrub({ mac: "aa:bb:cc:dd:ee:ff", when: "12:34:56" });
+		expect(untouched.mac).toMatch(/^00:00:5e:00:53:/);
+		expect(untouched.when).toBe("12:34:56");
+	});
+
+	test("numbers under code/id/secret keys are scrubbed; other numbers are untouched", () => {
+		const out = scrub({ code: 4861409510, voucher_code: 12345, secret: 999, count: 3, ratio: 1.5, portIdx: 1 });
+		expect(out.code).not.toBe(4861409510);
+		expect(out.voucher_code).not.toBe(12345);
+		expect(out.secret).not.toBe(999);
+		expect(out.count).toBe(3);
+		expect(out.ratio).toBe(1.5);
+		expect(out.portIdx).toBe(1);
+	});
+
+	test("only RFC 2606 names survive the domain pass", () => {
+		const out = scrub({ target: "cldmv.net", fqdn: "nas.acme.com", keep: "docs.example.com", also: "example.org" });
+		expect(out.target).not.toContain("cldmv.net");
+		expect(out.fqdn).not.toContain("acme.com");
+		expect(out.keep).toBe("docs.example.com");
+		expect(out.also).toBe("example.org");
+	});
 });
