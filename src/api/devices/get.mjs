@@ -22,8 +22,10 @@ import { legacyRequest, envelopeData } from "../../lib/transport/request.mjs";
  * @fileoverview `devices.get(id)` — one device's full row: the Integration
  * API's adopted-device detail (interfaces, ports with PoE state, radios,
  * uplink) on the official path, the legacy `stat/device/{id}` row on the
- * legacy path. The id is the controller's own id (the Integration API's `id`,
- * the legacy row's `_id`).
+ * legacy path. The id is the controller's own id per path — the Integration
+ * API's UUID on the official path, the legacy row's 24-hex `_id` on the
+ * legacy path — and the detail shapes differ the same way `devices.list`'s
+ * rows do (review S-C): neither path's row is normalized onto the other's.
  *
  * @param {string} id the device id
  * @returns {Promise<object>} the device row as the serving path answers it

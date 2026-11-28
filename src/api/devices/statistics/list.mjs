@@ -20,7 +20,9 @@ import { legacyRead } from "../../../lib/crud.mjs";
  * legacy `stat/device` stat rows (cpu, mem, uptime, tx/rx rates, radio
  * stats). The official Integration API has no all-devices statistics listing
  * (it carries the per-device latest snapshot — `devices.statistics.latest`),
- * so this read is legacy-only.
+ * so this read is legacy-only. Note: it reads the SAME `stat/device` path as
+ * `devices.list` — unifi-cli parity; one row per device carries both the
+ * inventory and the stat shape (review N-C).
  *
  * @returns {Promise<object[]>} the rows as the legacy controller answers them
  * @throws {CapabilityError} when the legacy path is unavailable

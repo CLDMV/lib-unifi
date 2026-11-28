@@ -16,14 +16,14 @@ Numbers: **73 official operations — 72 implemented, 1 skipped** (the reasons a
 
 ## Networks / VLANs
 
-| official path                                            | lib-unifi leaf                             | status                                                                                                                      |
-| -------------------------------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| `GET /v1/sites/{siteId}/networks`                        | `networks.list`                            | done                                                                                                                        |
-| `POST /v1/sites/{siteId}/networks`                       | `networks.create`                          | done                                                                                                                        |
-| `GET /v1/sites/{siteId}/networks/{networkId}`            | `networks.list (detail fetch per network)` | done                                                                                                                        |
-| `PUT /v1/sites/{siteId}/networks/{networkId}`            | `networks.update`                          | done                                                                                                                        |
-| `DELETE /v1/sites/{siteId}/networks/{networkId}`         | `networks.delete`                          | done                                                                                                                        |
-| `GET /v1/sites/{siteId}/networks/{networkId}/references` | `—`                                        | **skipped** — a reference-count helper for UI prompts; no Digby consumer, and nothing else in the official surface needs it |
+| official path                                            | lib-unifi leaf    | status                                                                                                                      |
+| -------------------------------------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/sites/{siteId}/networks`                        | `networks.list`   | done                                                                                                                        |
+| `POST /v1/sites/{siteId}/networks`                       | `networks.create` | done                                                                                                                        |
+| `GET /v1/sites/{siteId}/networks/{networkId}`            | `networks.get`    | done                                                                                                                        |
+| `PUT /v1/sites/{siteId}/networks/{networkId}`            | `networks.update` | done                                                                                                                        |
+| `DELETE /v1/sites/{siteId}/networks/{networkId}`         | `networks.delete` | done                                                                                                                        |
+| `GET /v1/sites/{siteId}/networks/{networkId}/references` | `—`               | **skipped** — a reference-count helper for UI prompts; no Digby consumer, and nothing else in the official surface needs it |
 
 ## WLANs (wifi/broadcasts)
 
@@ -45,17 +45,17 @@ Numbers: **73 official operations — 72 implemented, 1 skipped** (the reasons a
 
 ## Devices (APs, switches, gateways)
 
-| official path                                                                   | lib-unifi leaf              | status                                   |
-| ------------------------------------------------------------------------------- | --------------------------- | ---------------------------------------- |
-| `GET /v1/sites/{siteId}/devices`                                                | `devices.list`              | done                                     |
-| `POST /v1/sites/{siteId}/devices`                                               | `devices.adopt`             | done                                     |
-| `GET /v1/sites/{siteId}/devices/{deviceId}`                                     | `devices.get`               | done                                     |
-| `DELETE /v1/sites/{siteId}/devices/{deviceId}`                                  | `devices.forget`            | done                                     |
-| `POST /v1/sites/{siteId}/devices/{deviceId}/actions`                            | `devices.action`            | **skipped** — the one documented action) |
-| `POST /v1/sites/{siteId}/devices/{deviceId}/interfaces/ports/{portIdx}/actions` | `devices.port.action`       | **skipped** — the one documented action) |
-| `GET /v1/sites/{siteId}/devices/{deviceId}/statistics/latest`                   | `devices.statistics.latest` | done                                     |
-| `GET /v1/sites/{siteId}/device-tags`                                            | `devices.tags.list`         | done                                     |
-| `GET /v1/pending-devices`                                                       | `devices.pending.list`      | done                                     |
+| official path                                                                   | lib-unifi leaf              | status                                                                                             |
+| ------------------------------------------------------------------------------- | --------------------------- | -------------------------------------------------------------------------------------------------- |
+| `GET /v1/sites/{siteId}/devices`                                                | `devices.list`              | done                                                                                               |
+| `POST /v1/sites/{siteId}/devices`                                               | `devices.adopt`             | done                                                                                               |
+| `GET /v1/sites/{siteId}/devices/{deviceId}`                                     | `devices.get`               | done                                                                                               |
+| `DELETE /v1/sites/{siteId}/devices/{deviceId}`                                  | `devices.forget`            | done                                                                                               |
+| `POST /v1/sites/{siteId}/devices/{deviceId}/actions`                            | `devices.action`            | done — RESTART / POWER_CYCLE (the two documented actions; anything else is refused before sending) |
+| `POST /v1/sites/{siteId}/devices/{deviceId}/interfaces/ports/{portIdx}/actions` | `devices.port.action`       | done — POWER_CYCLE on one port                                                                     |
+| `GET /v1/sites/{siteId}/devices/{deviceId}/statistics/latest`                   | `devices.statistics.latest` | done                                                                                               |
+| `GET /v1/sites/{siteId}/device-tags`                                            | `devices.tags.list`         | done                                                                                               |
+| `GET /v1/pending-devices`                                                       | `devices.pending.list`      | done                                                                                               |
 
 ## Firewall
 
@@ -159,13 +159,13 @@ Numbers: **73 official operations — 72 implemented, 1 skipped** (the reasons a
 | `api/s/{site}/stat/sysinfo (site_info, unifi_os_v1 row)`                      | `capabilities (legacy probe)`                                            | done                                                                                                |
 | `api/s/{site}/stat/device (device_list)`                                      | `devices.list`                                                           | done                                                                                                |
 | `api/s/{site}/stat/device/{id} (device_detail)`                               | `devices.get`                                                            | done                                                                                                |
-| `api/s/{site}/stat/device (device_stat)`                                      | `devices.statistics.list`                                                | done                                                                                                |
+| `api/s/{site}/stat/device (device_stat)`                                      | `devices.statistics.list`                                                | done — reads the same `stat/device` path as `devices.list` (unifi-cli parity)                       |
 | `api/s/{site}/stat/sta (client_list)`                                         | `clients.list`                                                           | done                                                                                                |
 | `api/s/{site}/stat/user/{id} (client_detail)`                                 | `clients.get`                                                            | done                                                                                                |
 | `api/s/{site}/rest/user (client_records)`                                     | `clients.list({ active: false }) / clients.fixed.ip.set (id resolution)` | done                                                                                                |
 | `api/s/{site}/rest/user/{id} (client_update)`                                 | `clients.fixed.ip.set`                                                   | done — legacy-only write; the official Integration API carries no fixed-IP write                    |
 | `api/s/{site}/rest/networkconf (network_config)`                              | `networks.list`                                                          | done                                                                                                |
-| `api/s/{site}/rest/networkconf/{id} (network_config_update)`                  | `networks.update`                                                        | done                                                                                                |
+| `api/s/{site}/rest/networkconf/{id} (network_config_update)`                  | `networks.get · networks.update`                                         | done                                                                                                |
 | `v2/api/site/{site}/static-dns · rest/static-dns (static_dns_*)`              | `dns.records.list · dns.forward.list/set`                                | done — the generic record writes are official-only (see the DNS row)                                |
 | `v2/api/site/{site}/radius/users · rest/radiususer · rest/account (radius_*)` | `radius.users list/create/update/delete`                                 | done — the batch shapes follow unifi-cli's tasks/radius-sync.mjs                                    |
 | `v2/api/site/{site}/user · rest/admin (admin_list)`                           | `admins.list`                                                            | done                                                                                                |

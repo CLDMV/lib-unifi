@@ -164,6 +164,8 @@ describe("networks.update", () => {
 		});
 		expect(JSON.stringify(plan)).not.toContain("doc-password");
 		expect(JSON.stringify(plan)).not.toContain("Cookie");
+		// And nothing was sent (review S5: the dry run asserts the call list too).
+		expect(fetch.calls.filter((call) => call.method === "PUT")).toHaveLength(0);
 		await unifi.slothlet.shutdown();
 	});
 
@@ -191,6 +193,37 @@ describe("networks.update", () => {
 			code: "VALIDATION_DOMAIN"
 		});
 		await expect(unifi.networks.update("", { dns: [] })).rejects.toSatisfy((err) => isUnifiError(err, "VALIDATION_ID_REQUIRED"));
+		await unifi.slothlet.shutdown();
+	});
+});
+
+describe("networks.get (dual path)", () => {
+	test("official: the Integration API's network detail", async () => {
+		const fetch = mockFetch(officialRoutes());
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: { apiKey: "doc-api-key" } });
+		const network = await unifi.networks.get("11111111-2222-4333-8444-555555555555");
+		expect(network).toMatchObject({ id: "11111111-2222-4333-8444-555555555555", name: "Default" });
+		await unifi.slothlet.shutdown();
+	});
+
+	test("legacy: the rest/networkconf/{id} row, envelope unwrapped", async () => {
+		const fetch = mockFetch(legacyRoutes());
+		const unifi = await createUnifi({
+			baseUrl: CONTROLLER,
+			fetch,
+			credentials: { legacy: { username: "digby", password: "doc-password" } }
+		});
+		const network = await unifi.networks.get("11111111222243338444555555555555");
+		expect(network).toMatchObject({ _id: "11111111222243338444555555555555" });
+		expect(network).not.toHaveProperty("meta");
+		await unifi.slothlet.shutdown();
+	});
+
+	test("a missing id is a validation error before anything is sent", async () => {
+		const fetch = mockFetch(officialRoutes());
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: { apiKey: "doc-api-key" } });
+		await expect(unifi.networks.get("")).rejects.toMatchObject({ code: "VALIDATION_ID_REQUIRED" });
+		expect(fetch.calls).toHaveLength(0);
 		await unifi.slothlet.shutdown();
 	});
 });

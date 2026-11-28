@@ -296,11 +296,17 @@ export function legacyRoutes(options = {}) {
 	}
 	if (opts.networkConfUpdate) {
 		routes.push({ method: "PUT", path: /\/rest\/networkconf\/[^/]+$/, body: fixture("legacy/networkconf-update-ok") });
+		// The single-network read (networks.get's legacy path) answers the real
+		// { meta, data } envelope with the first stored row.
+		routes.push({ path: /\/rest\/networkconf\/[^/]+$/, body: { meta: { rc: "ok" }, data: [fixture("legacy/networkconf").data[0]] } });
 	}
 	if (opts.sta) {
 		routes.push({ path: `${LEGACY_ROOT}/s/default/stat/sta`, body: fixture("legacy/sta") });
 		routes.push({ path: `/api/s/default/stat/sta`, body: fixture("legacy/sta") });
-		routes.push({ path: /\/stat\/user\/[^/]+$/, body: fixture("legacy/user-records").data[0] });
+		// The stat/user detail answers the real { meta, data } envelope — the
+		// route used to serve a bare row, which hid that clients.get must unwrap
+		// it (review S-C).
+		routes.push({ path: /\/stat\/user\/[^/]+$/, body: { meta: { rc: "ok" }, data: [fixture("legacy/user-records").data[0]] } });
 	}
 	if (opts.userRecords) {
 		routes.push({ path: `${LEGACY_ROOT}/s/default/rest/user`, body: fixture("legacy/user-records") });

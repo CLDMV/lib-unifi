@@ -24,9 +24,15 @@ import { legacyRequest, envelopeData } from "../../lib/transport/request.mjs";
  * serving path answers it: the Integration API's adopted-device overview rows
  * (id, macAddress, ipAddress, model, name, firmwareVersion, state, features)
  * on the official path, the legacy `stat/device` inventory rows (the same
- * shape the controller's own UI reads) on the legacy path. Network gear only —
- * the legacy rows are not filtered, but a Protect controller's cameras live in
- * the Protect application's own store, not in `stat/device`.
+ * shape the controller's own UI reads) on the legacy path.
+ *
+ * The two paths' row shapes are NOT normalized onto each other (review S-C) —
+ * a caller written against one path's rows must not assume the other's
+ * fields: the id is the Integration API's UUID on the official path and the
+ * legacy row's 24-hex `_id` on the legacy path, and the MAC field is
+ * `macAddress` vs `mac` respectively. Network gear only — the legacy rows are
+ * not filtered, but a Protect controller's cameras live in the Protect
+ * application's own store, not in `stat/device`.
  *
  * @returns {Promise<object[]>}
  * @throws {CapabilityError} when neither path can serve the read

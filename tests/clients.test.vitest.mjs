@@ -15,7 +15,7 @@
 
 import { describe, expect, test } from "vitest";
 import { createUnifi } from "@cldmv/lib-unifi";
-import { officialRoutes, legacyRoutes, mockFetch, CONTROLLER } from "./helpers/routes.mjs";
+import { officialRoutes, legacyRoutes, mockFetch, CONTROLLER, CLIENT_DETAIL_ID } from "./helpers/routes.mjs";
 
 describe("clients.list", () => {
 	test("official path: the connected-clients page, normalized", async () => {
@@ -27,7 +27,8 @@ describe("clients.list", () => {
 				mac: "00:00:5e:00:53:01",
 				ip: "192.0.2.10",
 				hostname: "printer",
-				network: "11111111-2222-4333-8444-555555555555",
+				network: null,
+				networkId: "11111111-2222-4333-8444-555555555555",
 				fixed: false,
 				active: true,
 				id: "c1a2b3c4-d5e6-4f7a-8b9c-0d1e2f3a4b5c"
@@ -36,7 +37,8 @@ describe("clients.list", () => {
 				mac: "00:00:5e:00:53:02",
 				ip: "198.51.100.21",
 				hostname: "thermostat",
-				network: "66666666-7777-4888-8999-000000000000",
+				network: null,
+				networkId: "66666666-7777-4888-8999-000000000000",
 				fixed: false,
 				active: true,
 				id: "c2b3c4d5-e6f7-4a8b-9c0d-1e2f3a4b5c6d"
@@ -59,6 +61,7 @@ describe("clients.list", () => {
 				ip: "192.0.2.10",
 				hostname: "printer",
 				network: "Default",
+				networkId: null,
 				fixed: false,
 				active: true,
 				id: "c1a2b3c4d5e64f7a8b9c0d1e2f3a4b5c"
@@ -68,6 +71,7 @@ describe("clients.list", () => {
 				ip: "198.51.100.21",
 				hostname: "thermostat",
 				network: "IoT",
+				networkId: null,
 				fixed: "198.51.100.21",
 				active: true,
 				id: "c2b3c4d5e6f74a8b9c0d1e2f3a4b5c6d"
@@ -204,11 +208,13 @@ describe("clients.list with both API paths available", () => {
 			mac: "00:00:5e:00:53:01",
 			fixed: "192.0.2.10",
 			network: "Default",
+			networkId: "11111111-2222-4333-8444-555555555555",
 			active: true
 		});
-		// A client with no legacy record keeps the official shape (networkId).
+		// A client with no legacy record keeps the official id (review S-D: the
+		// name and the id are separate fields now).
 		const thermostat = clients.find((client) => client.mac === "00:00:5e:00:53:02");
-		expect(thermostat).toMatchObject({ network: "66666666-7777-4888-8999-000000000000", fixed: false });
+		expect(thermostat).toMatchObject({ network: null, networkId: "66666666-7777-4888-8999-000000000000", fixed: false });
 		await unifi.slothlet.shutdown();
 	});
 
@@ -232,6 +238,31 @@ describe("clients.list with both API paths available", () => {
 		// probe's single clients call carries offset=0&limit=1).
 		const clientsCalls = fetch.calls.filter((call) => call.pathname.endsWith("/clients"));
 		expect(clientsCalls.every((call) => call.url.includes("limit=1"))).toBe(true);
+		await unifi.slothlet.shutdown();
+	});
+});
+
+describe("clients.get (dual path)", () => {
+	test("the official detail answers the Integration API row", async () => {
+		const fetch = mockFetch(officialRoutes());
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: { apiKey: "doc-api-key" } });
+		const client = await unifi.clients.get(CLIENT_DETAIL_ID);
+		expect(client).toMatchObject({ id: CLIENT_DETAIL_ID });
+		await unifi.slothlet.shutdown();
+	});
+
+	test("the legacy detail unwraps the {meta, data} envelope and answers the row (review S-C)", async () => {
+		const fetch = mockFetch(legacyRoutes());
+		const unifi = await createUnifi({
+			baseUrl: CONTROLLER,
+			fetch,
+			credentials: { legacy: { username: "digby", password: "doc-password" } }
+		});
+		const client = await unifi.clients.get("00:00:5e:00:53:01");
+		expect(client).toMatchObject({ _id: "u1a2b3c4d5e64f7a8b9c0d1e2f3a4b5c", mac: "00:00:5e:00:53:01" });
+		// The envelope does not ride the answer.
+		expect(client).not.toHaveProperty("meta");
+		expect(client).not.toHaveProperty("data");
 		await unifi.slothlet.shutdown();
 	});
 });

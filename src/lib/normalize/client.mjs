@@ -15,7 +15,14 @@
 
 /**
  * @fileoverview Client normalizers for the two API paths, onto
- *   `client { mac, ip, hostname, network, fixed, active }`.
+ *   `client { mac, ip, hostname, network, networkId, fixed, active }`.
+ *
+ * `network` is the network NAME (or null when the serving path names networks
+ * by id); `networkId` is the network ID (or null when the serving path only
+ * names networks) — review S-D: one field carrying either meaning broke
+ * callers written against the other path. The legacy rows name networks; the
+ * official clients page carries `networkId` and the name arrives through the
+ * legacy-record enrichment in `clients.list()` when both paths serve.
  *
  * The legacy connected-client rows come from `stat/sta`; the legacy client
  * config records (fixed IPs, offline clients) come from `rest/user`. The
@@ -61,6 +68,7 @@ export function legacyClientFromStaRow(row) {
 		ip: row.ip ?? null,
 		hostname: row.hostname ?? row.name ?? null,
 		network: row.network ?? row.last_connection_network_name ?? null,
+		networkId: row.network_id ?? null,
 		fixed: row.use_fixedip === true && row.fixed_ip ? row.fixed_ip : false,
 		active: true,
 		id: row._id ?? null
@@ -81,6 +89,7 @@ export function legacyClientRecordFromUserRow(row) {
 		ip: row.fixed_ip ?? row.last_ip ?? null,
 		hostname: row.name ?? row.hostname ?? null,
 		network: row.last_connection_network_name ?? null,
+		networkId: row.network_id ?? null,
 		fixed: row.use_fixedip === true && row.fixed_ip ? row.fixed_ip : false,
 		active: false,
 		id: row._id ?? null
@@ -98,7 +107,10 @@ export function officialClientFromRow(row) {
 		mac: normalizeMac(row.macAddress),
 		ip: row.ipAddress ?? null,
 		hostname: row.hostname ?? row.name ?? null,
-		network: row.networkId ?? null,
+		// The official page names networks by id — the NAME arrives through the
+		// legacy-record enrichment in clients.list() when both paths serve.
+		network: null,
+		networkId: row.networkId ?? null,
 		fixed: false,
 		active: true,
 		id: row.id ?? null

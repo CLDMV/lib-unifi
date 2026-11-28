@@ -15,7 +15,7 @@
 
 import { describe, expect, test } from "vitest";
 import { createUnifi } from "@cldmv/lib-unifi";
-import { officialRoutes, legacyRoutes, mockFetch, CONTROLLER, SITE_ID } from "./helpers/routes.mjs";
+import { officialRoutes, legacyRoutes, mockFetch, CONTROLLER, SITE_ID, OFFICIAL_ROOT } from "./helpers/routes.mjs";
 
 /**
  * @fileoverview The dual-path fallback sweep: every dual-path leaf answers from
@@ -44,6 +44,11 @@ const DUAL_PATH_LEAVES = [
 		"networks.update",
 		(u) => u.networks.update("66666666777748888999000000000000", { dns: ["192.0.2.53"] }),
 		(answer) => expect(answer.ok).toBe(true)
+	],
+	[
+		"networks.get",
+		(u) => u.networks.get("11111111222243338444555555555555"),
+		(answer) => expect(answer._id).toBe("11111111222243338444555555555555")
 	],
 	["clients.list", (u) => u.clients.list(), (answer) => expect(answer[0]).toMatchObject({ mac: "00:00:5e:00:53:01", active: true })],
 	[
@@ -146,4 +151,19 @@ describe("every dual-path leaf falls back to legacy", () => {
 			await unifi.slothlet.shutdown();
 		}
 	);
+});
+
+describe("the official probe's failure modes", () => {
+	test("an apiKey given but /info answering 404 → OFFICIAL_UNREACHABLE and legacy serves (review S6)", async () => {
+		const fetch = mockFetch([
+			{ path: `${OFFICIAL_ROOT}/info`, status: 404, body: { statusCode: 404, statusName: "NOT_FOUND", message: "no such route" } },
+			...legacyRoutes()
+		]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
+		const caps = await unifi.capabilities();
+		expect(caps.officialError).toMatchObject({ code: "OFFICIAL_UNREACHABLE" });
+		// The key was given — the surface just was not there. The legacy path serves.
+		expect(await unifi.networks.list()).toHaveLength(2);
+		await unifi.slothlet.shutdown();
+	});
 });

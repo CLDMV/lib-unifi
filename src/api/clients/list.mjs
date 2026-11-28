@@ -14,14 +14,19 @@
  */
 
 import { self } from "@cldmv/slothlet/runtime";
-import { CapabilityError, ValidationError } from "../../lib/errors.mjs";
+import { CapabilityError } from "../../lib/errors.mjs";
 import { officialList, resolveOfficialSiteId } from "../../lib/transport/official.mjs";
 import { legacyRequest, envelopeData } from "../../lib/transport/request.mjs";
 import { officialClientFromRow, legacyClientFromStaRow, legacyClientRecordFromUserRow, normalizeMac } from "../../lib/normalize/client.mjs";
 
 /**
  * @fileoverview `clients.list({ active })` — the controller's clients,
- * normalized onto `client { mac, ip, hostname, network, fixed, active }`.
+ * normalized onto
+ * `client { mac, ip, hostname, network, networkId, fixed, active }`.
+ *
+ * `network` is the network NAME (null when unknown), `networkId` the network
+ * ID (null when unknown) — review S-D: one field carrying either meaning
+ * broke callers written against the other path.
  *
  * `active: true` (the default) reads the connected clients: `stat/sta` on the
  * legacy path, the Integration API's clients page on the official path.
@@ -29,24 +34,20 @@ import { officialClientFromRow, legacyClientFromStaRow, legacyClientRecordFromUs
  * `rest/user` client records.
  *
  * When both API paths are available the official list is enriched from the
- * legacy records: the official clients page carries no fixed-IP flag and names
- * networks by id, so the merged client takes its `fixed` IP and its network
- * NAME from the `rest/user` record the controller keeps for the same MAC (the
- * network field is a name on the legacy path, a networkId when only the
- * official path serves the client).
+ * legacy records: the official clients page carries no fixed-IP flag and
+ * names networks by id, so the merged client takes its `fixed` IP and its
+ * network NAME from the `rest/user` record the controller keeps for the same
+ * MAC (its `networkId` comes from the official row; a legacy-only client
+ * carries the name and a null `networkId`).
  *
  * @param {{ active?: boolean }} [options]
  * @returns {Promise<object[]>}
  * @throws {CapabilityError} when neither path can serve the read, or when
  *   `active: false` is asked of an official-only deployment (the official API
  *   only carries connected clients)
- * @throws {ValidationError} on a bad option
  */
 export default async function list(options = {}) {
 	const active = options.active !== false;
-	if (typeof active !== "boolean") {
-		throw new ValidationError("VALIDATION_ACTIVE", "clients.list takes { active: boolean }");
-	}
 
 	const caps = await self.capabilities();
 	const clients = [];
@@ -90,6 +91,7 @@ export default async function list(options = {}) {
 				const record = client.mac ? byMac.get(client.mac) : null;
 				if (!record) continue;
 				if (record.use_fixedip === true && record.fixed_ip) client.fixed = record.fixed_ip;
+				// The official row already carries the networkId; the record adds the NAME.
 				client.network = record.last_connection_network_name ?? client.network;
 			}
 			if (!active) {
