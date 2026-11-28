@@ -70,12 +70,21 @@ export function normalizeConfig(raw = {}) {
 	}
 	baseUrl = baseUrl.replace(/\/+$/, "");
 
-	let origin;
+	let parsed;
 	try {
-		origin = new URL(baseUrl).origin;
+		parsed = new URL(baseUrl);
 	} catch {
 		throw new ConfigError("CONFIG_BASE_URL_INVALID", `baseUrl is not a usable URL: ${JSON.stringify(raw.baseUrl)}`);
 	}
+	// The origin only: the API prefixes are the library's own, so a baseUrl
+	// carrying a path has nothing to attach them to (review S-A).
+	if (parsed.pathname !== "" && parsed.pathname !== "/") {
+		throw new ConfigError(
+			"CONFIG_BASE_URL_PATH",
+			`baseUrl must name the console origin only — a path is not supported: ${JSON.stringify(raw.baseUrl)}`
+		);
+	}
+	const origin = parsed.origin;
 
 	return {
 		baseUrl,

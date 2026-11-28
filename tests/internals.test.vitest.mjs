@@ -47,6 +47,11 @@ describe("config normalization", () => {
 		expect(() => normalizeConfig({ ...base, baseUrl: "https://[" })).toThrow();
 	});
 
+	test("a baseUrl that carries a path is a ConfigError (review S-A)", () => {
+		expect(() => normalizeConfig({ ...base, baseUrl: "https://192.0.2.1/console" })).toThrow(/path/);
+		expect(() => normalizeConfig({ ...base, baseUrl: "https://192.0.2.1/sub/" })).toThrow(/path/);
+	});
+
 	test("credentials normalize to the sealed shape: trimmed, blanks nulled, never on the settings", () => {
 		const config = normalizeConfig({ ...base, site: " lab " });
 		expect(config.site).toBe("lab");

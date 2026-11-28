@@ -143,4 +143,32 @@ describe("legacy login", () => {
 		expect(staCalls).toBe(3);
 		await unifi.slothlet.shutdown();
 	});
+
+	test("an IPv6-literal baseUrl keeps its origin and the fallback goes to :8443 (review S-A)", async () => {
+		const fetch = mockFetch(legacyRoutes({ login: "legacy" }));
+		const unifi = await createUnifi({ baseUrl: "https://[2001:db8::1]", fetch, credentials: LEGACY_CREDS });
+		await unifi.capabilities();
+		// The UniFi OS attempt kept the literal at its default port; the legacy
+		// fallback forced :8443 on the literal — no port mangled by string surgery.
+		expect(fetch.calls.some((call) => call.pathname === "/api/auth/login" && new URL(call.url).host === "[2001:db8::1]")).toBe(true);
+		const fallback = fetch.calls.find((call) => call.pathname === "/api/login");
+		expect(new URL(fallback.url).host).toBe("[2001:db8::1]:8443");
+		// And the reads ride the fallback origin.
+		const read = fetch.calls.find((call) => call.pathname === "/api/s/default/rest/networkconf");
+		expect(new URL(read.url).host).toBe("[2001:db8::1]:8443");
+		await unifi.slothlet.shutdown();
+	});
+
+	test("a custom port on the baseUrl is kept for the UniFi OS attempt (review S-A)", async () => {
+		const fetch = mockFetch(legacyRoutes());
+		const unifi = await createUnifi({ baseUrl: "https://192.0.2.1:10443", fetch, credentials: LEGACY_CREDS });
+		await unifi.clients.list();
+		const login = fetch.calls.find((call) => call.pathname === "/api/auth/login");
+		expect(new URL(login.url).host).toBe("192.0.2.1:10443");
+		// And the session's reads carry the custom port too (the session origin
+		// is the origin the OS login succeeded on).
+		const sysinfo = fetch.calls.find((call) => call.pathname === "/api/s/default/stat/sysinfo");
+		expect(new URL(sysinfo.url).host).toBe("192.0.2.1:10443");
+		await unifi.slothlet.shutdown();
+	});
 });
