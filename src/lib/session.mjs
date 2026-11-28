@@ -14,10 +14,12 @@
  */
 
 /**
- * @fileoverview Per-instance state: the cached capability probe and a bounded
- * transport-error collector. (The legacy session state — cookies, CSRF token,
- * the origin the login succeeded on — lives in the per-instance auth closure,
- * src/lib/auth-client.mjs, together with the credentials it serves.)
+ * @fileoverview Per-instance state: the cached capability probe. (The legacy
+ * session state — cookies, CSRF token, the origin the login succeeded on —
+ * lives in the per-instance auth closure, src/lib/auth-client.mjs, together
+ * with the credentials it serves. The old process-global transport-error
+ * collector is gone (review N3): it was shared across instances and read by
+ * nothing — errors surface as typed errors instead.)
  *
  * This module is imported by leaves through a relative path, so slothlet loads
  * one copy of it per library instance (helpers are per instance) — two
@@ -30,10 +32,6 @@
 
 /** @type {object|null} cached capability probe result */
 let probeCache = null;
-
-/** @type {object[]} bounded recent transport errors (oldest first) */
-const errorLog = [];
-const ERROR_LOG_LIMIT = 50;
 
 /** @returns {object|null} the cached capability probe, or null */
 export function getProbeCache() {
@@ -48,15 +46,4 @@ export function setProbeCache(probe) {
 /** Drop the cached capability probe (forces a re-probe on the next call). */
 export function clearProbeCache() {
 	probeCache = null;
-}
-
-/** Record a transport error in the bounded collector. */
-export function recordError(entry) {
-	errorLog.push({ ...entry, at: new Date().toISOString() });
-	if (errorLog.length > ERROR_LOG_LIMIT) errorLog.shift();
-}
-
-/** @returns {object[]} the recent transport errors (a copy, oldest first) */
-export function recentErrors() {
-	return [...errorLog];
 }

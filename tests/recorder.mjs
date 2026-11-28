@@ -29,13 +29,13 @@
  *
  * Usage (maintainer, on a host that can reach the controller):
  *
- *   node tests/recorder.mjs \
- *     --base-url https://192.0.2.1 \
- *     --username <local account> --password <local account password> \
- *     [--api-key <Integration API key>] [--site default]
+ *   BASE_URL=https://192.0.2.1 USERNAME=<local account> PASSWORD=<password> \
+ *     [API_KEY=<Integration API key>] node tests/recorder.mjs [--site default]
  *
- * Every argument can also arrive as an environment variable (BASE_URL,
- * USERNAME, PASSWORD, API_KEY, SITE). The credentials are used in memory only.
+ * BASE_URL and SITE may also arrive as --base-url / --site arguments; the
+ * credentials (USERNAME, PASSWORD, API_KEY) come from the environment ONLY —
+ * never argv, where they would show in `ps` (review N-B). They are used in
+ * memory only.
  */
 
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -57,9 +57,11 @@ function arg(name, envName) {
 }
 
 const BASE_URL = arg("base-url", "BASE_URL");
-const USERNAME = arg("username", "USERNAME");
-const PASSWORD = arg("password", "PASSWORD");
-const API_KEY = arg("api-key", "API_KEY");
+// The credentials come from the environment ONLY — never argv, where they
+// would show in `ps` (review N-B).
+const USERNAME = process.env.USERNAME ?? null;
+const PASSWORD = process.env.PASSWORD ?? null;
+const API_KEY = process.env.API_KEY ?? null;
 const SITE = arg("site", "SITE") || "default";
 const OUT_DIR = arg("out-dir", "OUT_DIR") || join(root, "tmp", "fixtures-recorded");
 
@@ -108,7 +110,7 @@ function write(name, answer) {
 /** The recorder's main — only runs when invoked directly (never on import). */
 async function main() {
 	if (!BASE_URL || !USERNAME || !PASSWORD) {
-		console.error("usage: node tests/recorder.mjs --base-url <url> --username <u> --password <p> [--api-key <k>] [--site <s>]");
+		console.error("usage: BASE_URL=<url> USERNAME=<u> PASSWORD=<p> [API_KEY=<k>] node tests/recorder.mjs [--site <s>]");
 		process.exit(1);
 	}
 	const base = BASE_URL.replace(/\/+$/, "");

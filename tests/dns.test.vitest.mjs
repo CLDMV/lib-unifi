@@ -147,11 +147,11 @@ describe("dns.forward.set", () => {
 			fetch,
 			credentials: { legacy: { username: "digby", password: "doc-password" } }
 		});
-		const plan = await unifi.dns.forward.set({ domain: "example.ts.net", target: "100.64.178.0" }, { dryRun: true });
+		const plan = await unifi.dns.forward.set({ domain: "example.ts.net", target: "198.51.100.53" }, { dryRun: true });
 		expect(plan.dryRun).toBe(true);
 		expect(plan.capability).toBe("legacy");
 		expect(plan.request.method).toBe("POST");
-		expect(plan.request.body).toEqual({ enabled: true, key: "example.ts.net", record_type: "forward", value: "100.64.178.0" });
+		expect(plan.request.body).toEqual({ enabled: true, key: "example.ts.net", record_type: "forward", value: "198.51.100.53" });
 		expect(fetch.calls.filter((call) => call.method === "POST" && !call.pathname.includes("login"))).toHaveLength(0);
 		await unifi.slothlet.shutdown();
 	});

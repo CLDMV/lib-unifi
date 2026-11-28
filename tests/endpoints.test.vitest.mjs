@@ -19,7 +19,6 @@ import { buildUrlWithParams, ensureHttpsUrl, joinSiteUrl, resolveUrl } from "../
 import { netmaskToPrefix, officialNetworkUpdateBody, legacyNetworkUpdateBody } from "../src/lib/normalize/network.mjs";
 import { isIpv4, normalizeMac, resolveClientId } from "../src/lib/normalize/client.mjs";
 import { isDomainName, isIpLiteral, officialPolicyFromRow, legacyStaticDnsFromRow } from "../src/lib/normalize/dns-record.mjs";
-import { size } from "../src/lib/util.mjs";
 
 describe("endpoint table", () => {
 	test("substitutes {site} and {id} and leaves unknown slots in place", () => {
@@ -83,13 +82,6 @@ describe("endpoint table", () => {
 			radius_update: "api/s/{site}/rest/radiususer/{id}",
 			radius_delete: "api/s/{site}/rest/radiususer/{id}"
 		});
-	});
-
-	test("the util helpers port unifi-cli's size()", () => {
-		expect(size("hello")).toBe(5);
-		expect(size([1, 2, 3])).toBe(3);
-		expect(size(new Map([["a", 1]]))).toBe(1);
-		expect(size({ a: 1, b: 2 })).toBe(2);
 	});
 });
 

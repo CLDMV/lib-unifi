@@ -32,7 +32,7 @@ import {
 	officialClientFromRow
 } from "../src/lib/normalize/client.mjs";
 import { legacyNetworkFromRow, netmaskToPrefix, officialNetworkFromDetail } from "../src/lib/normalize/network.mjs";
-import { clearProbeCache, getProbeCache, recentErrors, recordError, setProbeCache } from "../src/lib/session.mjs";
+import { clearProbeCache, getProbeCache, setProbeCache } from "../src/lib/session.mjs";
 
 describe("config normalization", () => {
 	const base = { baseUrl: "https://192.0.2.1", fetch: () => {} };
@@ -88,16 +88,6 @@ describe("config normalization", () => {
 });
 
 describe("session state", () => {
-	test("the error log is bounded and copy-safe", () => {
-		const before = recentErrors().length;
-		for (let index = 0; index < 60; index++) recordError({ kind: "http", status: index });
-		const log = recentErrors();
-		expect(log.length).toBeLessThanOrEqual(50);
-		expect(log.length).toBeGreaterThan(before);
-		log.pop();
-		expect(recentErrors().length).toBe(log.length + 1);
-	});
-
 	test("the probe cache round-trips and clears", () => {
 		clearProbeCache();
 		expect(getProbeCache()).toBe(null);

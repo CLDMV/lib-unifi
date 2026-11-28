@@ -15,7 +15,6 @@
 
 import { ApiError, AuthError, CapabilityError, TransportError, ValidationError } from "./errors.mjs";
 import { LEGACY_PREFIX, UNIFI_OS_PREFIX } from "./config.mjs";
-import { recordError } from "./session.mjs";
 import { resolveUrl } from "./url.mjs";
 
 /**
@@ -262,7 +261,6 @@ export function createLegacyAuth(auth) {
 			}
 		};
 		const requestUrl = resolveUrl(siteData, endpoint, variables, { endpointType, endpointVersion });
-		const startedAt = Date.now();
 
 		let res;
 		try {
@@ -274,13 +272,11 @@ export function createLegacyAuth(auth) {
 			});
 		} catch (err) {
 			const error = new TransportError("TRANSPORT_REQUEST_FAILED", `${method} ${requestUrl} failed: ${err?.message ?? err}`);
-			recordError({ kind: "transport", method, url: requestUrl, message: error.message });
 			throw error;
 		}
 
 		if (res.status === 401 && relogin) {
 			// Session expired mid-flight: clear it, log in again, retry once.
-			recordError({ kind: "relogin", method, url: requestUrl, status: 401 });
 			sessions.delete(siteKey);
 			await login(siteKey);
 			return send(siteKey, { ...params, relogin: false });
@@ -293,7 +289,6 @@ export function createLegacyAuth(auth) {
 				method,
 				url: requestUrl
 			});
-			recordError({ kind: "http", method, url: requestUrl, status: res.status, message, durationMs: Date.now() - startedAt });
 			throw error;
 		}
 		return body;
@@ -446,7 +441,6 @@ export function createOfficialTransport(transport) {
 			});
 		} catch (err) {
 			const error = new TransportError("TRANSPORT_REQUEST_FAILED", `${method} ${url} failed: ${err?.message ?? err}`);
-			recordError({ kind: "transport", method, url, message: error.message });
 			throw error;
 		}
 
@@ -454,7 +448,6 @@ export function createOfficialTransport(transport) {
 		if (!res.ok) {
 			const parsed = parseOfficialError(text);
 			const error = new ApiError(res.status, parsed.code, `${method} ${url} answered ${res.status}: ${parsed.message}`, { method, url });
-			recordError({ kind: "http", method, url, status: res.status, message: parsed.message });
 			throw error;
 		}
 		if (text.trim() === "") return null;
