@@ -133,7 +133,7 @@ Numbers: **73 official operations — 72 implemented, 1 skipped** (the reasons a
 | -------------------------------------------------------- | ----------------------------- | ------ |
 | `GET /v1/sites/{siteId}/hotspot/vouchers`                | `hotspot.vouchers.list`       | done   |
 | `POST /v1/sites/{siteId}/hotspot/vouchers`               | `hotspot.vouchers.create`     | done   |
-| `DELETE /v1/sites/{siteId}/hotspot/vouchers`             | `hotspot.vouchers.delete()`   | done   |
+| `DELETE /v1/sites/{siteId}/hotspot/vouchers`             | `hotspot.vouchers.purge()`    | done   |
 | `GET /v1/sites/{siteId}/hotspot/vouchers/{voucherId}`    | `hotspot.vouchers.get`        | done   |
 | `DELETE /v1/sites/{siteId}/hotspot/vouchers/{voucherId}` | `hotspot.vouchers.delete(id)` | done   |
 

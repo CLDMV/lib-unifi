@@ -92,7 +92,7 @@ const OFFICIAL_WRITES = [
 	["dns.forward.set (PUT branch)", (u, o) => u.dns.forward.set({ domain: "homelab.example.com", target: "192.0.2.54" }, o)],
 	["hotspot.vouchers.create", (u, o) => u.hotspot.vouchers.create({ name: "guest", count: 1 }, o)],
 	["hotspot.vouchers.delete (one)", (u, o) => u.hotspot.vouchers.delete(VOUCHER_ID, o)],
-	["hotspot.vouchers.delete (all)", (u, o) => u.hotspot.vouchers.delete(o)]
+	["hotspot.vouchers.purge", (u, o) => u.hotspot.vouchers.purge(o)]
 ];
 
 /** The legacy writes (each dual-path write also has an official dry-run case above). */

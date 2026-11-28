@@ -14,16 +14,21 @@
  */
 
 import { officialWrite } from "../../../lib/crud.mjs";
+import { ValidationError } from "../../../lib/errors.mjs";
 
 /**
- * @fileoverview `hotspot.vouchers.delete([id], options)` — delete one voucher
- * by id, or every voucher when no id is given (the collection DELETE answers
- * how many were deleted). Official-only.
+ * @fileoverview `hotspot.vouchers.delete(id, options)` — delete ONE voucher by
+ * id. Deleting every voucher is `hotspot.vouchers.purge()` — its own leaf, so
+ * the bulk action is always an explicit call. The collection DELETE is
+ * deliberately NOT reachable through a missing or falsy id here:
+ * `delete(lookup?.id)` after a missed lookup would otherwise send the
+ * collection DELETE and wipe every guest voucher on the site (review M-B).
  *
- * @param {string} [id] the voucher id; omit to delete every voucher
+ * @param {string} id the voucher id — required
  * @param {{ dryRun?: boolean }} [options]
  * @returns {Promise<object>} `{ ok: true, capability: "official", response }`, or the
  *   dry-run description — a dry run sends nothing
+ * @throws {ValidationError} on a missing or falsy id
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function run(id, options = {}) {
@@ -31,9 +36,11 @@ export default async function run(id, options = {}) {
 		options = id;
 		id = undefined;
 	}
-	return officialWrite(
-		"hotspot.vouchers",
-		{ method: "DELETE", relative: id ? "hotspot/vouchers/{id}" : "hotspot/vouchers", vars: id ? { id } : {}, body: null },
-		options
-	);
+	if (typeof id !== "string" || id.trim() === "") {
+		throw new ValidationError(
+			"VALIDATION_ID_REQUIRED",
+			"hotspot.vouchers.delete needs the voucher id — deleting every voucher is hotspot.vouchers.purge()"
+		);
+	}
+	return officialWrite("hotspot.vouchers", { method: "DELETE", relative: "hotspot/vouchers/{id}", vars: { id }, body: null }, options);
 }

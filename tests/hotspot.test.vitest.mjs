@@ -47,3 +47,28 @@ describe("hotspot.vouchers.delete", () => {
 		await unifi.slothlet.shutdown();
 	});
 });
+
+describe("hotspot.vouchers.purge", () => {
+	test("the explicit delete-all leaf sends the collection DELETE", async () => {
+		const fetch = mockFetch(officialRoutes());
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: API_KEY });
+		const result = await unifi.hotspot.vouchers.purge();
+		expect(result).toMatchObject({ ok: true, capability: "official", response: { vouchersDeleted: 2 } });
+		const del = fetch.calls.find((call) => call.method === "DELETE" && call.pathname === `${sitePath}/hotspot/vouchers`);
+		expect(del).toBeTruthy();
+		await unifi.slothlet.shutdown();
+	});
+
+	test("the purge dry run describes the collection DELETE and sends nothing", async () => {
+		const fetch = mockFetch(officialRoutes());
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: API_KEY });
+		const plan = await unifi.hotspot.vouchers.purge({ dryRun: true });
+		expect(plan).toMatchObject({
+			dryRun: true,
+			capability: "official",
+			request: { method: "DELETE", url: `${CONTROLLER}${sitePath}/hotspot/vouchers` }
+		});
+		expect(fetch.calls.filter((call) => call.method === "DELETE")).toHaveLength(0);
+		await unifi.slothlet.shutdown();
+	});
+});

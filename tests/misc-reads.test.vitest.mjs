@@ -89,13 +89,13 @@ describe("hotspot vouchers", () => {
 		await unifi.slothlet.shutdown();
 	});
 
-	test("delete one voucher, or every voucher when no id is given", async () => {
+	test("delete one voucher; purge() is the explicit delete-all", async () => {
 		const fetch = mockFetch(officialRoutes());
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: API_KEY });
 		await unifi.capabilities();
 		const callsBefore = fetch.calls.length;
 		const one = await unifi.hotspot.vouchers.delete(VOUCHER_ID);
-		const all = await unifi.hotspot.vouchers.delete();
+		const all = await unifi.hotspot.vouchers.purge();
 		const newCalls = fetch.calls.slice(callsBefore);
 		expect(newCalls.map((call) => call.pathname)).toEqual([`${sitePath}/hotspot/vouchers/${VOUCHER_ID}`, `${sitePath}/hotspot/vouchers`]);
 		expect(one.response).toMatchObject({ vouchersDeleted: 1 });
