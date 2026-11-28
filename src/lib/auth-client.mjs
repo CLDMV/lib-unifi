@@ -13,7 +13,7 @@
  *
  */
 
-import { ApiError, AuthError, CapabilityError, TransportError } from "./errors.mjs";
+import { ApiError, AuthError, CapabilityError, TransportError, ValidationError } from "./errors.mjs";
 import { LEGACY_PREFIX, UNIFI_OS_PREFIX } from "./config.mjs";
 import { recordError } from "./session.mjs";
 import { resolveUrl } from "./url.mjs";
@@ -34,6 +34,14 @@ import { resolveUrl } from "./url.mjs";
  * token, the origin the login succeeded on) — same isolation: two
  * `createUnifi` instances in one process never share sessions, and nothing
  * exports a cookie value.
+ *
+ * Origin confinement (M-A): every closure that sends is pinned to the
+ * configured controller origin. `login` takes no host override — the
+ * credentials can only go to `baseUrl` (UniFi OS attempt on the baseUrl's own
+ * port, legacy fallback on `:8443`, both built with `new URL()` so an IPv6
+ * literal or a custom port survives). `request` refuses absolute endpoints;
+ * `check` accepts only URLs on the session origin. A caller holding the api
+ * cannot point the password, the cookie or the CSRF token at another host.
  *
  * The login is the port of unifi-cli's `lib/api/login/login.mjs` (UniFi OS on
  * `:443`, legacy fallback on `:8443` with the `unifises` cookie and a Referer
@@ -77,7 +85,7 @@ function cookieHeader(cookies) {
  * }} auth
  * @returns {{
  *   hasSession: (siteKey?: string) => boolean,
- *   login: (siteKey?: string, options?: { host?: string }) => Promise<object>,
+ *   login: (siteKey?: string) => Promise<object>,
  *   request: (params: object) => Promise<any>,
  *   url: (endpoint: string, variables?: object, overrides?: object) => string,
  *   check: (url: string) => Promise<{ ok: boolean, data: any, body: any }|null>,
@@ -101,27 +109,29 @@ export function createLegacyAuth(auth) {
 
 	/**
 	 * Logs the legacy account in and stores the session for the site. The UniFi
-	 * OS attempt runs first; on failure the legacy controller attempt runs. Both
-	 * attempts failing throws AuthError("AUTH_LOGIN_FAILED").
+	 * OS attempt runs first (on the baseUrl's own port — 443 by default); on
+	 * failure the legacy controller attempt runs on `:8443`. Both URLs are
+	 * built from the configured `baseUrl` with `new URL()` — there is no host
+	 * override, so the credentials can only be sent to the configured origin.
+	 * Both attempts failing throws AuthError("AUTH_LOGIN_FAILED").
 	 */
-	async function login(siteKey, options = {}) {
+	async function login(siteKey) {
 		const { username, password } = auth.credentials;
 		if (!username || password === null || password === undefined) {
 			throw new AuthError("AUTH_NO_CREDENTIALS", "legacy login requested but no legacy username/password was given to createUnifi");
 		}
 
 		const key = siteKey || auth.site;
-		const host = options.host || auth.baseUrl;
 		const startedAt = Date.now();
 		let osError;
 
-		// --- Step 1: UniFi OS login on :443 ---
-		const host443 = /:\d+/.test(host) ? host.replace(/:\d+$/, ":443") : host;
+		// --- Step 1: UniFi OS login on the baseUrl's own port (443 by default) ---
+		const osLoginUrl = new URL("/api/auth/login", auth.baseUrl);
 		// The legacy fallback port is explicit: unifi-cli's legacy controllers answer on :8443.
-		const host8443 = /:\d+/.test(host) ? host.replace(/:\d+$/, ":8443") : `${host.replace(/\/$/, "")}:8443`;
-		const osLoginUrl = `${host443}/api/auth/login`;
+		const legacyLoginUrl = new URL("/api/login", auth.baseUrl);
+		legacyLoginUrl.port = "8443";
 		try {
-			const res = await auth.fetch(osLoginUrl, {
+			const res = await auth.fetch(osLoginUrl.toString(), {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
@@ -140,7 +150,7 @@ export function createLegacyAuth(auth) {
 					loggedIn: true,
 					// The origin the session's cookies were issued for — every later
 					// legacy request goes here, port included.
-					hostUrl: host443,
+					hostUrl: osLoginUrl.origin,
 					loginType: "unifi_os",
 					apiPrefix: UNIFI_OS_PREFIX
 				});
@@ -155,15 +165,14 @@ export function createLegacyAuth(auth) {
 		}
 
 		// --- Step 2: legacy controller login on :8443 ---
-		const legacyLoginUrl = `${host8443}/api/login`;
 		try {
-			const res = await auth.fetch(legacyLoginUrl, {
+			const res = await auth.fetch(legacyLoginUrl.toString(), {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
 					"Accept": "application/json",
 					"User-Agent": auth.userAgent,
-					"Referer": `${host8443}/login`
+					"Referer": `${legacyLoginUrl.origin}/login`
 				},
 				body: JSON.stringify({ username, password }),
 				signal: AbortSignal.timeout(auth.loginTimeoutMs)
@@ -177,7 +186,7 @@ export function createLegacyAuth(auth) {
 					loggedIn: true,
 					// The fallback origin — the classic controller answered on :8443,
 					// and every later legacy request must carry that port.
-					hostUrl: host8443,
+					hostUrl: legacyLoginUrl.origin,
 					loginType: "legacy",
 					apiPrefix: LEGACY_PREFIX
 				});
@@ -292,10 +301,19 @@ export function createLegacyAuth(auth) {
 
 	/**
 	 * Makes an authenticated legacy API request: logs in first when the session
-	 * is missing (unifi-cli's request path), then sends.
+	 * is missing (unifi-cli's request path), then sends. The endpoint is an
+	 * endpoint-table key or a path on the session origin — an absolute URL is
+	 * refused before anything (including the login) is sent, so the session
+	 * cookie and CSRF token can never ride a request to another host (M-A).
 	 */
 	async function request(params) {
 		const { siteKey, ...rest } = params;
+		if (/^https?:\/\//i.test(String(rest.endpoint ?? ""))) {
+			throw new ValidationError(
+				"VALIDATION_ENDPOINT_ORIGIN",
+				"legacy request endpoints are endpoint-table keys or paths on the session origin — absolute URLs to other hosts are refused"
+			);
+		}
 		const key = siteKey || auth.site;
 		if (!hasSession(key)) {
 			await login(key);
@@ -305,13 +323,31 @@ export function createLegacyAuth(auth) {
 
 	/**
 	 * One raw detection check (unifi-cli's `tryCheck` shape): fetch a URL with
-	 * the session's headers, pick a data object. Returns { data, body } on
-	 * success, null on failure.
+	 * the session's headers, pick a data object. The URL is a path on the
+	 * session origin (an absolute URL that names another origin is refused) —
+	 * the session's Cookie and CSRF token never leave the configured origin.
+	 * Returns { data, body } on success, null on failure.
 	 */
 	async function check(requestUrl) {
 		const state = session() ?? {};
+		const origin = new URL(state.hostUrl ?? auth.baseUrl).origin;
+		let target;
 		try {
-			const res = await auth.fetch(requestUrl, {
+			target = new URL(String(requestUrl), origin);
+		} catch {
+			throw new ValidationError(
+				"VALIDATION_CHECK_ORIGIN",
+				`check() takes a path on the session origin, not ${JSON.stringify(String(requestUrl))}`
+			);
+		}
+		if (target.origin !== origin) {
+			throw new ValidationError(
+				"VALIDATION_CHECK_ORIGIN",
+				`check() only sends to the session origin (${origin}); ${target.origin} is refused`
+			);
+		}
+		try {
+			const res = await auth.fetch(target.toString(), {
 				headers: {
 					...(state.cookies ? { "Cookie": state.cookies } : {}),
 					...(state.csrfToken ? { "X-Csrf-Token": state.csrfToken } : {})
