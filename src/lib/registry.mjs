@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-11-29T09:05:00-08:00 (1795971900)
+ *	@Last modified time: 2026-11-29T11:30:00-08:00 (1795980600)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -120,13 +120,18 @@ const bindings = new WeakMap();
  * a `shutdown` event), so a stranger holding the store CAN drive these
  * handlers: a fake `shutdown{restart:true}` releases and re-binds a LIVE
  * instance — an accepted denial-of-service (r6 M-3 ruling (a)) that yields no
- * use of the credentials after a genuine shutdown. What no token can do is
- * revive the instance after one: a NON-RESTART shutdown (`data.restart !==
- * true`) is TERMINAL inside this closure — the binding is released, the
- * entry is closed and the credentials and sessions are dropped (the factory's
- * `revoke`), and no later `init`, with any token, re-binds it; only a fresh
- * `createUnifi()` does. A restart shutdown (`restart: true`) keeps the
- * credentials and the restart's init re-binds the entry.
+ * use of the credentials after a genuine shutdown. The terminal path is the
+ * token's one destructive power over a LIVE instance too: a fake `shutdown{}`
+ * (restart not true) ends it PERMANENTLY — the same accepted DoS class, and
+ * never a credential path. What no token can do is revive the instance after
+ * one: a NON-RESTART shutdown (`data.restart !== true`) is TERMINAL inside
+ * this closure — the binding is released, the entry is closed and the
+ * credentials and sessions are dropped (the factory's `revoke`), and no later
+ * `init`, with any token, re-binds it; only a fresh `createUnifi()` does. A
+ * restart shutdown (`restart: true`) keeps the credentials and the restart's
+ * init re-binds the entry. A `restart()` after a terminal shutdown resolves
+ * but re-binds nothing — the instance stays unbound and the leaves refuse
+ * (fail closed).
  *
  * Every `init` invocation is counted, refused ones included (r6 M-2). After
  * composition the factory requires exactly one init call and a bound entry
