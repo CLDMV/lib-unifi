@@ -17,9 +17,9 @@
  * @fileoverview The fixture recorder (PLAN §6.2, "Fixtures") — MAINTAINER ONLY.
  *
  * It reads the controller endpoints the committed fixtures document, scrubs
- * every name, MAC, IP, id and token out of each answer (tests/helpers/scrub.mjs)
- * and writes the scrubbed JSON to `tmp/fixtures-recorded/` — a gitignored
- * scratch directory. Nothing recorded is ever committed: the committed
+ * every name, MAC, IP, id and token out of each answer (tests/helpers/scrub.mjs,
+ * against that endpoint's allow-list) and writes the scrubbed JSON to
+ * `tmp/fixtures-recorded/` — a gitignored scratch directory. Nothing recorded is ever committed: the committed
  * fixtures stay hand-written; the recorded output exists so the maintainer can
  * eyeball real response shapes (field presence, envelope variants) against the
  * hand-written ones.
@@ -89,20 +89,24 @@ async function read(url, auth) {
 		}
 		const text = await res.text();
 		if (text.trim() === "") return null;
-		return scrub(JSON.parse(text), scrubber);
+		return JSON.parse(text);
 	} catch (err) {
 		console.error(`read failed ${url}: ${err?.message ?? err}`);
 		return null;
 	}
 }
 
-/** Writes one scrubbed answer with the recorder's provenance marker. */
+/**
+ * Scrubs one answer against the endpoint's allow-list and writes it with the
+ * recorder's provenance marker.
+ */
 function write(name, answer) {
 	if (answer === null) return;
 	mkdirSync(OUT_DIR, { recursive: true });
+	const scrubbed = scrub(answer, scrubber, name);
 	writeFileSync(
 		join(OUT_DIR, `${name}.json`),
-		`${JSON.stringify({ _source: "recorded from a live controller by the maintainer and scrubbed (tests/recorder.mjs); never committed", ...answer }, null, "\t")}\n`
+		`${JSON.stringify({ _source: "recorded from a live controller by the maintainer and scrubbed (tests/recorder.mjs); never committed", ...scrubbed }, null, "\t")}\n`
 	);
 	console.log(`wrote ${name}.json`);
 }

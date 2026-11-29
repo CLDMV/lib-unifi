@@ -7,41 +7,346 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:56:08-08:00 (1795870568)
+ *	@Last modified time: 2026-11-28T10:40:00-08:00 (1795896000)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 /**
- * @fileoverview The recorder's scrubber (PLAN §6.2, "Fixtures"). Everything the
- * fixture recorder writes goes through `scrub()`: MAC addresses, IPv4 and IPv6
- * addresses, UUID and 24-hex ids, tokens/cookies/secrets (passphrase and psk
- * included), numeric values under code/id/secret keys, and the name-bearing
- * string fields (hostnames, site/device/client names, domains, users) are
- * replaced with documentation-range stand-ins (RFC 5737 IPv4s, 2001:db8::/32
- * IPv6s, 00:00:5e:00:53:xx MACs, patterned ids, example.com names). Domains
- * survive only when they are RFC 2606 reserved names (example.com/net/org,
- * .test, .example, .invalid, .localhost). Replacement is consistent within one
- * run — the same source value always maps to the same stand-in, so a fixture
- * keeps its internal references.
+ * @fileoverview The recorder's scrubber (PLAN §6.2, "Fixtures"), r4 form: an
+ * ALLOW-LIST per recorder endpoint. Only the keys the endpoint's documented
+ * answer shape carries (the hand-written fixtures' keys) survive; every other
+ * key — at any depth — is DROPPED. The r3 shape-preserving deny-list was
+ * reversed by the r3 review: it failed open on any unforeseen key, type or
+ * format and never scrubbed keys; an allow-list fails closed. When a real
+ * controller answer turns out to carry a key worth keeping, extend that
+ * endpoint's set here — the recorded output is never committed, it exists so
+ * the maintainer can eyeball real response shapes.
+ *
+ * Two keyed exceptions to the drop, both fail-closed readings of the key's
+ * own name: a NUMBER under a secret-word key the shape does not carry is kept
+ * but replaced with a documentation stand-in (a voucher `code`, a numeric
+ * `secret` — replaced rather than trusted), and a number under any other
+ * unknown key survives the pass untouched (`portIdx`, `count` — controller
+ * telemetry, not data). Everything else unknown — strings, objects, keys that
+ * are themselves data (a MAC or a hostname used as an object key, `__proto__`)
+ * — is dropped whole.
+ *
+ * What survives an allowed key is still scrubbed: MACs (separated AND bare
+ * 12-hex), IPv4s, IPv6 addresses AND prefixes, uuids and 24-hex ids, every
+ * domain that is not an RFC 2606 reserved name, name-bearing string fields,
+ * and token/secret values — under every value TYPE now (a numeric password, a
+ * string voucher `code`), with camelCase key boundaries matching
+ * (`voucherCode`, `apiKey`).
+ *
+ * The pattern passes run in an order that keeps the stand-ins out of each
+ * other's way: uuids and 24-hex ids first (a uuid's last 12-hex segment must
+ * not be read as a bare MAC), then separated and bare MACs, then IPv6 (a
+ * token shaped like a MAC is left for the MAC pass's stand-ins, which are
+ * themselves MAC-shaped and must survive), then IPv4, then domains.
+ *
+ * Replacement is consistent within one run — the same source value always maps
+ * to the same stand-in, so a fixture keeps its internal references.
  *
  * The scrubber is a pure function with no I/O; tests/recorder.test.vitest.mjs
  * asserts its behaviour on synthetic input.
  */
 
+/** Keys every endpoint's answer may carry: the read envelopes and provenance. */
+const BASE_KEYS = ["_source", "data", "meta", "rc", "msg", "totalCount", "count", "offset", "limit"];
+
+/** The per-endpoint allow-list, derived from the hand-written fixtures' shapes. */
+const ALLOWED_KEYS = {
+	"legacy-sysinfo": ["build", "hostname", "name", "timezone", "ubnt_device_type", "update_available", "version"],
+	"legacy-sites": ["id", "internalReference", "name"],
+	"legacy-devices": [
+		"_id",
+		"accessPoint",
+		"adopted",
+		"adoptedAt",
+		"channel",
+		"channelWidthMHz",
+		"configurationId",
+		"connector",
+		"cpu",
+		"deviceId",
+		"enabled",
+		"features",
+		"firmwareUpdatable",
+		"firmwareVersion",
+		"frequencyGHz",
+		"id",
+		"idx",
+		"interfaces",
+		"ip",
+		"ipAddress",
+		"last_uplink",
+		"mac",
+		"macAddress",
+		"maxSpeedMbps",
+		"mem",
+		"model",
+		"name",
+		"poe",
+		"ports",
+		"provisionedAt",
+		"radios",
+		"rx_bytes-r",
+		"speedMbps",
+		"standard",
+		"state",
+		"supported",
+		"txPowerMode",
+		"tx_bytes-r",
+		"type",
+		"uplink",
+		"uplink_device_name",
+		"uplink_mac",
+		"uplink_remote_port",
+		"uptime",
+		"version",
+		"wlanStandard"
+	],
+	"legacy-clients": ["_id", "fixed_ip", "hostname", "ip", "mac", "network", "use_fixedip"],
+	"legacy-user-records": ["_id", "fixed_ip", "hostname", "last_connection_network_name", "local_dns_record", "mac", "name", "use_fixedip"],
+	"legacy-networkconf": [
+		"_id",
+		"dhcpd_dns_1",
+		"dhcpd_dns_2",
+		"dhcpd_dns_3",
+		"dhcpd_dns_4",
+		"dhcpd_dns_enabled",
+		"dhcpd_enabled",
+		"dhcpd_leasetime",
+		"dhcpd_start",
+		"dhcpd_stop",
+		"domain_name",
+		"ipaddr",
+		"ipaddr_subnet",
+		"name",
+		"purpose",
+		"vlan",
+		"vlan_enabled"
+	],
+	"legacy-portconf": [
+		"_id",
+		"autoneg",
+		"dot1x",
+		"duplex",
+		"isolation",
+		"name",
+		"poe_mode",
+		"portconf_id",
+		"purpose",
+		"speed",
+		"stormctrl_enabled",
+		"stp_port_mode",
+		"trafficshaping_enabled"
+	],
+	"legacy-static-dns": ["_id", "enabled", "key", "record_type", "value"],
+	"legacy-radius-users": ["_id", "name", "tunnel_medium_type", "tunnel_type", "vlan", "x_password"],
+	"legacy-admins": ["_id", "disabled", "email", "isOwner", "isSuper", "last_active", "name", "permissions", "role", "site_role"],
+	"official-info": ["applicationVersion"],
+	"official-sites": ["id", "internalReference", "name"],
+	"official-networks": [
+		"autoScaleEnabled",
+		"dhcpConfiguration",
+		"dhcpEnabled",
+		"dhcpGuarding",
+		"dnsServerIpAddressesOverride",
+		"domainName",
+		"enabled",
+		"hostIpAddress",
+		"id",
+		"ipv4Configuration",
+		"leaseTimeSeconds",
+		"management",
+		"metadata",
+		"mode",
+		"name",
+		"origin",
+		"prefixLength",
+		"vlanId"
+	],
+	"official-clients": [
+		"access",
+		"connectedAt",
+		"hostname",
+		"id",
+		"ipAddress",
+		"isWired",
+		"macAddress",
+		"name",
+		"networkId",
+		"online",
+		"type"
+	],
+	"official-devices": [
+		"accessPoint",
+		"adoptedAt",
+		"channel",
+		"channelWidthMHz",
+		"configurationId",
+		"connector",
+		"deviceId",
+		"enabled",
+		"features",
+		"firmwareUpdatable",
+		"firmwareVersion",
+		"frequencyGHz",
+		"id",
+		"idx",
+		"interfaces",
+		"ipAddress",
+		"macAddress",
+		"maxSpeedMbps",
+		"model",
+		"name",
+		"poe",
+		"ports",
+		"provisionedAt",
+		"radios",
+		"speedMbps",
+		"standard",
+		"state",
+		"supported",
+		"txPowerMode",
+		"type",
+		"uplink",
+		"wlanStandard"
+	],
+	"official-device-tags": ["deviceIds", "id", "name"],
+	"official-pending-devices": [
+		"adoptionTargetSiteIds",
+		"features",
+		"firmwareUpdatable",
+		"firmwareVersion",
+		"ipAddress",
+		"macAddress",
+		"model",
+		"state",
+		"supported"
+	],
+	"official-dns-policies": ["domain", "enabled", "id", "ipAddress", "ipv4Address", "metadata", "origin", "text", "ttlSeconds", "type"],
+	"official-firewall-policies": [
+		"action",
+		"afterSystemDefined",
+		"allowReturnTraffic",
+		"beforeSystemDefined",
+		"connectionStateFilter",
+		"description",
+		"destination",
+		"enabled",
+		"id",
+		"index",
+		"ipAddresses",
+		"ipProtocolScope",
+		"ipsecFilter",
+		"loggingEnabled",
+		"name",
+		"networkIds",
+		"orderedFirewallPolicyIds",
+		"preset",
+		"reportFlowEnabled",
+		"schedule",
+		"source",
+		"trafficFilter",
+		"type",
+		"zoneId"
+	],
+	"official-firewall-zones": ["id", "name", "networkIds"],
+	"official-acl-rules": [
+		"action",
+		"description",
+		"destinationFilter",
+		"enabled",
+		"enforcingDeviceFilter",
+		"id",
+		"index",
+		"ipAddresses",
+		"name",
+		"orderedAclRuleIds",
+		"sourceFilter",
+		"subnets",
+		"type"
+	],
+	"official-traffic-matching-lists": ["id", "name", "subnets", "type"],
+	"official-wifi-broadcasts": [
+		"2.4",
+		"5",
+		"basicDataRateKbpsByFrequencyGHz",
+		"broadcastingDeviceFilter",
+		"channel2gLockedTo6",
+		"clientIsolationEnabled",
+		"dtimPeriod2gLockedTo3",
+		"enabled",
+		"hideName",
+		"id",
+		"multicastToUnicastConversionEnabled",
+		"name",
+		"nativeNetworkId",
+		"network",
+		"passphrase",
+		"securityConfiguration",
+		"type",
+		"uapsdEnabled"
+	],
+	"official-radius-profiles": ["id", "name"],
+	"official-hotspot-vouchers": [
+		"activatedAt",
+		"authorizedGuestCount",
+		"authorizedGuestLimit",
+		"code",
+		"createdAt",
+		"dataUsageLimitMBytes",
+		"expired",
+		"expiresAt",
+		"id",
+		"name",
+		"rxRateLimitKbps",
+		"timeLimitMinutes",
+		"txRateLimitKbps",
+		"vouchers"
+	],
+	"official-switching-lags": ["deviceId", "id", "members", "metadata", "portIdxs", "type"],
+	"official-switch-stacks": ["deviceId", "id", "lags", "macAddress", "name", "order", "role", "units"],
+	"official-mc-lag-domains": ["deviceId", "id", "lags", "linkPortIdxs", "metadata", "name", "peers", "role"],
+	"official-vpn-servers": ["enabled", "id", "name", "type"],
+	"official-vpn-tunnels": ["id", "name", "type"],
+	"official-wans": ["id", "name"],
+	"official-dpi-applications": ["id", "name"],
+	"official-dpi-categories": ["id", "name"],
+	"official-countries": ["code", "name"]
+};
+
+/** The allow-list per endpoint, with the envelope keys merged in, as Sets. */
+const ALLOWED = new Map(Object.entries(ALLOWED_KEYS).map(([endpoint, keys]) => [endpoint, new Set([...BASE_KEYS, ...keys])]));
+
 /** Keys whose string values carry names/labels worth scrubbing (substring match). */
 const NAME_KEYS = /(name|hostname|user|email|comment|note|ssid|location|desc|domain|key)/i;
 
-/** Keys whose string values are tokens or secrets (substring match). */
-const SECRET_KEYS = /(token|cookie|csrf|secret|password|passwd|passphrase|psk|api[-_]?key|authorization|session)/i;
+/**
+ * Keys whose values are tokens or secrets in any spelling, camelCase included
+ * (`apiKey`, `voucherCode`, `csrfToken`, `x_shadow`, `x_password`).
+ */
+const SECRET_KEYS = /(token|cookie|csrf|secret|password|passwd|passphrase|psk|shadow|voucher|api.?key|authorization|session|credential)/i;
 
 /**
- * Keys whose NUMERIC values are still secret-ish — voucher codes, numeric ids,
- * numeric secrets (word-boundary-ish: "voucher_code" and "code" match,
- * "count", "portIdx" and "width" do not).
+ * Keys whose values are secret-ish only as whole words — voucher `code`,
+ * `pin`, `serial` — in every value type now (the r3 review: a string voucher
+ * code, a numeric password, a numeric psk). Word boundaries so `portIdx`,
+ * `count` and `origin` do not match.
  */
-const NUMERIC_SECRET_KEYS = /(^|[^a-z])(code|id|secret)([^a-z]|$)/i;
+const SECRET_WORD_KEYS = /(?:^|[^a-z])(?:code|pin|serial)(?:[^a-z]|$)/i;
+
+/**
+ * Keys whose NUMERIC values were always scrubbed (voucher codes, numeric ids,
+ * numeric secrets) — still scrubbed as numbers; their STRING values keep the
+ * pattern pass (uuid and 24-hex id stand-ins), which is what an `id` field
+ * actually carries.
+ */
+const NUMERIC_SECRET_KEYS = /(?:^|[^a-z])(?:code|id|secret)(?:[^a-z]|$)/i;
 
 /** Documentation MAC prefix (00:00:5e:00:53:xx — RFC 7042's documentation range). */
 const DOC_MAC_PREFIX = "00:00:5e:00:53:";
@@ -57,20 +362,29 @@ const DOC_IP_BLOCKS = [
 const DOC_IPV6_PREFIX = "2001:db8:";
 
 const MAC_PATTERN = /\b([0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b/gi;
+/**
+ * Bare MACs too — 12 hex digits with no separators (the r3 review's case).
+ * The run must not sit inside a longer hex-or-dash run: a uuid's trailing
+ * 12-hex segment is preceded by a dash and must reach the uuid pass intact.
+ */
+const BARE_MAC_PATTERN = /(^|[^0-9a-f-])([0-9a-f]{12})(?![0-9a-f-])/gi;
 const IPV4_PATTERN = /\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/g;
 const UUID_PATTERN = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const HEX24_PATTERN = /\b[0-9a-f]{24}\b/gi;
 /** A candidate IPv6-ish token (hex groups and colons, "::" included). */
 const IPV6_TOKEN = /[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){1,7}/gi;
+/** A MAC-shaped token — six 2-hex groups; the MAC pass owns these. */
+const MAC_SHAPED = /^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$/i;
 /** A domain-ish label run; the RFC 2606 allow-list decides what survives. */
 const DOMAIN_PATTERN = /\b(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}\b/gi;
 /** RFC 2606's reserved names — the only domains a fixture may keep. */
 const RFC2606 = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*(?:example\.(?:com|net|org)|test|example|invalid|localhost)$/i;
 
 /**
- * True when a candidate token is an IPv6 address: 8 hex groups, or exactly one
- * "::" with up to 7 groups around it. MACs (6 two-digit groups) and clock
- * times (hh:mm:ss) do not qualify.
+ * True when a candidate token is an IPv6 address or prefix: 8 hex groups, one
+ * "::" with up to 7 groups around it, or a 4–7 group prefix with no "::"
+ * (the r3 review's case — `2001:db8:abcd:1234` used to survive). MACs (6
+ * two-digit groups) and clock times (hh:mm:ss) do not qualify.
  * @param {string} token
  * @returns {boolean}
  */
@@ -84,7 +398,17 @@ export function isIpv6(token) {
 		return groups.length <= 7 && groups.every((part) => /^[0-9a-f]{1,4}$/i.test(part));
 	}
 	const groups = group(token);
-	return groups.length === 8 && groups.every((part) => /^[0-9a-f]{1,4}$/i.test(part));
+	return groups.length >= 4 && groups.length <= 8 && groups.every((part) => /^[0-9a-f]{1,4}$/i.test(part));
+}
+
+/**
+ * True when a key's value is a token or secret in any value type (whole-value
+ * replace).
+ * @param {string} key
+ * @returns {boolean}
+ */
+function isSecretKey(key) {
+	return SECRET_KEYS.test(key) || SECRET_WORD_KEYS.test(key);
 }
 
 /**
@@ -116,9 +440,10 @@ export function createScrubber() {
 	};
 	const docIpv6 = () => `${DOC_IPV6_PREFIX}${(ipv6Index++).toString(16)}::1`;
 	const docUuid = () => {
-		// Patterned, not random: u<index>-shaped uuid with fixed documentation nibbles.
-		const hex = (uuidIndex++).toString(16).padStart(12, "0");
-		return `u1a2b3c4${hex.slice(0, 1)}-d5e6-4f7a-8b9c-${hex.slice(0, 12).padEnd(12, "0")}`;
+		// Patterned, not random: fixed documentation nibbles with the run's index
+		// in the final group — uuid-shaped (the r4 battery asserts the pattern).
+		const hex = (uuidIndex++).toString(16).padStart(8, "0");
+		return `1a2b3c4d-e5f6-4a7b-8c9d-${hex}0000`;
 	};
 	const docHex24 = () => `1a2b3c4d5e6f7a8b${(hexIndex++).toString(16).padStart(8, "0")}`.slice(0, 24);
 	const docDomain = () => `record-${domainIndex++}.example.com`;
@@ -170,42 +495,71 @@ export function createScrubber() {
 }
 
 /**
- * Scrubs one JSON value (recursively): strings are pattern-scrubbed (MACs,
- * IPv6 addresses, IPv4s, uuids, 24-hex ids, and every domain that is not an
- * RFC 2606 name), string values under name-bearing keys are replaced, string
- * values under token/secret keys are replaced, and numbers under code/id/
- * secret keys are replaced. Object identity of the shape is kept; only values
- * change.
+ * Scrubs one recorded answer: keys not in the endpoint's allow-list are
+ * dropped at every depth — except a number under a non-secret-word key, which
+ * survives untouched (controller telemetry like `portIdx`), and a number
+ * under a secret-word key, which is kept but replaced. Allowed keys keep
+ * their values, pattern-scrubbed (MACs bare and separated, IPv4s, IPv6
+ * addresses and prefixes, uuids, 24-hex ids, non-RFC-2606 domains),
+ * name-bearing strings replaced, token/secret values replaced in every value
+ * type.
  *
- * @param {any} value
+ * @param {any} value the recorded answer
  * @param {ReturnType<typeof createScrubber>} [scrubber] a shared run (same source value → same stand-in)
- * @param {string} [key] the key the value sits under
+ * @param {string} endpoint the recorder endpoint the answer came from (selects the allow-list)
  * @returns {any} the scrubbed value
+ * @throws {Error} when the endpoint is not one the recorder knows — an
+ *   unlisted endpoint must fail loudly, not fall back to an open scrub
  */
-export function scrub(value, scrubber = createScrubber(), key = "") {
-	if (typeof value === "string") {
-		let out = value;
-		if (SECRET_KEYS.test(key)) return scrubber.secret(key);
-		if (NAME_KEYS.test(key) && out.trim() !== "") return scrubber.name(key);
-		out = out.replace(MAC_PATTERN, (mac) => scrubber.mac(mac));
-		// The isIpv6 gate keeps doc MACs (6 two-digit groups) and clock times out.
-		out = out.replace(IPV6_TOKEN, (token) => (isIpv6(token) ? scrubber.ipv6(token) : token));
-		out = out.replace(UUID_PATTERN, (uuid) => scrubber.uuid(uuid));
-		out = out.replace(HEX24_PATTERN, (hex) => scrubber.hexId(hex));
-		out = out.replace(IPV4_PATTERN, (ip) => scrubber.ip(ip));
-		out = out.replace(DOMAIN_PATTERN, (domain) => (RFC2606.test(domain) ? domain : scrubber.domain(domain)));
-		return out;
+export function scrub(value, scrubber = createScrubber(), endpoint = "") {
+	const allowed = ALLOWED.get(endpoint);
+	if (!allowed) {
+		throw new Error(`scrub() needs a recorder endpoint the allow-list knows, got ${JSON.stringify(endpoint)}`);
 	}
-	if (typeof value === "number" && Number.isFinite(value) && NUMERIC_SECRET_KEYS.test(key)) {
-		return scrubber.number(value);
-	}
-	if (Array.isArray(value)) return value.map((entry) => scrub(entry, scrubber, key));
-	if (value !== null && typeof value === "object") {
-		const out = {};
-		for (const [childKey, childValue] of Object.entries(value)) {
-			out[childKey] = scrub(childValue, scrubber, childKey);
+	const walk = (node, key) => {
+		if (typeof node === "string") {
+			let out = node;
+			if (isSecretKey(key)) return scrubber.number(out);
+			if (NAME_KEYS.test(key) && out.trim() !== "") return scrubber.name(key);
+			out = out.replace(UUID_PATTERN, (uuid) => scrubber.uuid(uuid));
+			out = out.replace(HEX24_PATTERN, (hex) => scrubber.hexId(hex));
+			out = out.replace(MAC_PATTERN, (mac) => scrubber.mac(mac));
+			out = out.replace(BARE_MAC_PATTERN, (_match, before, mac) => `${before}${scrubber.mac(mac)}`);
+			// The isIpv6 gate keeps clock times out; a MAC-shaped token is left
+			// alone — the separated-MAC pass already rewrote the real ones and the
+			// documentation MACs it produced are MAC-shaped themselves and must
+			// survive this pass unchanged.
+			out = out.replace(IPV6_TOKEN, (token) => (!isIpv6(token) || MAC_SHAPED.test(token) ? token : scrubber.ipv6(token)));
+			out = out.replace(UUID_PATTERN, (uuid) => scrubber.uuid(uuid));
+			out = out.replace(HEX24_PATTERN, (hex) => scrubber.hexId(hex));
+			out = out.replace(IPV4_PATTERN, (ip) => scrubber.ip(ip));
+			out = out.replace(DOMAIN_PATTERN, (domain) => (RFC2606.test(domain) ? domain : scrubber.domain(domain)));
+			return out;
 		}
-		return out;
-	}
-	return value;
+		if (typeof node === "number" && Number.isFinite(node) && (isSecretKey(key) || NUMERIC_SECRET_KEYS.test(key))) {
+			return scrubber.number(node);
+		}
+		if (Array.isArray(node)) return node.map((entry) => walk(entry, key));
+		if (node !== null && typeof node === "object") {
+			const out = {};
+			for (const [childKey, childValue] of Object.entries(node)) {
+				// The allow-list decides: a key the endpoint's shape does not carry is
+				// dropped — MACs, hostnames and `__proto__` used as keys included
+				// (and `__proto__` is never assigned, so nothing reaches a prototype).
+				// A finite NUMBER under an unknown non-secret-word key is the one
+				// exception: controller telemetry (`portIdx`, `count`) survives the
+				// pass untouched; under a secret-word key it is kept but replaced.
+				if (!allowed.has(childKey)) {
+					if (typeof childValue === "number" && Number.isFinite(childValue) && !SECRET_KEYS.test(childKey)) {
+						out[childKey] = SECRET_WORD_KEYS.test(childKey) ? scrubber.number(childValue) : childValue;
+					}
+					continue;
+				}
+				out[childKey] = walk(childValue, childKey);
+			}
+			return out;
+		}
+		return node;
+	};
+	return walk(value, "");
 }
