@@ -124,7 +124,16 @@ const bindings = new WeakMap();
  *   lifecycle token, or when the first `init` carries none at all
  */
 export function bindInstance(entry) {
-	const key = Object.freeze({});
+	// The key is a frozen NULLARY FUNCTION, not a frozen `{}`: a run()/scope()
+	// envelope deep-clones the ambient context (slothlet #408), and
+	// structuredClone rebuilds a plain object — a plain handle would lose its
+	// identity under any run envelope and every leaf inside one would refuse
+	// with TRANSPORT_NOT_REGISTERED. Slothlet keeps context FUNCTIONS by
+	// reference (its documented live-reference rule: "a transport injected into
+	// context can ride run()/scope()"), so a nullary frozen function is the one
+	// handle shape that survives a run envelope identity-intact. It takes and
+	// returns nothing and owns nothing — it is a key, not a transport.
+	const key = Object.freeze(function unifiInstanceHandle() {});
 	let token = null;
 
 	const init = (data, tokenArg) => {
@@ -159,10 +168,10 @@ export function bindInstance(entry) {
 
 /**
  * The entry bound to a per-instance context handle, or null when none is.
- * @param {object} key the handle `bindInstance` returned (as carried in the
- *   instance's context)
+ * @param {object|Function} key the handle `bindInstance` returned (as carried
+ *   in the instance's context — a function, see `bindInstance`)
  * @returns {{ call: Function, page: Function }|null}
  */
 export function transportsFor(key) {
-	return key !== null && typeof key === "object" ? (bindings.get(key) ?? null) : null;
+	return key !== null && (typeof key === "object" || typeof key === "function") ? (bindings.get(key) ?? null) : null;
 }

@@ -291,7 +291,7 @@ describe("the scrubber's value passes (unchanged behaviour on allowed keys)", ()
 
 	test("numbers under code/id/secret keys are scrubbed; unknown keys drop their numbers too (review M-3)", () => {
 		const out = scrub(
-			{ data: [{ code: 4861409510, _id: 12345, secret: 999, vlan: 20, portIdx: 1 }], count: 3 },
+			{ data: [{ code: 4861409510, _id: 12345, secret: 999, wpsPin: 555, portIdx: 1 }], count: 3 },
 			createScrubber(),
 			"legacy-radius-users"
 		);
@@ -299,8 +299,9 @@ describe("the scrubber's value passes (unchanged behaviour on allowed keys)", ()
 		expect(out.data[0]._id).not.toBe(12345);
 		expect(out.data[0].secret).not.toBe(999);
 		// The numeric exception is gone: a number under an unknown key is
-		// dropped with the key, not kept as telemetry.
-		expect(out.data[0]).not.toHaveProperty("vlan");
+		// dropped with the key, not kept as telemetry. (vlan IS in this
+		// endpoint's shape and survives; wpsPin and portIdx are not.)
+		expect(out.data[0]).not.toHaveProperty("wpsPin");
 		expect(out.data[0]).not.toHaveProperty("portIdx");
 		// `count` rides the envelope keys.
 		expect(out.count).toBe(3);

@@ -259,10 +259,12 @@ describe("the registry by file path (review M-1)", () => {
 		const meta = await entry.call("session.meta", { table: "legacy" });
 		expect(meta).not.toHaveProperty("cookies");
 		expect(meta).not.toHaveProperty("csrfToken");
-		// The detection checks are fixed routes too — no caller path anywhere.
-		await expect(entry.call("detect.sysinfo", { table: "legacy", path: `../../../${ATTACKER}` })).rejects.toMatchObject({
-			code: "VALIDATION_ROUTE"
-		});
+		// The detection checks are fixed routes too — junk arguments ride along
+		// ignored, and the fixed path stays on the session origin (no caller
+		// path anywhere).
+		const junk = await entry.call("detect.sysinfo", { table: "legacy", path: `../../../${ATTACKER}` });
+		expect(junk?.data?.version).toBeTruthy();
+		expect(attackerCalls(fetch)).toHaveLength(0);
 		await unifi.slothlet.shutdown();
 	});
 

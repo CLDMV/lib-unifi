@@ -157,16 +157,9 @@ export async function createUnifi(config = {}) {
 	// release wiring survives a reload (a runtime `lifecycle.on` belongs to the
 	// old emitter and is dropped by it). The key goes into the context: it is
 	// the one object the factory and the leaves share, and it is `===` itself
-	// across reload(), reload({keepInstanceID:true}) and restart().
-	//
-	// The handle is a frozen NULLARY FUNCTION, not a frozen `{}`: a run()/scope()
-	// envelope deep-clones the context (slothlet #408), and structuredClone
-	// rebuilds a plain object — the handle's identity would be lost under any
-	// run envelope and every leaf would refuse. Slothlet keeps context FUNCTIONS
-	// by reference (its documented live-reference rule: "a transport injected
-	// into context can ride run()/scope()"), so a nullary frozen function is the
-	// one handle shape that survives a run envelope identity-intact. It takes
-	// and returns nothing and owns nothing — it is a key, not a transport.
+	// across reload(), reload({keepInstanceID:true}) and restart(). The handle
+	// is a frozen nullary function — see src/lib/registry.mjs for why not a
+	// plain object (a run()/scope() envelope deep-clones the context).
 	const { key: instanceHandle, lifecycle } = bindInstance(entry);
 	const composed = await slothlet({
 		// A path string in node mode (the layout doc's shape: the api/ folder
