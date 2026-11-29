@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-11-28T11:30:00-08:00 (1795901400)
+ *	@Last modified time: 2026-11-29T09:15:00-08:00 (1795972500)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -60,6 +60,12 @@ import { resolveUrl } from "./url.mjs";
  * (cookie + CSRF headers, self re-login on a missing session and once on a
  * 401). The offline/skip-login cache read becomes fixture replay in the test
  * harness; `process.exit` paths become typed errors.
+ *
+ * Both closures carry a `close()` (r6 M-1/M-3): the terminal step of a
+ * genuine shutdown — the factory's `revoke` calls it. It nulls the
+ * credentials, clears every session and (official) the cached site id, so
+ * nothing in the closure can authenticate afterwards; a subsequent login
+ * attempt fails with AUTH_NO_CREDENTIALS / OFFICIAL_NO_API_KEY.
  */
 
 /** The Integration API's maximum page size; larger values are silently clamped. */
@@ -237,6 +243,7 @@ function cookieHeader(cookies) {
  * }} auth
  * @returns {{
  *   call: (leafName: string, args?: object) => Promise<any>,
+ *   close: () => void,
  * }}
  *   `call` answers the LEGACY_PLANS route-table names plus the reserved
  *   session/detection routes (`session.login`, `session.meta`,
@@ -244,6 +251,8 @@ function cookieHeader(cookies) {
  *   `detect.bootstrap`). Everything else — the credentials, the session
  *   state, the login — is behind those route names inside this closure; the
  *   registered entry (src/lib/registry.mjs) carries the dispatches only.
+ *   `close` is the shutdown's terminal step: the credentials and every
+ *   session are dropped, so nothing here can authenticate afterwards.
  */
 export function createLegacyAuth(auth) {
 	// The secret state: the legacy account, and the per-site session (cookies,
@@ -267,7 +276,9 @@ export function createLegacyAuth(auth) {
 	 * Both attempts failing throws AuthError("AUTH_LOGIN_FAILED").
 	 */
 	async function login(siteKey) {
-		const { username, password } = auth.credentials;
+		// `close()` nulls the credentials — after a shutdown a login attempt is
+		// refused here, never sent (r6 M-1/M-3).
+		const { username, password } = auth.credentials ?? {};
 		if (!username || password === null || password === undefined) {
 			throw new AuthError("AUTH_NO_CREDENTIALS", "legacy login requested but no legacy username/password was given to createUnifi");
 		}
@@ -588,9 +599,22 @@ export function createLegacyAuth(auth) {
 		sessions.clear();
 	}
 
-	// The handed-out surface: the route dispatch only. login, meta, setMeta,
-	// clearAll and the detection checks answer through RESERVED_ROUTES (M-1).
-	return { call };
+	/**
+	 * The terminal step of a genuine shutdown (r6 M-1/M-3): the credentials
+	 * and every session are dropped, so nothing in this closure — a login, a
+	 * re-login on a 401, a detection check — can authenticate afterwards. The
+	 * factory's `revoke` calls it once; the entry's `closed` flag refuses the
+	 * dispatches themselves.
+	 */
+	function close() {
+		sessions.clear();
+		auth.credentials = null;
+	}
+
+	// The handed-out surface: the route dispatch and the shutdown teardown.
+	// login, meta, setMeta, clearAll and the detection checks answer through
+	// RESERVED_ROUTES (M-1).
+	return { call, close };
 }
 
 /**
@@ -605,7 +629,11 @@ export function createLegacyAuth(auth) {
  * @returns {{
  *   call: (leafName: string, args?: object) => Promise<any>,
  *   page: (leafName: string, args?: object) => Promise<any>,
+ *   close: () => void,
  * }}
+ *   `close` is the shutdown's terminal step (r6 M-1/M-3): the API key and the
+ *   cached site id are dropped, so nothing here can send a credentialed
+ *   request afterwards.
  */
 export function createOfficialTransport(transport) {
 	/** The site UUID, resolved once per instance from the sites collection. */
@@ -823,7 +851,19 @@ export function createOfficialTransport(transport) {
 		return send("GET", path, { offset, limit });
 	}
 
-	return { call, page };
+	/**
+	 * The terminal step of a genuine shutdown (r6 M-1/M-3): the API key and
+	 * the cached site id are dropped, so every send afterwards fails with
+	 * OFFICIAL_NO_API_KEY instead of carrying the key anywhere. The factory's
+	 * `revoke` calls it once; the entry's `closed` flag refuses the dispatches
+	 * themselves.
+	 */
+	function close() {
+		transport.apiKey = null;
+		cachedSiteId = null;
+	}
+
+	return { call, page, close };
 }
 
 /**

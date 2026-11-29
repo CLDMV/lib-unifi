@@ -6,8 +6,8 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:56:06-08:00 (1795870566)
+ *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
+ *	@Last modified time: 2026-11-29T09:10:00-08:00 (1795972200)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,7 +17,7 @@ import slothlet from "@cldmv/slothlet";
 import { fileURLToPath } from "node:url";
 import { normalizeConfig, normalizeCredentials } from "./lib/config.mjs";
 import { createLegacyAuth, createOfficialTransport } from "./lib/auth-client.mjs";
-import { ValidationError } from "./lib/errors.mjs";
+import { TransportError, ValidationError } from "./lib/errors.mjs";
 import { bindInstance } from "#registry";
 
 /**
@@ -42,6 +42,16 @@ import { bindInstance } from "#registry";
  * registry is reached through the package `imports` entry `#registry`, which
  * gives the entry and every leaf one shared copy; it exports only
  * `bindInstance` (which mints a fresh key per call) and `transportsFor`.
+ *
+ * The instance's shutdown (r6) is TERMINAL here too: the registry's
+ * non-restart shutdown handler calls the factory's `revoke`, which sets a
+ * `closed` flag the entry's `call`/`page` check first — a captured entry
+ * sends nothing after the shutdown (review M-1) — and drops the credentials
+ * and sessions inside the auth closures. The factory also requires exactly
+ * one lifecycle init call to have bound the entry right after composition
+ * (review M-2): a stranger that drove the store's config.lifecycle first (the
+ * r5 probe P race) poisons the compose, which is released and its error
+ * rethrown — fail closed.
  *
  * There is no host-mount surface: no `api.add` manifest, no exported api dir.
  * Callers that embed the library (the Digby drivers) call the factory from
@@ -138,8 +148,26 @@ export async function createUnifi(config = {}) {
 	// name behind the closures; nothing on the entry can send a request a leaf
 	// could not. Async, so a refusal is a rejection like every other route
 	// error; frozen, so a holder of the entry cannot re-point its dispatches.
+	//
+	// r6 M-1: the entry checks a `closed` flag FIRST. The terminal shutdown
+	// (r6 M-3 ruling (a)) runs `revoke` below — an entry captured before the
+	// shutdown refuses every dispatch and sends nothing, not even a login
+	// POST; the credentials and the sessions are dropped inside the closures.
+	let closed = false;
+	const shutdownRefusal = () =>
+		new TransportError(
+			"TRANSPORT_NOT_REGISTERED",
+			"the instance is shut down — its transports are closed and its credentials are gone; compose a fresh instance with createUnifi()"
+		);
+	const revoke = () => {
+		if (closed) return;
+		closed = true;
+		legacyAuth.close();
+		officialTransport.close();
+	};
 	const entry = Object.freeze({
 		call: async (leafName, args = {}) => {
+			if (closed) throw shutdownRefusal();
 			const table = args?.table;
 			if (table === "legacy") return legacyAuth.call(leafName, args);
 			if (table === "official") return officialTransport.call(leafName, args);
@@ -148,19 +176,26 @@ export async function createUnifi(config = {}) {
 				`call() needs args.table "legacy" or "official" — no route table answers ${JSON.stringify(String(table ?? ""))}`
 			);
 		},
-		page: async (leafName, args = {}) => officialTransport.page(leafName, args)
+		page: async (leafName, args = {}) => {
+			if (closed) throw shutdownRefusal();
+			return officialTransport.page(leafName, args);
+		}
 	});
 	// bindInstance creates the per-instance key and the lifecycle wiring: the
 	// config-level `init` handler registers the entry under the key at the cold
 	// start (and at a restart's init), `shutdown` releases it — both pinned to
 	// slothlet's lifecycle token, both re-subscribed on every load, so the
 	// release wiring survives a reload (a runtime `lifecycle.on` belongs to the
-	// old emitter and is dropped by it). The key goes into the context: it is
-	// the one object the factory and the leaves share, and it is `===` itself
-	// across reload(), reload({keepInstanceID:true}) and restart(). The handle
-	// is a frozen nullary function — see src/lib/registry.mjs for why not a
-	// plain object (a run()/scope() envelope deep-clones the context).
-	const { key: instanceHandle, lifecycle } = bindInstance(entry);
+	// old emitter and is dropped by it). A NON-RESTART shutdown is terminal:
+	// the registry calls `revoke` and refuses every later init, with any
+	// token. The key goes into the context: it is the one object the factory
+	// and the leaves share, and it is `===` itself across reload(),
+	// reload({keepInstanceID:true}) and restart() (that option becomes
+	// `reload({ instance: "keep" })` at the slothlet 4.0 bump — swap it here,
+	// in src/lib/registry.mjs, src/lib/crud.mjs and the README). The handle is
+	// a frozen nullary arrow — see src/lib/registry.mjs for why not a plain
+	// object (a run()/scope() envelope deep-clones the context).
+	const { key: instanceHandle, lifecycle, verify, release } = bindInstance(entry, revoke);
 	const composed = await slothlet({
 		// A path string in node mode (the layout doc's shape: the api/ folder
 		// next to this entry, resolved the same from src/ and from dist/).
@@ -185,6 +220,25 @@ export async function createUnifi(config = {}) {
 		// lifecycle subscribers, not a runtime `lifecycle.on`.
 		lifecycle
 	});
+	// r6 M-2: exactly ONE init call — the factory's own — must have bound the
+	// entry by now. The store's config.lifecycle is reachable before the
+	// genuine init emits, so a stranger could have pinned its own token first
+	// (the r5 probe P race); every init invocation is counted, refused ones
+	// included, and anything but exactly one is a fail-closed path: release
+	// the instance (entry closed, credentials dropped, binding gone), tear
+	// slothlet's instance down best-effort, and rethrow.
+	try {
+		verify();
+	} catch (error) {
+		release();
+		try {
+			await composed.slothlet.shutdown();
+		} catch {
+			// Best-effort: the entry is already closed over, so nothing can send
+			// a credentialed request even if slothlet's own teardown errors.
+		}
+		throw error;
+	}
 	return composed;
 }
 
