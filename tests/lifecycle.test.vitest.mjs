@@ -827,8 +827,11 @@ describe("r8 S-2 — the redundant closure guards are pinned (probe7 section G)"
 	 * Sweeps `close()` across k microtask boundaries of a pending `call`
 	 * (probe7 section G): the promise starts, k no-op microtasks run, `close()`
 	 * lands, and the call settles. Records, per k, the guard that fired (the
-	 * frame after `shutdownRefusal` on the stack), how many calls were on the
-	 * wire when it did, and how many credentialed requests went out after.
+	 * frame after `shutdownRefusal` on the stack), how many of the PENDING
+	 * call's own requests were on the wire when it did (`preClose` counts every
+	 * wire call — a prep that established a session has already made some —
+	 * `own` is the pending call's share), and how many credentialed requests
+	 * went out after.
 	 */
 	async function sweepClose(prep, maxK = 40) {
 		const rows = [];
@@ -836,6 +839,7 @@ describe("r8 S-2 — the redundant closure guards are pinned (probe7 section G)"
 			const fetch = gatedFetch(legacyRoutes());
 			const legacy = authClient.createLegacyAuth(mkLegacyAuth(fetch));
 			await prep?.(legacy, fetch);
+			const from = fetch.calls.length;
 			const pending = legacy.call("networks.list");
 			pending.catch(() => {});
 			for (let i = 0; i < k; i++) await Promise.resolve();
@@ -850,7 +854,7 @@ describe("r8 S-2 — the redundant closure guards are pinned (probe7 section G)"
 				frame = refusalFrame(caught) ?? "other";
 			}
 			const credAfter = fetch.calls.slice(preClose).filter(credentialed).length;
-			rows.push({ k, frame, error, preClose, credAfter });
+			rows.push({ k, frame, error, preClose, own: preClose - from, credAfter });
 		}
 		return rows;
 	}
@@ -901,11 +905,12 @@ describe("r8 S-2 — the redundant closure guards are pinned (probe7 section G)"
 		// resolved but before the retry send is entered: the refusal comes from
 		// the ORIGINAL send (one `send` frame — with the boundary gone the
 		// retry's own top check fires from a nested send, two frames), with the
-		// 401'd GET and the re-login POST both already on the wire (2).
-		const boundary = rows.find((row) => fn(row.frame) === "send" && sendFrames(row.error) === 1 && row.preClose === 2);
+		// 401'd GET and the re-login POST both already on the wire (2 of the
+		// pending call's own requests).
+		const boundary = rows.find((row) => fn(row.frame) === "send" && sendFrames(row.error) === 1 && row.own === 2);
 		expect(
 			boundary,
-			`no k hit the post-re-login boundary: ${JSON.stringify(rows.map(({ k, frame, preClose }) => ({ k, frame, preClose })))}`
+			`no k hit the post-re-login boundary: ${JSON.stringify(rows.map(({ k, frame, own, preClose }) => ({ k, frame, own, preClose })))}`
 		).toBeTruthy();
 		const frames = new Set(rows.map((row) => fn(row.frame)));
 		expect(frames, "the post-fetch boundary in send() fires for some k").toContain("send");
