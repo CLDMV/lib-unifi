@@ -147,9 +147,15 @@ const CA = await contextAsync();
  * a checkout (the `lib-unifi-dev` condition), dist/ under `npm run test:dist`
  * (LIB_UNIFI_TEST_DIST=1). Resolved relative to the tests/ folder: the
  * factory itself imports the same file, so this is the very module record
- * whose closures the composed instances carry.
+ * whose closures the composed instances carry. `@vite-ignore` keeps vite-node
+ * from transforming the module — its guard pins read function names off
+ * error stacks, and vite's transform of the minified dist file sourcemaps
+ * those frames back to src with unreliable name mappings (a frame came back
+ * named "relogin"); natively loaded, the names are the real ones in both
+ * builds.
  */
 const authClient = await import(
+	/* @vite-ignore */
 	new URL(process.env.LIB_UNIFI_TEST_DIST === "1" ? "../dist/lib/auth-client.mjs" : "../src/lib/auth-client.mjs", import.meta.url)
 );
 
