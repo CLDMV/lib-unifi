@@ -56,7 +56,10 @@ async function caps() {
  * removed from the context. Looked up under the per-instance context handle
  * (`context.unifi.handle`, placed by the factory) — the handle is `===`
  * itself across reload(), reload({keepInstanceID:true}) and restart(), so no
- * id string is read or parsed. The entry exposes ONLY the route-table
+ * id string is read or parsed. (At the slothlet 4.0 bump
+ * `reload({ keepInstanceID: true })` becomes `reload({ instance: "keep" })` —
+ * swap the mention here, in src/index.mjs, src/lib/registry.mjs and the
+ * README.) The entry exposes ONLY the route-table
  * dispatches: `call(leafName, args)` with `args.table` picking "official" or
  * "legacy", and `page(leafName, args)` for the official paged collections
  * (review M-1).
