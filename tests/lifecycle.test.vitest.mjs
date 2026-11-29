@@ -76,7 +76,10 @@ function gatedFetch(routes) {
 		const parsed = new URL(String(url));
 		const record = {
 			method: (init.method ?? "GET").toUpperCase(),
-			path: parsed.pathname,
+			// `pathname`, not `path`: the wire predicates below read the same
+			// field the underlying mock records, so they are just as real on a
+			// held request as on a served one.
+			pathname: parsed.pathname,
 			port: parsed.port,
 			headers: init.headers ?? {},
 			body: init.body ?? null
@@ -102,9 +105,9 @@ function gatedFetch(routes) {
 	return gated;
 }
 
-const isOsLogin = (call) => call.method === "POST" && call.path === "/api/auth/login";
-const isLegacyLogin = (call) => call.method === "POST" && call.path === "/api/login";
-const isNetworkconf = (call) => call.method === "GET" && /\/rest\/networkconf$/.test(call.path);
+const isOsLogin = (call) => call.method === "POST" && call.pathname === "/api/auth/login";
+const isLegacyLogin = (call) => call.method === "POST" && call.pathname === "/api/login";
+const isNetworkconf = (call) => call.method === "GET" && /\/rest\/networkconf$/.test(call.pathname);
 /** The 401 a held or overridden request answers with once the test releases it. */
 const answer401 = () =>
 	new Response('{"meta":{"rc":"error","msg":"api.err.LoginRequired"}}', { status: 401, headers: { "content-type": "application/json" } });
@@ -450,7 +453,7 @@ describe("r7 M-1 — the in-flight half: a login or re-login already on the wire
 			`credentialed calls after the shutdown: ${JSON.stringify(
 				after.map(
 					(call) =>
-						`${call.method}${call.port ? " :" + call.port : ""} ${call.path}${call.headers?.Cookie ? " [Cookie]" : ""}${String(call.body ?? "").includes("doc-password") ? " [password body]" : ""}`
+						`${call.method}${call.port ? " :" + call.port : ""} ${call.pathname}${call.headers?.Cookie ? " [Cookie]" : ""}${String(call.body ?? "").includes("doc-password") ? " [password body]" : ""}`
 				)
 			)}`
 		).toHaveLength(0);
