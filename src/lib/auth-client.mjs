@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-11-29T09:25:00-08:00 (1795973100)
+ *	@Last modified time: 2026-11-29T11:30:00-08:00 (1795980600)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -65,8 +65,29 @@ import { resolveUrl } from "./url.mjs";
  * genuine shutdown — the factory's `revoke` calls it. It nulls the
  * credentials, clears every session and (official) the cached site id, so
  * nothing in the closure can authenticate afterwards; a subsequent login
- * attempt fails with AUTH_NO_CREDENTIALS / OFFICIAL_NO_API_KEY.
+ * attempt fails with AUTH_NO_CREDENTIALS / OFFICIAL_NO_API_KEY. The legacy
+ * closure also carries a `closed` flag `close()` sets (r7 M-1, the in-flight
+ * half): `login`, `send`, `call` and `setSession` check it at EVERY await
+ * boundary, so a login or 401 re-login already on the wire when the shutdown
+ * lands is refused at the next boundary — no `setSession` refill, no step-2
+ * password POST, no re-login, no retry, no credentialed request of any kind
+ * goes out after the shutdown. `shutdownRefusal()` (below) is the one error
+ * every refused path answers, shared with the entry in src/index.mjs.
  */
+
+/**
+ * The refusal every closed path answers once the instance is terminally shut
+ * down (r6/r7 M-1): the entry refuses its dispatches, and the legacy closure
+ * refuses an in-flight login, re-login, retry or session write. One factory,
+ * one message — the entry in src/index.mjs imports it, so a caller catching
+ * on the code or the message catches every refusal of a shut-down instance.
+ * @returns {TransportError}
+ */
+export const shutdownRefusal = () =>
+	new TransportError(
+		"TRANSPORT_NOT_REGISTERED",
+		"the instance is shut down — its transports are closed and its credentials are gone; compose a fresh instance with createUnifi()"
+	);
 
 /** The Integration API's maximum page size; larger values are silently clamped. */
 export const PAGE_LIMIT = 200;
@@ -252,7 +273,9 @@ function cookieHeader(cookies) {
  *   state, the login — is behind those route names inside this closure; the
  *   registered entry (src/lib/registry.mjs) carries the dispatches only.
  *   `close` is the shutdown's terminal step: the credentials and every
- *   session are dropped, so nothing here can authenticate afterwards.
+ *   session are dropped and the closure's `closed` flag goes up, so nothing
+ *   here can authenticate afterwards — and an in-flight login, re-login or
+ *   send is refused at every await boundary (r7 M-1).
  */
 export function createLegacyAuth(auth) {
 	// The secret state: the legacy account, and the per-site session (cookies,
@@ -260,9 +283,21 @@ export function createLegacyAuth(auth) {
 	// the probe writes back.
 	const sessions = new Map();
 
+	// Set by `close()` (r7 M-1, the in-flight half): once true, every await
+	// boundary in `login`, `send` and `call` refuses — a login or a 401
+	// re-login already on the wire when the shutdown lands sends nothing
+	// afterwards. `setSession` refuses too, so a boundary that is ever missed
+	// cannot refill the cleared session map either.
+	let closed = false;
+
 	const session = (siteKey) => sessions.get(siteKey || auth.site) ?? null;
 
 	function setSession(siteKey, patch) {
+		// r7 M-1 (the addendum): the closure ITSELF refuses — a late session
+		// write (an in-flight login's answer that arrives after the shutdown)
+		// can never refill the cleared map, even if a caller-side check were
+		// ever missed.
+		if (closed) throw shutdownRefusal();
 		const key = siteKey || auth.site;
 		sessions.set(key, { ...(sessions.get(key) ?? {}), ...patch });
 	}
@@ -277,11 +312,14 @@ export function createLegacyAuth(auth) {
 	 */
 	async function login(siteKey) {
 		// `close()` nulls the credentials — after a shutdown a login attempt is
-		// refused here, never sent (r6 M-1/M-3).
+		// refused here, never sent (r6 M-1/M-3). The `closed` check (r7 M-1) is
+		// belt-and-braces: a login whose credentials were copied before the
+		// shutdown must still refuse at the closure level.
 		const { username, password } = auth.credentials ?? {};
 		if (!username || password === null || password === undefined) {
 			throw new AuthError("AUTH_NO_CREDENTIALS", "legacy login requested but no legacy username/password was given to createUnifi");
 		}
+		if (closed) throw shutdownRefusal();
 
 		const key = siteKey || auth.site;
 		const startedAt = Date.now();
@@ -330,6 +368,12 @@ export function createLegacyAuth(auth) {
 			osError = new AuthError("AUTH_LOGIN_FAILED", `UniFi OS login to ${osLoginUrl} failed: ${err?.message ?? err}`);
 		}
 
+		// r7 M-1, the step-1 await boundary: the shutdown landed while the UniFi
+		// OS login was on the wire — the credentials are already gone, so no
+		// session is stored (setSession refuses too) and step 2 — the password
+		// body POST to :8443 — never runs.
+		if (closed) throw shutdownRefusal();
+
 		// --- Step 2: legacy controller login on :8443 ---
 		try {
 			const res = await auth.fetch(legacyLoginUrl.toString(), {
@@ -365,6 +409,10 @@ export function createLegacyAuth(auth) {
 				`legacy login to ${legacyLoginUrl} answered ${res.status}${cookies.length ? "" : " with no session cookie"}`
 			);
 		} catch (err) {
+			// r7 M-1, the step-2 await boundary: the shutdown landed while the
+			// legacy attempt was on the wire — the shutdown refusal (this very
+			// throw, or setSession's) is the answer, never AUTH_LOGIN_FAILED.
+			if (closed) throw shutdownRefusal();
 			sessions.delete(key);
 			throw new AuthError("AUTH_LOGIN_FAILED", `login failed after ${Date.now() - startedAt}ms total (UniFi OS + legacy attempts)`, {
 				attempts: [osError?.message, err?.message].filter(Boolean)
@@ -423,6 +471,11 @@ export function createLegacyAuth(auth) {
 	 * UniFi OS port to the legacy fallback port).
 	 */
 	async function send(site, plan, args, relogin) {
+		// r7 M-1: an in-flight send is refused at every await boundary once the
+		// instance is shut down — before the fetch (a retry's own top), after
+		// the fetch (before a re-login), and after the re-login (before the
+		// retry).
+		if (closed) throw shutdownRefusal();
 		const requestUrl = resolveUrl(siteDataFor(site), plan.endpoint, { id: args.id });
 		let res;
 		try {
@@ -438,10 +491,17 @@ export function createLegacyAuth(auth) {
 			throw new TransportError("TRANSPORT_REQUEST_FAILED", `${plan.method} ${requestUrl} failed: ${err?.message ?? err}`);
 		}
 
+		// r7 M-1, the fetch boundary: nothing further — least of all a
+		// re-login with the credentials — runs once the instance is closed.
+		if (closed) throw shutdownRefusal();
+
 		if (res.status === 401 && relogin) {
 			// Session expired mid-flight: clear it, log in again, retry once.
 			sessions.delete(site);
 			await login(site);
+			// r7 M-1, the re-login boundary: the retry (a Cookie GET) never
+			// goes out after a shutdown.
+			if (closed) throw shutdownRefusal();
 			return send(site, plan, args, false);
 		}
 
@@ -523,6 +583,9 @@ export function createLegacyAuth(auth) {
 		}
 		if (!hasSession(site)) {
 			await login(site);
+			// r7 M-1: the shutdown landed while the login was on the wire — the
+			// call stops here; nothing is sent.
+			if (closed) throw shutdownRefusal();
 		}
 		return send(site, plan, { id, data }, relogin);
 	}
@@ -601,13 +664,17 @@ export function createLegacyAuth(auth) {
 	}
 
 	/**
-	 * The terminal step of a genuine shutdown (r6 M-1/M-3): the credentials
-	 * and every session are dropped, so nothing in this closure — a login, a
-	 * re-login on a 401, a detection check — can authenticate afterwards. The
-	 * factory's `revoke` calls it once; the entry's `closed` flag refuses the
-	 * dispatches themselves.
+	 * The terminal step of a genuine shutdown (r6 M-1/M-3; r7 M-1 the
+	 * in-flight half): the credentials and every session are dropped, and the
+	 * closure's `closed` flag goes up — `login`, `send`, `call` and
+	 * `setSession` refuse at every await boundary, so a login or a 401
+	 * re-login already on the wire when this runs sends nothing afterwards
+	 * (no session refill, no step-2 password POST, no re-login, no retry).
+	 * The factory's `revoke` calls it once; the entry's `closed` flag refuses
+	 * the dispatches themselves.
 	 */
 	function close() {
+		closed = true;
 		sessions.clear();
 		auth.credentials = null;
 	}

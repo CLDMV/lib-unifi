@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-11-29T09:10:00-08:00 (1795972200)
+ *	@Last modified time: 2026-11-29T11:30:00-08:00 (1795980600)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -16,8 +16,8 @@
 import slothlet from "@cldmv/slothlet";
 import { fileURLToPath } from "node:url";
 import { normalizeConfig, normalizeCredentials } from "./lib/config.mjs";
-import { createLegacyAuth, createOfficialTransport } from "./lib/auth-client.mjs";
-import { TransportError, ValidationError } from "./lib/errors.mjs";
+import { createLegacyAuth, createOfficialTransport, shutdownRefusal } from "./lib/auth-client.mjs";
+import { ValidationError } from "./lib/errors.mjs";
 import { bindInstance } from "#registry";
 
 /**
@@ -154,11 +154,10 @@ export async function createUnifi(config = {}) {
 	// shutdown refuses every dispatch and sends nothing, not even a login
 	// POST; the credentials and the sessions are dropped inside the closures.
 	let closed = false;
-	const shutdownRefusal = () =>
-		new TransportError(
-			"TRANSPORT_NOT_REGISTERED",
-			"the instance is shut down — its transports are closed and its credentials are gone; compose a fresh instance with createUnifi()"
-		);
+	// The refusal is the one `shutdownRefusal()` (src/lib/auth-client.mjs) —
+	// the same error the closures answer at every await boundary (r7 M-1), so
+	// a caller catching on the code catches every refusal of a shut-down
+	// instance.
 	const revoke = () => {
 		if (closed) return;
 		closed = true;
@@ -224,19 +223,28 @@ export async function createUnifi(config = {}) {
 	// entry by now. The store's config.lifecycle is reachable before the
 	// genuine init emits, so a stranger could have pinned its own token first
 	// (the r5 probe P race); every init invocation is counted, refused ones
-	// included, and anything but exactly one is a fail-closed path: release
-	// the instance (entry closed, credentials dropped, binding gone), tear
-	// slothlet's instance down best-effort, and rethrow.
+	// included, and anything but exactly one is a fail-closed path: tear
+	// slothlet's instance down best-effort (before the release, so the
+	// registry's shutdown handler refuses nothing and no
+	// WARNING_LIFECYCLE_HANDLER_ERROR is logged — r7 nit), then release the
+	// instance unconditionally (entry closed, credentials dropped, binding
+	// gone) and rethrow.
 	try {
 		verify();
 	} catch (error) {
-		release();
+		// Tear slothlet's instance down BEFORE the release (r7 nit): with the
+		// closure not yet terminated, the registry's shutdown handler runs
+		// with the genuine token and refuses nothing, so the race path no
+		// longer logs slothlet's WARNING_LIFECYCLE_HANDLER_ERROR. `release` is
+		// then the unconditional belt-and-braces teardown — it sets
+		// `terminated`, drops the binding and runs the idempotent `revoke`.
 		try {
 			await composed.slothlet.shutdown();
 		} catch {
 			// Best-effort: the entry is already closed over, so nothing can send
 			// a credentialed request even if slothlet's own teardown errors.
 		}
+		release();
 		throw error;
 	}
 	return composed;
