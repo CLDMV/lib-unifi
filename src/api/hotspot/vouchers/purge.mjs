@@ -13,6 +13,7 @@
  *
  */
 
+import { ValidationError } from "../../../lib/errors.mjs";
 import { officialWrite } from "../../../lib/crud.mjs";
 
 /**
@@ -22,11 +23,27 @@ import { officialWrite } from "../../../lib/crud.mjs";
  * `hotspot.vouchers.delete(id)` requires an id and can never turn into a
  * delete-all through a falsy one (review M-B). Official-only.
  *
- * @param {{ dryRun?: boolean }} [options]
+ * The confirm gate (review M-D): a real delete-all runs ONLY on exactly
+ * `{ confirm: true }` — no other key may ride along, and `confirm` must be
+ * the boolean true, not a truthy value. A dry run (`{ dryRun: true }`, with
+ * or without the confirm) sends nothing and needs no confirm.
+ *
+ * @param {{ confirm?: true, dryRun?: boolean }} [options]
  * @returns {Promise<object>} `{ ok: true, capability: "official", response }`, or the
  *   dry-run description — a dry run sends nothing
+ * @throws {ValidationError} `VALIDATION_CONFIRM` when the options are not an
+ *   explicit `{ confirm: true }` (a dry run excepted)
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function run(options = {}) {
-	return officialWrite("hotspot.vouchers", { method: "DELETE", relative: "hotspot/vouchers", vars: {}, body: null }, options ?? {});
+	const o = options ?? {};
+	const keys = o !== null && typeof o === "object" && !Array.isArray(o) ? Object.keys(o) : null;
+	const shapeOk = keys !== null && keys.every((key) => key === "confirm" || key === "dryRun") && (o.dryRun === true || o.confirm === true);
+	if (!shapeOk) {
+		throw new ValidationError(
+			"VALIDATION_CONFIRM",
+			"hotspot.vouchers.purge deletes EVERY voucher on the site — it runs only on exactly { confirm: true }"
+		);
+	}
+	return officialWrite("hotspot.vouchers.purge", {}, o);
 }
