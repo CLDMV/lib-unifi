@@ -49,10 +49,23 @@ describe("hotspot.vouchers.delete", () => {
 });
 
 describe("hotspot.vouchers.purge", () => {
-	test("the explicit delete-all leaf sends the collection DELETE", async () => {
+	test("purge refuses anything that is not an explicit { confirm: true } (review M-D)", async () => {
 		const fetch = mockFetch(officialRoutes());
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: API_KEY });
-		const result = await unifi.hotspot.vouchers.purge();
+		for (const args of [undefined, null, {}, { confirm: false }, "yes", 1, [], { confirm: 1 }, { confirm: true, stray: "x" }]) {
+			await expect(unifi.hotspot.vouchers.purge(args), `args ${JSON.stringify(args) ?? "undefined"}`).rejects.toMatchObject({
+				code: "VALIDATION_CONFIRM"
+			});
+		}
+		// Nothing was sent for any of them.
+		expect(fetch.calls.some((call) => call.method === "DELETE")).toBe(false);
+		await unifi.slothlet.shutdown();
+	});
+
+	test("the explicit delete-all leaf sends the collection DELETE only on { confirm: true }", async () => {
+		const fetch = mockFetch(officialRoutes());
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: API_KEY });
+		const result = await unifi.hotspot.vouchers.purge({ confirm: true });
 		expect(result).toMatchObject({ ok: true, capability: "official", response: { vouchersDeleted: 2 } });
 		const del = fetch.calls.find((call) => call.method === "DELETE" && call.pathname === `${sitePath}/hotspot/vouchers`);
 		expect(del).toBeTruthy();
@@ -62,7 +75,7 @@ describe("hotspot.vouchers.purge", () => {
 	test("the purge dry run describes the collection DELETE and sends nothing", async () => {
 		const fetch = mockFetch(officialRoutes());
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: API_KEY });
-		const plan = await unifi.hotspot.vouchers.purge({ dryRun: true });
+		const plan = await unifi.hotspot.vouchers.purge({ confirm: true, dryRun: true });
 		expect(plan).toMatchObject({
 			dryRun: true,
 			capability: "official",

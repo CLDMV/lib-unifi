@@ -7,65 +7,209 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:56:09-08:00 (1795870569)
+ *	@Last modified time: 2026-11-28T10:40:00-08:00 (1795896000)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 import { describe, expect, test } from "vitest";
-import { createScrubber, scrub } from "./helpers/scrub.mjs";
+import { createScrubber, isIpv6, scrub } from "./helpers/scrub.mjs";
 
 /**
  * @fileoverview The fixture recorder's scrubber (tests/recorder.mjs) on
- * synthetic input. The recorder itself is the maintainer's tool and is never
- * run by the suite — only its scrubber is tested here.
+ * synthetic input, r4 form: an allow-list per recorder endpoint — keys the
+ * endpoint's documented shape does not carry are DROPPED, and the r3 review's
+ * surviving cases (string voucher codes, camelCase secret keys, bare MACs,
+ * numeric secrets, IPv6 prefixes, data-bearing object keys) are all closed.
+ * The recorder itself is the maintainer's tool and is never run by the suite —
+ * only its scrubber is tested here.
  */
 
-const SYNTHETIC = {
-	name: "Office AP 1st floor",
-	hostname: "udm-pro.homelab.example.internal",
-	desc: "Front desk printer",
-	email: "ops@example-corp.net",
-	mac: "aa:bb:cc:dd:ee:ff",
-	ipAddress: "10.0.14.22",
-	fixed_ip: "10.0.14.200",
-	last_ip: "10.0.14.201",
-	domain: "files.example-corp.net",
-	key: "files.example-corp.net",
-	id: "d1a2b3c4-d5e6-4f7a-8b9c-0d1e2f3a4b5c",
-	_id: "a1b2c3d4e5f6a7b8c9d0e1f2",
-	token: "TOKEN=live-session-token-value",
-	x_password: "live-radius-password",
-	csrfToken: "live-csrf-value",
-	nested: {
-		name: "IoT VLAN 20",
-		uplink: { uplink_mac: "AA:BB:CC:DD:EE:01", uplink_device_name: "Core Switch" },
-		rows: [{ mac: "aa:bb:cc:dd:ee:02", ip: "10.0.14.23" }]
-	},
-	kept: { enabled: true, count: 3, version: "7.4.187", ratio: 1.5, nothing: null }
-};
-
-describe("the recorder's scrubber", () => {
-	test("names, MACs, IPs, ids, tokens and secrets are all replaced", () => {
-		const out = scrub(SYNTHETIC);
+describe("the recorder's scrubber allow-list", () => {
+	test("allowed keys keep their shape and are scrubbed; unknown keys are dropped", () => {
+		const out = scrub(
+			{
+				meta: { rc: "ok" },
+				data: [
+					{
+						_id: "a1b2c3d4e5f6a7b8c9d0e1f2",
+						name: "Office AP 1st floor",
+						hostname: "udm-pro.homelab.example.internal",
+						mac: "aa:bb:cc:dd:ee:ff",
+						fixed_ip: "10.0.14.200",
+						use_fixedip: true,
+						// Not part of the endpoint's documented shape:
+						serial: "F09FC2ABCDEF",
+						last_ip: "10.0.14.201",
+						attackerNote: "exfil-note"
+					}
+				]
+			},
+			createScrubber(),
+			"legacy-user-records"
+		);
 		const rendered = JSON.stringify(out);
-		// No source value survives.
 		for (const secret of [
 			"Office AP 1st floor",
 			"udm-pro.homelab.example.internal",
-			"Front desk printer",
-			"ops@example-corp.net",
 			"aa:bb:cc:dd:ee:ff",
-			"10.0.14.",
-			"d1a2b3c4-d5e6-4f7a-8b9c-0d1e2f3a4b5c",
+			"10.0.14.200",
 			"a1b2c3d4e5f6a7b8c9d0e1f2",
-			"live-session-token-value",
-			"live-radius-password",
-			"live-csrf-value",
-			"IoT VLAN 20",
-			"Core Switch",
-			"example-corp.net"
+			"F09FC2ABCDEF",
+			"10.0.14.201",
+			"exfil-note"
+		]) {
+			expect(rendered.includes(secret), secret).toBe(false);
+		}
+		// The dropped keys are gone, not merely scrubbed.
+		expect(out.data[0]).not.toHaveProperty("serial");
+		expect(out.data[0]).not.toHaveProperty("last_ip");
+		expect(out.data[0]).not.toHaveProperty("attackerNote");
+		// The allowed keys survived the drop pass.
+		expect(out.data[0]).toHaveProperty("mac");
+		expect(out.data[0]).toHaveProperty("fixed_ip");
+		expect(out.meta).toEqual({ rc: "ok" });
+	});
+
+	test("the string voucher code is scrubbed; a camelCase spelling the shape does not carry is dropped", () => {
+		const out = scrub(
+			{
+				data: [{ id: "a2b3c4d5-e6f7-4a8b-9c0d-2e3f4a5b6c7d", code: "ABC-123456", voucherCode: "XY-99-ZZ", name: "guest-24h" }]
+			},
+			createScrubber(),
+			"official-hotspot-vouchers"
+		);
+		const rendered = JSON.stringify(out);
+		for (const secret of ["ABC-123456", "XY-99-ZZ"]) {
+			expect(rendered.includes(secret), secret).toBe(false);
+		}
+		expect(out.data[0]).not.toHaveProperty("voucherCode");
+	});
+
+	test("x_shadow and x_password never survive", () => {
+		const out = scrub(
+			{
+				data: [
+					{
+						_id: "r1a2b3c4d5e6f7a8b9c0d1e2",
+						name: "device-auth-1",
+						x_password: "live-radius-password",
+						x_shadow: "$6$rounds=4096$salt$hash"
+					}
+				]
+			},
+			createScrubber(),
+			"legacy-radius-users"
+		);
+		const rendered = JSON.stringify(out);
+		expect(rendered.includes("live-radius-password")).toBe(false);
+		expect(rendered.includes("$6$rounds")).toBe(false);
+		expect(out.data[0]).not.toHaveProperty("x_shadow");
+	});
+
+	test("numeric password/psk and pin values are scrubbed — every value type", () => {
+		const numeric = scrub(
+			{ data: [{ _id: "r1a2b3c4d5e6f7a8b9c0d1e2", name: "device-auth-1", x_password: 12345678 }] },
+			createScrubber(),
+			"legacy-radius-users"
+		);
+		expect(numeric.data[0].x_password).not.toBe(12345678);
+		// Keys the endpoint's shape does not carry are dropped whole.
+		const dropped = scrub(
+			{ data: [{ _id: "a1", name: "n", password: 12345678, psk: 987654, pin: "1234" }] },
+			createScrubber(),
+			"legacy-admins"
+		);
+		expect(dropped.data[0]).not.toHaveProperty("password");
+		expect(dropped.data[0]).not.toHaveProperty("psk");
+		expect(dropped.data[0]).not.toHaveProperty("pin");
+	});
+
+	test("bare 12-hex MACs are scrubbed like separated ones", () => {
+		const scrubber = createScrubber();
+		const out = scrub({ data: [{ mac: "a1b2c3d4e5f6", hostname: "ap.example.test" }] }, scrubber, "legacy-clients");
+		expect(out.data[0].mac).toMatch(/^00:00:5e:00:53:[0-9a-f]{2}$/);
+		expect(out.data[0].mac).not.toBe("a1b2c3d4e5f6");
+	});
+
+	test("a 4-group IPv6 prefix is read as an IPv6 and scrubbed", () => {
+		expect(isIpv6("2001:db8:abcd:1234")).toBe(true);
+		const out = scrub({ data: [{ ipaddr: "2001:db8:abcd:1234", name: "IoT" }] }, createScrubber(), "legacy-networkconf");
+		expect(out.data[0].ipaddr).toMatch(/^2001:db8:/);
+		expect(out.data[0].ipaddr).not.toBe("2001:db8:abcd:1234");
+		// Clock times still do not qualify.
+		expect(isIpv6("12:34:56")).toBe(false);
+	});
+
+	test("MACs and hostnames used as object keys are dropped", () => {
+		const out = scrub(
+			{
+				data: [
+					{
+						mac: "aa:bb:cc:dd:ee:01",
+						"aa:bb:cc:dd:ee:ff": { ip: "10.0.14.22" },
+						"router.example.com": { ip: "10.0.14.23" }
+					}
+				]
+			},
+			createScrubber(),
+			"legacy-clients"
+		);
+		const rendered = JSON.stringify(out);
+		expect(rendered.includes("aa:bb:cc:dd:ee:ff")).toBe(false);
+		expect(rendered.includes("router.example.com")).toBe(false);
+		expect(out.data[0]).not.toHaveProperty("aa:bb:cc:dd:ee:ff");
+		expect(out.data[0]).not.toHaveProperty("router.example.com");
+		// The allowed row keys survived.
+		expect(out.data[0].mac).toMatch(/^00:00:5e:00:53:/);
+	});
+
+	test("a __proto__ key is dropped and cannot pollute the output", () => {
+		const input = JSON.parse('{"meta":{"rc":"ok"},"data":[{"_id":"a1","__proto__":{"polluted":"yes"},"name":"n"}]}');
+		const out = scrub(input, createScrubber(), "legacy-user-records");
+		expect(Object.getPrototypeOf(out)).toBe(Object.prototype);
+		expect(Object.getPrototypeOf(out.data[0])).toBe(Object.prototype);
+		expect(Object.getOwnPropertyNames(out.data[0])).not.toContain("__proto__");
+		expect(JSON.stringify(out)).not.toContain("polluted");
+	});
+
+	test("an endpoint the allow-list does not know is refused, not scrubbed open", () => {
+		expect(() => scrub({ a: 1 }, createScrubber(), "made-up-endpoint")).toThrow(/allow-list/);
+		expect(() => scrub({ a: 1 }, createScrubber(), "")).toThrow(/allow-list/);
+	});
+
+	test("country codes are scrubbed too — the fail-closed reading of `code`", () => {
+		const out = scrub({ data: [{ code: "DE", name: "Germany" }] }, createScrubber(), "official-countries");
+		expect(JSON.stringify(out)).not.toContain('"DE"');
+	});
+});
+
+describe("the scrubber's value passes (unchanged behaviour on allowed keys)", () => {
+	const SYNTHETIC = {
+		meta: { rc: "ok" },
+		data: [
+			{
+				_id: "a1b2c3d4e5f6a7b8c9d0e1f2",
+				name: "Front desk printer",
+				hostname: "printer.example-corp.net",
+				mac: "aa:bb:cc:dd:ee:ff",
+				fixed_ip: "10.0.14.200",
+				use_fixedip: true,
+				local_dns_record: "printer.example-corp.net"
+			}
+		]
+	};
+
+	test("names, MACs, IPs and ids are all replaced", () => {
+		const out = scrub(SYNTHETIC, createScrubber(), "legacy-user-records");
+		const rendered = JSON.stringify(out);
+		for (const secret of [
+			"Front desk printer",
+			"printer.example-corp.net",
+			"aa:bb:cc:dd:ee:ff",
+			"10.0.14.200",
+			"a1b2c3d4e5f6a7b8c9d0e1f2"
 		]) {
 			expect(rendered.includes(secret), secret).toBe(false);
 		}
@@ -73,76 +217,73 @@ describe("the recorder's scrubber", () => {
 
 	test("MACs map into the documentation range consistently", () => {
 		const scrubber = createScrubber();
-		const out = scrub({ a: "aa:bb:cc:dd:ee:ff", b: "aa:bb:cc:dd:ee:ff", c: "AA-BB-CC-DD-EE-01" }, scrubber);
-		expect(out.a).toBe(out.b);
-		expect(out.a).toMatch(/^00:00:5e:00:53:[0-9a-f]{2}$/);
-		expect(out.c).toMatch(/^00:00:5e:00:53:[0-9a-f]{2}$/);
-		expect(out.a).not.toBe(out.c);
+		const out = scrub(
+			{ data: [{ mac: "aa:bb:cc:dd:ee:ff" }, { mac: "aa:bb:cc:dd:ee:ff" }, { mac: "AA-BB-CC-DD-EE-01" }] },
+			scrubber,
+			"legacy-clients"
+		);
+		expect(out.data[0].mac).toBe(out.data[1].mac);
+		expect(out.data[0].mac).toMatch(/^00:00:5e:00:53:[0-9a-f]{2}$/);
+		expect(out.data[2].mac).toMatch(/^00:00:5e:00:53:[0-9a-f]{2}$/);
+		expect(out.data[0].mac).not.toBe(out.data[2].mac);
 	});
 
 	test("IPs land in the RFC 5737 documentation blocks", () => {
-		const out = scrub({ a: "10.0.14.22", b: "10.0.14.200", gateway: "10.0.14.1" });
-		for (const ip of [out.a, out.b, out.gateway]) {
+		const out = scrub({ data: [{ fixed_ip: "10.0.14.22" }, { fixed_ip: "10.0.14.200" }] }, createScrubber(), "legacy-clients");
+		for (const ip of [out.data[0].fixed_ip, out.data[1].fixed_ip]) {
 			expect(ip).toMatch(/^(192\.0\.2|198\.51\.100|203\.0\.113)\.\d{1,3}$/);
 		}
 	});
 
 	test("ids become patterned stand-ins, not real-shaped ids", () => {
-		const out = scrub({ uuid: "d1a2b3c4-d5e6-4f7a-8b9c-0d1e2f3a4b5c", hex24: "a1b2c3d4e5f6a7b8c9d0e1f2" });
-		expect(out.uuid).toMatch(/^u1a2b3c4.-d5e6-4f7a-8b9c-[0-9a-f]{12}$/);
-		expect(out.uuid).not.toBe("d1a2b3c4-d5e6-4f7a-8b9c-0d1e2f3a4b5c");
-		expect(out.hex24).toMatch(/^[0-9a-f]{24}$/);
-		expect(out.hex24).not.toBe("a1b2c3d4e5f6a7b8c9d0e1f2");
-	});
-
-	test("domain-bearing fields are scrubbed; numbers and booleans are untouched", () => {
-		const out = scrub(SYNTHETIC);
-		expect(out.domain).not.toContain("example-corp.net");
-		expect(out.key).not.toContain("example-corp.net");
-		expect(out.kept).toEqual({ enabled: true, count: 3, version: "7.4.187", ratio: 1.5, nothing: null });
+		const out = scrub(
+			{ data: [{ _id: "d1a2b3c4-d5e6-4f7a-8b9c-0d1e2f3a4b5c" }, { _id: "a1b2c3d4e5f6a7b8c9d0e1f2" }] },
+			createScrubber(),
+			"legacy-user-records"
+		);
+		expect(out.data[0]._id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+		expect(out.data[0]._id).not.toBe("d1a2b3c4-d5e6-4f7a-8b9c-0d1e2f3a4b5c");
+		expect(out.data[1]._id).toMatch(/^[0-9a-f]{24}$/);
+		expect(out.data[1]._id).not.toBe("a1b2c3d4e5f6a7b8c9d0e1f2");
 	});
 
 	test("a shared scrubber maps the same source value to the same stand-in across calls", () => {
 		const scrubber = createScrubber();
-		const first = scrub({ mac: "aa:bb:cc:dd:ee:ff", ip: "10.0.14.22" }, scrubber);
-		const second = scrub({ mac: "aa:bb:cc:dd:ee:ff", ip: "10.0.14.22" }, scrubber);
+		const first = scrub({ data: [{ mac: "aa:bb:cc:dd:ee:ff", fixed_ip: "10.0.14.22" }] }, scrubber, "legacy-clients");
+		const second = scrub({ data: [{ mac: "aa:bb:cc:dd:ee:ff", fixed_ip: "10.0.14.22" }] }, scrubber, "legacy-clients");
 		expect(second).toEqual(first);
 	});
 
-	test("passphrase and psk keys are secrets", () => {
-		const out = scrub({ passphrase: "hunter2-psk", x_passphrase: "hunter2-psk", psk: "wifi-live-psk", wpaPsk: "wpa-live-psk" });
-		const rendered = JSON.stringify(out);
-		for (const secret of ["hunter2-psk", "wifi-live-psk", "wpa-live-psk"]) {
-			expect(rendered.includes(secret), secret).toBe(false);
-		}
-	});
-
-	test("IPv6 addresses map into 2001:db8::/32; MACs and times are not read as IPv6", () => {
-		const out = scrub({ wanIp6: "2001:db8:abcd::1", ipv6Addresses: ["2600:1700:aaaa::5"], nested: { ip6: "fe80::1" } });
-		for (const ip of [out.wanIp6, ...out.ipv6Addresses, out.nested.ip6]) {
+	test("IPv6 addresses map into 2001:db8::/32", () => {
+		const out = scrub({ data: [{ ipaddr: "2001:db8:abcd::1" }, { ipaddr: "2600:1700:aaaa::5" }] }, createScrubber(), "legacy-networkconf");
+		for (const ip of [out.data[0].ipaddr, out.data[1].ipaddr]) {
 			expect(ip).toMatch(/^2001:db8:/);
 		}
-		expect(out.wanIp6).not.toBe("2001:db8:abcd::1");
-		const untouched = scrub({ mac: "aa:bb:cc:dd:ee:ff", when: "12:34:56" });
-		expect(untouched.mac).toMatch(/^00:00:5e:00:53:/);
-		expect(untouched.when).toBe("12:34:56");
+		expect(out.data[0].ipaddr).not.toBe("2001:db8:abcd::1");
 	});
 
 	test("numbers under code/id/secret keys are scrubbed; other numbers are untouched", () => {
-		const out = scrub({ code: 4861409510, voucher_code: 12345, secret: 999, count: 3, ratio: 1.5, portIdx: 1 });
-		expect(out.code).not.toBe(4861409510);
-		expect(out.voucher_code).not.toBe(12345);
-		expect(out.secret).not.toBe(999);
+		const out = scrub(
+			{ data: [{ code: 4861409510, _id: 12345, secret: 999, vlan: 20, count: 3, portIdx: 1 }] },
+			createScrubber(),
+			"legacy-radius-users"
+		);
+		expect(out.data[0].code).not.toBe(4861409510);
+		expect(out.data[0]._id).not.toBe(12345);
+		expect(out.data[0].secret).not.toBe(999);
+		expect(out.data[0].vlan).toBe(20);
+		// `count` rides the envelope keys, `portIdx` is not a secret word.
 		expect(out.count).toBe(3);
-		expect(out.ratio).toBe(1.5);
-		expect(out.portIdx).toBe(1);
+		expect(out.data[0].portIdx).toBe(1);
 	});
 
 	test("only RFC 2606 names survive the domain pass", () => {
-		const out = scrub({ target: "cldmv.net", fqdn: "nas.acme.com", keep: "docs.example.com", also: "example.org" });
-		expect(out.target).not.toContain("cldmv.net");
-		expect(out.fqdn).not.toContain("acme.com");
-		expect(out.keep).toBe("docs.example.com");
-		expect(out.also).toBe("example.org");
+		const out = scrub(
+			{ data: [{ local_dns_record: "nas.acme.com", name: "keep-docs.example.com" }] },
+			createScrubber(),
+			"legacy-user-records"
+		);
+		expect(out.data[0].local_dns_record).not.toContain("acme.com");
+		expect(out.data[0].name).toBe("name-example");
 	});
 });

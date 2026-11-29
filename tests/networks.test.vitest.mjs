@@ -227,3 +227,22 @@ describe("networks.get (dual path)", () => {
 		await unifi.slothlet.shutdown();
 	});
 });
+
+describe("id slots refuse traversal (review S-B)", () => {
+	test('networks.update refuses ".." — it would target the site resource', async () => {
+		const fetch = mockFetch(officialRoutes());
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: { apiKey: "doc-api-key" } });
+		await expect(unifi.networks.update("..", { name: "x" }, { dryRun: true })).rejects.toMatchObject({
+			code: "VALIDATION_ID_REQUIRED"
+		});
+		expect(fetch.calls.some((call) => call.method === "PUT")).toBe(false);
+		await unifi.slothlet.shutdown();
+	});
+
+	test('networks.get refuses ".."', async () => {
+		const fetch = mockFetch(officialRoutes());
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: { apiKey: "doc-api-key" } });
+		await expect(unifi.networks.get("..")).rejects.toMatchObject({ code: "VALIDATION_ID_REQUIRED" });
+		await unifi.slothlet.shutdown();
+	});
+});

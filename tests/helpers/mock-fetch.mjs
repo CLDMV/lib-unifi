@@ -41,11 +41,31 @@ export function fixture(name) {
 	return JSON.parse(readFileSync(path.join(fixturesDir, `${name}.json`), "utf8"));
 }
 
+/** The redirect statuses fetch follows by default, and what each does to the request. */
+const REDIRECTS = {
+	301: { method: "GET", body: false },
+	302: { method: "GET", body: false },
+	303: { method: "GET", body: false },
+	307: { method: null, body: true },
+	308: { method: null, body: true }
+};
+
+/** The most hops the mock will follow before giving up (a loop guard, not behavior). */
+const MAX_REDIRECT_HOPS = 5;
+
 /**
  * Builds a mock fetch. Routes are matched in order; the first route whose
  * method and path match (and whose optional `match` predicate passes) serves
  * the response. `calls` records every request the library made, so tests can
  * assert what was sent — and that a dry run sent nothing.
+ *
+ * Redirects are EMULATED the way undici's fetch follows them by default
+ * (`redirect: "follow"` — what the library gets when it does not pass
+ * `redirect: "manual"`): a 301/302/303 re-issues the request as GET without a
+ * body, a 307/308 replays the same method, headers and body — cross-origin
+ * included, exactly the leak shape the r3 review probed. When the caller passes
+ * `redirect: "manual"` the 3xx response is returned untouched and nothing is
+ * followed, matching undici.
  *
  * @param {Array<{
  *   method?: string,
@@ -61,10 +81,10 @@ export function fixture(name) {
 export function createMockFetch(routes) {
 	/** @type {object[]} */
 	const calls = [];
-	/** @type {any} */
-	const mock = async (url, init = {}) => {
+
+	/** Records one wire call. */
+	const record = (parsed, init) => {
 		const method = (init.method ?? "GET").toUpperCase();
-		const parsed = new URL(String(url));
 		calls.push({
 			url: parsed.toString(),
 			pathname: parsed.pathname,
@@ -73,28 +93,66 @@ export function createMockFetch(routes) {
 			body: init.body ?? null,
 			index: calls.length
 		});
+	};
+
+	/** The first route matching this request, or null. */
+	const matchRoute = (parsed, init, method) => {
 		for (const route of routes) {
 			if (route.method && route.method.toUpperCase() !== method) continue;
 			const pathMatches = typeof route.path === "string" ? parsed.pathname === route.path : route.path.test(parsed.pathname);
 			if (!pathMatches) continue;
 			if (route.match && !route.match({ url: parsed, init, method })) continue;
-			const headers = new Headers(route.headers ?? {});
-			for (const cookie of route.setCookie ?? []) headers.append("set-cookie", cookie);
-			// `_source` is fixture provenance for the reader, not controller data.
-			const body = route.body !== null && typeof route.body === "object" && !Array.isArray(route.body) ? { ...route.body } : route.body;
-			if (body && typeof body === "object" && !Array.isArray(body)) delete body._source;
-			const raw = body === undefined ? "" : typeof body === "string" ? body : JSON.stringify(body);
-			return new Response(raw, { status: route.status ?? 200, headers });
+			return route;
 		}
-		return new Response(
-			JSON.stringify({
-				statusCode: 404,
-				statusName: "NOT_FOUND",
-				code: "api.not-found",
-				message: `no mock route matched ${method} ${parsed.pathname}`
-			}),
-			{ status: 404, headers: { "Content-Type": "application/json" } }
-		);
+		return null;
+	};
+
+	/** Builds the Response a route answers with. */
+	const serve = (route) => {
+		const headers = new Headers(route.headers ?? {});
+		for (const cookie of route.setCookie ?? []) headers.append("set-cookie", cookie);
+		// `_source` is fixture provenance for the reader, not controller data.
+		const body = route.body !== null && typeof route.body === "object" && !Array.isArray(route.body) ? { ...route.body } : route.body;
+		if (body && typeof body === "object" && !Array.isArray(body)) delete body._source;
+		const raw = body === undefined ? "" : typeof body === "string" ? body : JSON.stringify(body);
+		return new Response(raw, { status: route.status ?? 200, headers });
+	};
+
+	/** @type {any} */
+	const mock = async (url, init = {}) => {
+		let parsed = new URL(String(url));
+		let requestInit = init;
+		for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
+			const method = (requestInit.method ?? "GET").toUpperCase();
+			record(parsed, requestInit);
+			const route = matchRoute(parsed, requestInit, method);
+			const response = route
+				? serve(route)
+				: new Response(
+						JSON.stringify({
+							statusCode: 404,
+							statusName: "NOT_FOUND",
+							code: "api.not-found",
+							message: `no mock route matched ${method} ${parsed.pathname}`
+						}),
+						{ status: 404, headers: { "Content-Type": "application/json" } }
+					);
+			const redirect = REDIRECTS[response.status];
+			const location = response.headers.get("location");
+			if (!redirect || !location || requestInit.redirect === "manual") return response;
+			// Follow the way undici does: resolve Location against the request
+			// URL, 307/308 replay method + headers + body, 301/302/303 become GET.
+			const next = new URL(location, parsed);
+			const replayMethod = redirect.method ?? method;
+			const headers = { ...(requestInit.headers ?? {}) };
+			if (!redirect.body) delete headers["Content-Type"];
+			requestInit = { ...requestInit, method: replayMethod, headers, body: redirect.body ? requestInit.body : undefined };
+			parsed = next;
+		}
+		return new Response(JSON.stringify({ message: "too many redirects" }), {
+			status: 508,
+			headers: { "Content-Type": "application/json" }
+		});
 	};
 	mock.calls = calls;
 	return mock;

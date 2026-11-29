@@ -108,3 +108,35 @@ describe("radius.users (legacy, unifi-cli's radius-sync surface)", () => {
 		await unifi.slothlet.shutdown();
 	});
 });
+
+describe("writes refuse a missing id (review: absent id on writes)", () => {
+	test("radius.users.delete(undefined) refuses — it used to send DELETE …/{id}", async () => {
+		const fetch = mockFetch(legacyRoutes());
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
+		await unifi.capabilities();
+		const callsBefore = fetch.calls.length;
+		await expect(unifi.radius.users.delete(undefined)).rejects.toMatchObject({ code: "VALIDATION_ID_REQUIRED" });
+		expect(fetch.calls.length).toBe(callsBefore);
+		await unifi.slothlet.shutdown();
+	});
+
+	test("radius.users.delete(undefined) refuses on a dry run too", async () => {
+		const fetch = mockFetch(legacyRoutes());
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
+		await unifi.capabilities();
+		const callsBefore = fetch.calls.length;
+		await expect(unifi.radius.users.delete(undefined, { dryRun: true })).rejects.toMatchObject({ code: "VALIDATION_ID_REQUIRED" });
+		expect(fetch.calls.length).toBe(callsBefore);
+		await unifi.slothlet.shutdown();
+	});
+
+	test("radius.users.update(undefined, …) refuses", async () => {
+		const fetch = mockFetch(legacyRoutes());
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
+		await unifi.capabilities();
+		await expect(unifi.radius.users.update(undefined, [{ name: "device-auth-1" }])).rejects.toMatchObject({
+			code: "VALIDATION_ID_REQUIRED"
+		});
+		await unifi.slothlet.shutdown();
+	});
+});

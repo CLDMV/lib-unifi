@@ -279,3 +279,12 @@ describe("dns.records writes and single reads (official)", () => {
 		await unifi.slothlet.shutdown();
 	});
 });
+
+describe("id slots refuse traversal (review S-B)", () => {
+	test('dns.records.get refuses ".."', async () => {
+		const fetch = mockFetch(officialRoutes());
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: { apiKey: "doc-api-key" } });
+		await expect(unifi.dns.records.get("..")).rejects.toMatchObject({ code: "VALIDATION_ID_REQUIRED" });
+		await unifi.slothlet.shutdown();
+	});
+});

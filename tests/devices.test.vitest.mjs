@@ -140,3 +140,19 @@ describe("devices reads and actions (official-only)", () => {
 		await unifi.slothlet.shutdown();
 	});
 });
+
+describe("id slots refuse traversal (review S-B)", () => {
+	test('devices.get refuses ".."', async () => {
+		const fetch = mockFetch(officialRoutes());
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: { apiKey: "doc-api-key" } });
+		await expect(unifi.devices.get("..")).rejects.toMatchObject({ code: "VALIDATION_ID_REQUIRED" });
+		await unifi.slothlet.shutdown();
+	});
+
+	test('devices.statistics.latest refuses ".."', async () => {
+		const fetch = mockFetch(officialRoutes());
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: { apiKey: "doc-api-key" } });
+		await expect(unifi.devices.statistics.latest("..")).rejects.toMatchObject({ code: "VALIDATION_ID_REQUIRED" });
+		await unifi.slothlet.shutdown();
+	});
+});

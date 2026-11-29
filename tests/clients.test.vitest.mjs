@@ -266,3 +266,12 @@ describe("clients.get (dual path)", () => {
 		await unifi.slothlet.shutdown();
 	});
 });
+
+describe("id slots refuse traversal (review S-B)", () => {
+	test('clients.get refuses ".."', async () => {
+		const fetch = mockFetch(officialRoutes());
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: { apiKey: "doc-api-key" } });
+		await expect(unifi.clients.get("..")).rejects.toMatchObject({ code: "VALIDATION_ID_REQUIRED" });
+		await unifi.slothlet.shutdown();
+	});
+});

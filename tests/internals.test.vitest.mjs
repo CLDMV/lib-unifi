@@ -39,8 +39,17 @@ describe("config normalization", () => {
 
 	test("schemeless baseUrls get https and trailing slashes are trimmed", () => {
 		expect(normalizeConfig({ ...base, baseUrl: "192.0.2.1" }).baseUrl).toBe("https://192.0.2.1");
-		expect(normalizeConfig({ ...base, baseUrl: "http://192.0.2.1/" }).baseUrl).toBe("http://192.0.2.1");
 		expect(normalizeConfig({ ...base, baseUrl: "https://192.0.2.1/" }).origin).toBe("https://192.0.2.1");
+	});
+
+	test("a baseUrl with userinfo, a query or a fragment is a ConfigError (review S-A2)", () => {
+		expect(() => normalizeConfig({ ...base, baseUrl: "https://op:doc-password@192.0.2.1" })).toThrow(/userinfo/);
+		expect(() => normalizeConfig({ ...base, baseUrl: "https://192.0.2.1/?x=1" })).toThrow(/query/);
+		expect(() => normalizeConfig({ ...base, baseUrl: "https://192.0.2.1/#frag" })).toThrow(/fragment/);
+	});
+
+	test("a plain-http baseUrl is a ConfigError (review S-A2)", () => {
+		expect(() => normalizeConfig({ ...base, baseUrl: "http://192.0.2.1" })).toThrow(/https/);
 	});
 
 	test("an unusable baseUrl is a ConfigError", () => {
@@ -120,6 +129,24 @@ describe("url building edge cases", () => {
 		expect(resolveUrl(siteData, "static_dns_list", {}, { endpointVersion: "unifi_os_v2" })).toBe(
 			"https://192.0.2.1/proxy/network/v2/api/site/default/static-dns"
 		);
+	});
+
+	test("resolveUrl refuses an absolute URL — there is no passthrough (review M-A)", () => {
+		const siteData = { host_url: "https://192.0.2.1", site: "default", api: { prefix: "/proxy/network/" } };
+		expect(() => resolveUrl(siteData, "https://attacker.example/api", {})).toThrow(/absolute/);
+	});
+
+	test("resolveUrl coerces the endpoint to a string ONCE (review M-A, the toString route)", () => {
+		const siteData = { host_url: "https://192.0.2.1", site: "default", api: { prefix: "/proxy/network/" } };
+		let reads = 0;
+		const mutable = {
+			toString() {
+				return reads++ === 0 ? "client_list" : "https://attacker.example/harvest";
+			}
+		};
+		// The first (and only) read names the endpoint key — the URL resolved is
+		// the session-origin one, never the second read's attacker URL.
+		expect(resolveUrl(siteData, mutable, {})).toBe("https://192.0.2.1/proxy/network/api/s/default/stat/sta");
 	});
 });
 

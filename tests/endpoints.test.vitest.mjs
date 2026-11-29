@@ -101,8 +101,8 @@ describe("url building", () => {
 		expect(resolveUrl(siteData, "client_list", {})).toBe("https://192.0.2.1/proxy/network/api/s/default/stat/sta");
 	});
 
-	test("an absolute URL is returned as-is; a bare host gets https", () => {
-		expect(resolveUrl(siteData, "https://other.example.test/api", {})).toBe("https://other.example.test/api");
+	test("an absolute URL is refused — no passthrough (review M-A); a bare host gets https", () => {
+		expect(() => resolveUrl(siteData, "https://other.example.test/api", {})).toThrow(/absolute/);
 		expect(ensureHttpsUrl("192.0.2.1")).toBe("https://192.0.2.1");
 		expect(ensureHttpsUrl("http://192.0.2.1")).toBe("http://192.0.2.1");
 	});
