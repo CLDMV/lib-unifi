@@ -6,8 +6,8 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:56:06-08:00 (1795870566)
+ *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
+ *	@Last modified time: 2026-11-29T09:35:00-08:00 (1795973700)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -69,8 +69,9 @@ export function normalizeConfig(raw = {}) {
 	if (!/^https?:\/\//i.test(baseUrl)) {
 		baseUrl = `https://${baseUrl.replace(/^\/+/, "")}`;
 	}
-	baseUrl = baseUrl.replace(/\/+$/, "");
-
+	// No trailing-slash trim before the parse: "https://h//" parses to the
+	// path "//" and must be refused as one — only the BARE origin (pathname
+	// "/") is a baseUrl (r6 nit).
 	let parsed;
 	try {
 		parsed = new URL(baseUrl);
@@ -106,7 +107,8 @@ export function normalizeConfig(raw = {}) {
 		);
 	}
 	// The origin only: the API prefixes are the library's own, so a baseUrl
-	// carrying a path has nothing to attach them to (review S-A).
+	// carrying a path has nothing to attach them to (review S-A) — an empty
+	// segment ("https://h//") is a path too (r6 nit).
 	if (parsed.pathname !== "" && parsed.pathname !== "/") {
 		throw new ConfigError(
 			"CONFIG_BASE_URL_PATH",

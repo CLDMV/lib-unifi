@@ -42,10 +42,14 @@ describe("config normalization", () => {
 		expect(normalizeConfig({ ...base, baseUrl: "https://192.0.2.1/" }).origin).toBe("https://192.0.2.1");
 	});
 
-	test("a baseUrl with userinfo, a query or a fragment is a ConfigError (review S-A2)", () => {
+	test("a baseUrl with userinfo, a query, a fragment or a path is a ConfigError (review S-A2)", () => {
 		expect(() => normalizeConfig({ ...base, baseUrl: "https://op:doc-password@192.0.2.1" })).toThrow(/userinfo/);
 		expect(() => normalizeConfig({ ...base, baseUrl: "https://192.0.2.1/?x=1" })).toThrow(/query/);
 		expect(() => normalizeConfig({ ...base, baseUrl: "https://192.0.2.1/#frag" })).toThrow(/fragment/);
+		// "https://h//" parses to the path "//" — an empty segment is a path,
+		// not the bare origin (r6 nit).
+		expect(() => normalizeConfig({ ...base, baseUrl: "https://192.0.2.1//" })).toThrow(/path/);
+		expect(() => normalizeConfig({ ...base, baseUrl: "https://192.0.2.1/proxy/network" })).toThrow(/path/);
 	});
 
 	test("a plain-http baseUrl is a ConfigError (review S-A2)", () => {
