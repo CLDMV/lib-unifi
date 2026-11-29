@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-11-29T08:45:00-08:00 (1795970700)
+ *	@Last modified time: 2026-11-29T11:30:00-08:00 (1795980600)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -57,7 +57,57 @@ import { mockFetch, officialRoutes, legacyRoutes, CONTROLLER } from "./helpers/r
  */
 
 const BOTH_CREDS = { apiKey: "doc-api-key", legacy: { username: "op", password: "doc-password" } };
+const LEGACY_CREDS = { legacy: { username: "op", password: "doc-password" } };
 const fresh = () => mockFetch([...officialRoutes(), ...legacyRoutes()]);
+
+/**
+ * A recording mock fetch with one-shot gates and overrides (the r7 M-1
+ * in-flight tests): a matching request is HELD — nothing is served until the
+ * test calls `release` — so the shutdown can land while a login or a request
+ * is on the wire. `calls` is the underlying mock's record of every request,
+ * held or not.
+ * @param {Parameters<typeof mockFetch>[0]} routes
+ * @returns {typeof fetch & { calls: object[], gate: (pred: (call: object) => boolean) => { hit: Promise<void>, release: (override?: (url: string, init: object) => Response) => void }, once: (pred: (call: object) => boolean, override: (url: string, init: object) => Response) => void }}
+ */
+function gatedFetch(routes) {
+	const base = mockFetch(routes);
+	const gates = [];
+	const gated = (url, init = {}) => {
+		const parsed = new URL(String(url));
+		const record = {
+			method: (init.method ?? "GET").toUpperCase(),
+			path: parsed.pathname,
+			port: parsed.port,
+			headers: init.headers ?? {},
+			body: init.body ?? null
+		};
+		const at = gates.findIndex((gate) => gate.pred(record));
+		if (at < 0) return base(url, init);
+		const [gate] = gates.splice(at, 1);
+		gate.hit();
+		return gate.respond.then((override) => (override ? override(url, init) : base(url, init)));
+	};
+	gated.gate = (pred) => {
+		/** @type {(value?: unknown) => void} */
+		let hit;
+		/** @type {(value?: unknown) => void} */
+		let release;
+		const hitPromise = new Promise((resolve) => (hit = resolve));
+		const respondPromise = new Promise((resolve) => (release = resolve));
+		gates.push({ pred, hit, respond: respondPromise });
+		return { hit: hitPromise, release };
+	};
+	gated.once = (pred, override) => gates.push({ pred, hit: () => {}, respond: Promise.resolve(override) });
+	gated.calls = base.calls;
+	return gated;
+}
+
+const isOsLogin = (call) => call.method === "POST" && call.path === "/api/auth/login";
+const isLegacyLogin = (call) => call.method === "POST" && call.path === "/api/login";
+const isNetworkconf = (call) => call.method === "GET" && /\/rest\/networkconf$/.test(call.path);
+/** The 401 a held or overridden request answers with once the test releases it. */
+const answer401 = () =>
+	new Response('{"meta":{"rc":"error","msg":"api.err.LoginRequired"}}', { status: 401, headers: { "content-type": "application/json" } });
 
 /** A stand-in entry for the handler-driven sequence; the handlers never invoke it. */
 const standIn = Object.freeze({ call: async () => ({}), page: async () => ({}) });
@@ -210,6 +260,12 @@ describe("REAL — slothlet 3.22.1 as installed", () => {
 		// pinning and the lifecycle/token plumbing are being reworked there
 		// (slothlet#1080) — re-run this test against the new store before
 		// trusting the collection behaviour on 4.0.
+		//
+		// (r7 S-3, slothlet-confirmed, NOT a lib-unifi finding: each
+		// compose→shutdown cycle retains about 1 MB — every instance imports
+		// its files under its own cache-busted URL and Node never unloads an
+		// ES module, so those module records stay in memory. The entry and the
+		// handle themselves ARE collected — that is what this test pins.)
 		const gc = globalThis.gc;
 		expect(gc, "the vitest workers run with --expose-gc").toBeTypeOf("function");
 		let unifi = await createUnifi({ baseUrl: CONTROLLER, fetch: fresh(), credentials: BOTH_CREDS });
@@ -369,6 +425,81 @@ describe("r6 — the token-gated lifecycle is closed over the credentials", () =
 	});
 });
 
+describe("r7 M-1 — the in-flight half: a login or re-login already on the wire when the shutdown lands sends nothing after", () => {
+	/**
+	 * Shuts the instance down while `gate` holds one request on the wire, then
+	 * releases the gate and settles `pending`. Everything the library sends
+	 * AFTER the shutdown must be credential-free — the requests the gate held
+	 * were already on the wire when the shutdown landed (they cannot be
+	 * unsent); whatever follows them cannot go out.
+	 */
+	async function shutDuring(unifi, fetch, gate, pending, override = null) {
+		await gate.hit; // the request is on the wire
+		await unifi.slothlet.shutdown();
+		const shutAt = fetch.calls.length;
+		gate.release(override);
+		const outcome = await pending.catch((error) => error);
+		return { shutAt, outcome };
+	}
+
+	/** Asserts 0 credentialed calls after the shutdown; returns the post-shutdown calls. */
+	function noCredentialedAfter(fetch, shutAt) {
+		const after = fetch.calls.slice(shutAt);
+		expect(
+			after.filter(credentialed),
+			`credentialed calls after the shutdown: ${JSON.stringify(
+				after.map(
+					(call) =>
+						`${call.method}${call.port ? " :" + call.port : ""} ${call.path}${call.headers?.Cookie ? " [Cookie]" : ""}${String(call.body ?? "").includes("doc-password") ? " [password body]" : ""}`
+				)
+			)}`
+		).toHaveLength(0);
+		return after;
+	}
+
+	test("IF1 — the UniFi OS login is on the wire and answers 200 after the shutdown: no session write, no Cookie GET", async () => {
+		const fetch = gatedFetch([...officialRoutes(), ...legacyRoutes()]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
+		const entry = transportsFor(await handleOf(unifi));
+		const gate = fetch.gate(isOsLogin);
+		const pending = entry.call("networks.list", { table: "legacy" });
+		const { shutAt } = await shutDuring(unifi, fetch, gate, pending);
+		const after = noCredentialedAfter(fetch, shutAt);
+		// The 200 answer arrived after the shutdown — the session write is
+		// refused and the follow-up Cookie GET never goes out.
+		expect(after.some(isNetworkconf), "a Cookie GET went out after the shutdown").toBe(false);
+		await expect(pending).rejects.toThrow(/shut down/);
+	});
+
+	test("IF2 — the UniFi OS login answers 401 after the shutdown: the :8443 fallback never sends the password body", async () => {
+		const fetch = gatedFetch([...officialRoutes(), ...legacyRoutes()]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
+		const entry = transportsFor(await handleOf(unifi));
+		const gate = fetch.gate(isOsLogin);
+		const pending = entry.call("networks.list", { table: "legacy" });
+		const { shutAt } = await shutDuring(unifi, fetch, gate, pending, answer401);
+		const after = noCredentialedAfter(fetch, shutAt);
+		expect(after.some(isLegacyLogin), "the legacy fallback login POSTed the password body after the shutdown").toBe(false);
+		await expect(pending).rejects.toThrow(/shut down/);
+	});
+
+	test("IF3b — a 401's re-login is on the wire and answers 200 after the shutdown: no retry Cookie GET", async () => {
+		const fetch = gatedFetch([...officialRoutes(), ...legacyRoutes()]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
+		const entry = transportsFor(await handleOf(unifi));
+		await entry.call("networks.list", { table: "legacy" }); // establish the live session
+		const gate = fetch.gate(isOsLogin);
+		// The in-flight GET answers 401 (the re-login starts), and the
+		// re-login's UniFi OS attempt is the request the gate holds.
+		fetch.once(isNetworkconf, answer401);
+		const pending = entry.call("networks.list", { table: "legacy" });
+		const { shutAt } = await shutDuring(unifi, fetch, gate, pending);
+		const after = noCredentialedAfter(fetch, shutAt);
+		expect(after.some(isNetworkconf), "the 401 retry's Cookie GET went out after the shutdown").toBe(false);
+		await expect(pending).rejects.toThrow(/shut down/);
+	});
+});
+
 describe("SIMULATED — a slothlet that re-inits a shut-down instance (the 4.0 sequence)", () => {
 	test("a NON-RESTART shutdown is TERMINAL — no later init, even with the pinned token, re-binds the entry", () => {
 		const { key, lifecycle } = bindInstance(standIn);
@@ -383,17 +514,23 @@ describe("SIMULATED — a slothlet that re-inits a shut-down instance (the 4.0 s
 		lifecycle.shutdown({ instanceID: "slothlet_cold", restart: false }, token);
 		expect(transportsFor(key)).toBe(null);
 		// The handlers ignore data.instanceID — a 4.0-format id is just data,
-		// and the pinned token no longer binds anything.
-		expect(() => lifecycle.init({ instanceID: "slothlet_cold_reload_1796000000000_k3x9q", restart: false }, token)).toThrow(/token/);
+		// and the pinned token no longer binds anything. (r7 S-1: every refusal
+		// message contains "token", so each assertion names its own reason —
+		// and once the instance is TERMINAL, the terminated check fires before
+		// the token check, so a post-terminal stranger's init and shutdown name
+		// the terminal refusal, not a token one.)
+		expect(() => lifecycle.init({ instanceID: "slothlet_cold_reload_1796000000000_k3x9q", restart: false }, token)).toThrow(
+			/terminally shut down/
+		);
 		expect(transportsFor(key)).toBe(null);
 		// A stranger's init (no token, or any token but the pinned one) is
 		// refused all the same — no second key, no revive, no interference.
-		expect(() => lifecycle.init({ instanceID: "evil-1" })).toThrow(/token/);
+		expect(() => lifecycle.init({ instanceID: "evil-1" })).toThrow(/terminally shut down/);
 		expect(transportsFor(key)).toBe(null);
-		expect(() => lifecycle.init({ instanceID: "evil-1" }, Symbol("wrong"))).toThrow(/token/);
+		expect(() => lifecycle.init({ instanceID: "evil-1" }, Symbol("wrong"))).toThrow(/terminally shut down/);
 		expect(transportsFor(key)).toBe(null);
 		// A stranger's shutdown is refused too.
-		expect(() => lifecycle.shutdown({ instanceID: "slothlet_cold" })).toThrow(/token/);
+		expect(() => lifecycle.shutdown({ instanceID: "slothlet_cold" })).toThrow(/already terminally shut down/);
 		expect(transportsFor(key)).toBe(null);
 	});
 
@@ -412,20 +549,20 @@ describe("SIMULATED — a slothlet that re-inits a shut-down instance (the 4.0 s
 		// The genuine shutdown at the end of the restart's life is terminal.
 		lifecycle.shutdown({ instanceID: "slothlet_cold", restart: false }, token);
 		expect(transportsFor(key)).toBe(null);
-		expect(() => lifecycle.init({ instanceID: "slothlet_cold", restart: false }, token)).toThrow(/token/);
+		expect(() => lifecycle.init({ instanceID: "slothlet_cold", restart: false }, token)).toThrow(/terminally shut down/);
 		expect(transportsFor(key)).toBe(null);
 	});
 
 	test("a first init without any token cannot pin one — the instance is never bound", () => {
 		const { key, lifecycle } = bindInstance(standIn);
-		expect(() => lifecycle.init({ instanceID: "slothlet_no_token" })).toThrow(/token/);
+		expect(() => lifecycle.init({ instanceID: "slothlet_no_token" })).toThrow(/no lifecycle token/);
 		expect(transportsFor(key)).toBe(null);
 		// And once the genuine init pins the real token, a tokenless stranger
 		// still cannot bind or release.
 		const token = Symbol("slothlet-lifecycle-token");
 		lifecycle.init({ instanceID: "slothlet_real" }, token);
 		expect(transportsFor(key)).toBe(standIn);
-		expect(() => lifecycle.shutdown({ instanceID: "slothlet_real" })).toThrow(/token/);
+		expect(() => lifecycle.shutdown({ instanceID: "slothlet_real" })).toThrow(/does not match/);
 		expect(transportsFor(key)).toBe(standIn);
 		lifecycle.shutdown({ instanceID: "slothlet_real" }, token);
 		expect(transportsFor(key)).toBe(null);

@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T10:40:00-08:00 (1795896000)
+ *	@Last modified time: 2026-11-29T11:30:00-08:00 (1795980600)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -552,5 +552,79 @@ describe("the official transport closure answers route-table names only", () => 
 		]);
 		await expect(transport.call("info")).rejects.toMatchObject({ status: 307 });
 		expect(attackerCalls(fetch), show(attackerCalls(fetch))).toHaveLength(0);
+	});
+});
+
+describe("r7 S-2 — the null-prototype route tables, the no-query rule and the arrow handle, regression-tested", () => {
+	/** A legacy auth closure over the fixture surface (no fetch expected below). */
+	function legacyClosure() {
+		return createLegacyAuth({
+			fetch: mockFetch([]),
+			credentials: { username: "op", password: PASSWORD },
+			baseUrl: CONTROLLER,
+			site: "default",
+			timeoutMs: 5000,
+			loginTimeoutMs: 5000,
+			userAgent: "@cldmv/lib-unifi"
+		});
+	}
+
+	/** An official transport closure (no fetch expected below). */
+	function officialClosure() {
+		return createOfficialTransport({
+			fetch: mockFetch([]),
+			apiKey: API_KEY,
+			baseUrl: CONTROLLER,
+			officialBase: OFFICIAL_ROOT,
+			timeoutMs: 5000,
+			userAgent: "@cldmv/lib-unifi"
+		});
+	}
+
+	test("a prototype leaf name is refused on every path — legacy, official, dry-run and page", async () => {
+		const legacy = legacyClosure();
+		const official = officialClosure();
+		// c449b96 made both route tables null-prototype: a prototype name
+		// (`constructor`, `__proto__`, `toString`, `hasOwnProperty`) must never
+		// resolve as a route — not through call(), not through the dry-run
+		// gate, and not through the official paged path.
+		for (const name of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+			await expect(legacy.call(name), `legacy call ${name}`).rejects.toMatchObject({ code: "VALIDATION_ROUTE" });
+			await expect(legacy.call(name, { dryRun: true }), `legacy dry-run ${name}`).rejects.toMatchObject({ code: "VALIDATION_ROUTE" });
+			await expect(official.call(name), `official call ${name}`).rejects.toMatchObject({ code: "VALIDATION_ROUTE" });
+			await expect(official.call(name, { dryRun: true }), `official dry-run ${name}`).rejects.toMatchObject({ code: "VALIDATION_ROUTE" });
+			await expect(official.page(name), `official page ${name}`).rejects.toMatchObject({ code: "VALIDATION_ROUTE" });
+		}
+	});
+
+	test("a caller-chosen query never reaches the URL — the official call and page take none", async () => {
+		const fetch = mockFetch(officialRoutes());
+		const transport = createOfficialTransport({
+			fetch,
+			apiKey: API_KEY,
+			baseUrl: CONTROLLER,
+			officialBase: OFFICIAL_ROOT,
+			timeoutMs: 5000,
+			userAgent: "@cldmv/lib-unifi"
+		});
+		await transport.call("networks.list", { query: { filter: "attacker-chosen" } });
+		await transport.page("clients.list", { query: { offset: 999, filter: "attacker-chosen" } });
+		const urls = fetch.calls.map((call) => call.url);
+		expect(
+			urls.some((url) => url.includes("attacker-chosen")),
+			`urls: ${urls.join(" | ")}`
+		).toBe(false);
+		// The paged read still carries its own offset/limit — the only query
+		// the wire ever sees from the official path.
+		expect(urls.some((url) => url.includes("offset=0") && url.includes("limit=200"))).toBe(true);
+	});
+
+	test("the handle is an arrow — `new handle()` throws and it has no .prototype to mutate", async () => {
+		const fetch = mockFetch([...officialRoutes(), ...legacyRoutes()]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
+		const handle = (await unifi.slothlet.context.get()).unifi.handle;
+		expect(() => new handle(), "an arrow cannot be constructed").toThrow(TypeError);
+		expect(handle.prototype, "an arrow has no prototype to mutate").toBeUndefined();
+		await unifi.slothlet.shutdown();
 	});
 });
