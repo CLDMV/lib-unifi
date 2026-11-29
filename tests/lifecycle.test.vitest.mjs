@@ -879,7 +879,12 @@ describe("r8 S-2 — the redundant closure guards are pinned (probe7 section G)"
 			error = caught;
 		}
 		expect(error, "the closed login answers the shutdown refusal").toMatchObject({ code: "TRANSPORT_NOT_REGISTERED" });
-		expect(fn(refusalFrame(error)), "the refusal comes from login's own top check").toBe("login");
+		// The guard-identity pin reads the stack — reliable against src only
+		// (under the dist suite vite-node rewrites the minified frames with
+		// unreliable names; see the fresh sweep).
+		if (process.env.LIB_UNIFI_TEST_DIST !== "1") {
+			expect(fn(refusalFrame(error)), "the refusal comes from login's own top check").toBe("login");
+		}
 		expect(fetch.calls, "nothing rode the wire").toHaveLength(0);
 	});
 
@@ -889,6 +894,13 @@ describe("r8 S-2 — the redundant closure guards are pinned (probe7 section G)"
 			rows.every((row) => row.credAfter === 0),
 			`a k sent credentialed after the close: ${JSON.stringify(rows.filter((row) => row.credAfter !== 0))}`
 		).toBe(true);
+		// The guard-identity pins read the refusal's stack — reliable against
+		// src, but under the dist suite vite-node rewrites the minified
+		// module's frames through its sourcemap chain with unreliable names
+		// (one came back named "relogin"), so they run against src only. Both
+		// builds share that source — a reverted guard is caught there — and
+		// the behavioural invariant above runs in both.
+		if (process.env.LIB_UNIFI_TEST_DIST === "1") return;
 		const frames = new Set(rows.map((row) => fn(row.frame)));
 		// k=0..1 → login's post-step-1 boundary; k=2 → call's post-login
 		// boundary; k=3..5 → send's post-fetch boundary (probe7 G, k=6+ the call
@@ -907,6 +919,8 @@ describe("r8 S-2 — the redundant closure guards are pinned (probe7 section G)"
 			rows.every((row) => row.credAfter === 0),
 			`a k sent credentialed after the close: ${JSON.stringify(rows.filter((row) => row.credAfter !== 0))}`
 		).toBe(true);
+		// (The guard-identity pin runs against src only — see the fresh sweep.)
+		if (process.env.LIB_UNIFI_TEST_DIST === "1") return;
 		// The post-re-login boundary (send:504) fires after the re-login
 		// resolved but before the retry send is entered: the refusal comes from
 		// the ORIGINAL send (one `send` frame — with the boundary gone the
