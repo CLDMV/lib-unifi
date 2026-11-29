@@ -29,11 +29,11 @@
  *
  * Usage (maintainer, on a host that can reach the controller):
  *
- *   BASE_URL=https://192.0.2.1 USERNAME=<local account> PASSWORD=<password> \
+ *   BASE_URL=https://192.0.2.1 UNIFI_USERNAME=<local account> PASSWORD=<password> \
  *     [API_KEY=<Integration API key>] node tests/recorder.mjs [--site default]
  *
  * BASE_URL and SITE may also arrive as --base-url / --site arguments; the
- * credentials (USERNAME, PASSWORD, API_KEY) come from the environment ONLY —
+ * credentials (UNIFI_USERNAME, PASSWORD, API_KEY) come from the environment ONLY —
  * never argv, where they would show in `ps` (review N-B). They are used in
  * memory only.
  */
@@ -59,7 +59,9 @@ function arg(name, envName) {
 const BASE_URL = arg("base-url", "BASE_URL");
 // The credentials come from the environment ONLY — never argv, where they
 // would show in `ps` (review N-B).
-const USERNAME = process.env.USERNAME ?? null;
+// UNIFI_USERNAME, not USERNAME: the latter is the OS account's env var on
+// some systems and would silently answer for the controller login.
+const USERNAME = process.env.UNIFI_USERNAME ?? null;
 const PASSWORD = process.env.PASSWORD ?? null;
 const API_KEY = process.env.API_KEY ?? null;
 const SITE = arg("site", "SITE") || "default";
@@ -114,7 +116,7 @@ function write(name, answer) {
 /** The recorder's main — only runs when invoked directly (never on import). */
 async function main() {
 	if (!BASE_URL || !USERNAME || !PASSWORD) {
-		console.error("usage: BASE_URL=<url> USERNAME=<u> PASSWORD=<p> [API_KEY=<k>] node tests/recorder.mjs [--site <s>]");
+		console.error("usage: BASE_URL=<url> UNIFI_USERNAME=<u> PASSWORD=<p> [API_KEY=<k>] node tests/recorder.mjs [--site <s>]");
 		process.exit(1);
 	}
 	const base = BASE_URL.replace(/\/+$/, "");
