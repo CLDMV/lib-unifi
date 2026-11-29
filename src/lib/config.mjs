@@ -76,6 +76,34 @@ export function normalizeConfig(raw = {}) {
 	} catch {
 		throw new ConfigError("CONFIG_BASE_URL_INVALID", `baseUrl is not a usable URL: ${JSON.stringify(raw.baseUrl)}`);
 	}
+	// S-A2: a baseUrl that carries anything but an origin is refused. Userinfo
+	// would put a credential-looking value in every URL the library builds and
+	// leak it to logs; a query or a fragment has nothing to attach to; plain
+	// http would send the API key and the login body in the clear.
+	if (parsed.username !== "" || parsed.password !== "") {
+		throw new ConfigError(
+			"CONFIG_BASE_URL_USERINFO",
+			`baseUrl must not carry userinfo (op:password@host) — pass credentials to createUnifi instead: ${JSON.stringify(raw.baseUrl)}`
+		);
+	}
+	if (parsed.search !== "") {
+		throw new ConfigError(
+			"CONFIG_BASE_URL_QUERY",
+			`baseUrl must be the console origin only — a query is not supported: ${JSON.stringify(raw.baseUrl)}`
+		);
+	}
+	if (parsed.hash !== "") {
+		throw new ConfigError(
+			"CONFIG_BASE_URL_FRAGMENT",
+			`baseUrl must be the console origin only — a fragment is not supported: ${JSON.stringify(raw.baseUrl)}`
+		);
+	}
+	if (parsed.protocol !== "https:") {
+		throw new ConfigError(
+			"CONFIG_BASE_URL_SCHEME",
+			`baseUrl must be https — the API key and the login body must not cross plain http: ${JSON.stringify(raw.baseUrl)}`
+		);
+	}
 	// The origin only: the API prefixes are the library's own, so a baseUrl
 	// carrying a path has nothing to attach them to (review S-A).
 	if (parsed.pathname !== "" && parsed.pathname !== "/") {
