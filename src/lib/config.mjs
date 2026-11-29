@@ -52,9 +52,10 @@ export const OFFICIAL_BASE_PATH = "/proxy/network/integration/v1";
  *   baseUrl: string, origin: string, fetch: typeof fetch, site: string,
  *   tls: { spkiPins: number|null }, officialBase: string,
  *   timeoutMs: number, loginTimeoutMs: number, userAgent: string,
- * }} the settings — no credential value on it; `tls.spkiPins` carries only the
- *   COUNT of configured pins (pinning is the injected fetch's business, and
- *   the values are never reported anywhere)
+ * }} the settings — `baseUrl` is the parsed ORIGIN (review S-1); no credential
+ *   value on it; `tls.spkiPins` carries only the COUNT of configured pins
+ *   (pinning is the injected fetch's business, and the values are never
+ *   reported anywhere)
  */
 export function normalizeConfig(raw = {}) {
 	if (typeof raw?.baseUrl !== "string" || raw.baseUrl.trim() === "") {
@@ -115,7 +116,11 @@ export function normalizeConfig(raw = {}) {
 	const origin = parsed.origin;
 
 	return {
-		baseUrl,
+		// The ORIGIN only (review S-1): a bare `?` or `#` parses to an empty
+		// search/hash and slips past the refusals above, but the raw string must
+		// not be stored — concatenated into a request URL its `?` turns the whole
+		// path into a query and the credentialed request lands on `GET /`.
+		baseUrl: origin,
 		origin,
 		fetch: raw.fetch,
 		site: typeof raw.site === "string" && raw.site.trim() !== "" ? raw.site.trim() : "default",
