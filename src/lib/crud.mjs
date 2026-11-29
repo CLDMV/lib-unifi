@@ -23,9 +23,12 @@ import { envelopeData } from "./transport/request.mjs";
  * form: every call goes through the instance's bound transport entry
  * (src/lib/auth-client.mjs, looked up in the module-private registry under
  * the per-instance context handle `context.unifi.handle`) and names a
- * ROUTE-TABLE LEAF — the closure owns the method, the path template, the
- * scope and the dry-run gate. A leaf never passes a URL, a method or a path
- * template, and nothing the composed api exposes reaches a credential.
+ * ROUTE-TABLE LEAF — the closure owns the method, the path template and the
+ * dry-run gate, and decides only the site-scope bit of the route
+ * (`topLevel`); the capability gates themselves live HERE (review nit: the
+ * closure does not decide the required scope). A leaf never passes a URL, a
+ * method or a path template, and nothing the composed api exposes reaches a
+ * credential.
  *
  * Every write takes `{ dryRun: true }` and answers
  * `{ dryRun: true, capability, request: { method, url, body } }` without
