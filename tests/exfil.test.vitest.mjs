@@ -311,17 +311,20 @@ describe("the registry by file path (review M-1)", () => {
 		// review's route.
 		const lc = await storeLifecycle(unifi.slothlet.instanceID);
 		// A stranger's init without the token: no second key, no interception.
-		expect(() => lc.init({ instanceID: "evil-1" })).toThrow(/token/);
+		// (r8 S-1: the assertions name the refusal — the token MISMATCH, not
+		// just "token".)
+		expect(() => lc.init({ instanceID: "evil-1" })).toThrow(/does not match/);
 		expect(reg.transportsFor(handle)).not.toBe(null);
 		expect((await unifi.networks.list()).length).toBeGreaterThan(0);
 		// A stranger's shutdown without the token: the live entry is NOT released.
-		expect(() => lc.shutdown({ instanceID: unifi.slothlet.instanceID })).toThrow(/token/);
+		expect(() => lc.shutdown({ instanceID: unifi.slothlet.instanceID })).toThrow(/does not match/);
 		expect(reg.transportsFor(handle)).not.toBe(null);
 		expect((await unifi.networks.list()).length).toBeGreaterThan(0);
 		await unifi.slothlet.shutdown();
-		// After the real shutdown, a stranger's init cannot revive the entry.
+		// After the real shutdown, a stranger's init cannot revive the entry —
+		// the TERMINAL refusal, not a token one.
 		expect(reg.transportsFor(handle)).toBe(null);
-		expect(() => lc.init({ instanceID: unifi.slothlet.instanceID })).toThrow(/token/);
+		expect(() => lc.init({ instanceID: unifi.slothlet.instanceID })).toThrow(/terminally shut down/);
 		expect(reg.transportsFor(handle)).toBe(null);
 	});
 

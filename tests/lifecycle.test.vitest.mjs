@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createUnifi } from "@cldmv/lib-unifi";
 import { bindInstance, transportsFor } from "#registry";
-import { mockFetch, officialRoutes, legacyRoutes, CONTROLLER } from "./helpers/routes.mjs";
+import { mockFetch, officialRoutes, legacyRoutes, CONTROLLER, OFFICIAL_ROOT } from "./helpers/routes.mjs";
 
 /**
  * @fileoverview The lifecycle tests: the registry entry's whole life is wired
@@ -141,6 +141,17 @@ async function contextAsync() {
 }
 
 const CA = await contextAsync();
+
+/**
+ * The auth-client module of whichever build the suite runs against — src/ in
+ * a checkout (the `lib-unifi-dev` condition), dist/ under `npm run test:dist`
+ * (LIB_UNIFI_TEST_DIST=1). Resolved relative to the tests/ folder: the
+ * factory itself imports the same file, so this is the very module record
+ * whose closures the composed instances carry.
+ */
+const authClient = await import(
+	new URL(process.env.LIB_UNIFI_TEST_DIST === "1" ? "../dist/lib/auth-client.mjs" : "../src/lib/auth-client.mjs", import.meta.url)
+);
 
 /** The composed instance's context store — `config.lifecycle` on it is the very handlers. */
 const storeOf = (instanceID) => CA.asyncContextManager.instances.get(instanceID);
@@ -427,15 +438,11 @@ describe("r6 — the token-gated lifecycle is closed over the credentials", () =
 		expect(transportsFor(handle)).toBe(null);
 		// The revive with the captured token is refused — the non-restart
 		// shutdown was TERMINAL inside the closure (ruling (a)); a fresh compose
-		// is the only revival.
-		let revived = false;
-		try {
-			lc.init({ instanceID: unifi.slothlet.instanceID }, tok);
-			revived = true;
-		} catch {
-			/* the expected refusal */
-		}
-		expect(revived, "no init, with any token, revives a terminally shut-down instance").toBe(false);
+		// is the only revival. (r8 S-1: the assertion names the refusal.)
+		expect(
+			() => lc.init({ instanceID: unifi.slothlet.instanceID }, tok),
+			"no init, with any token, revives a terminally shut-down instance"
+		).toThrow(/terminally shut down/);
 		expect(transportsFor(handle)).toBe(null);
 		// And no credentialed call rode the wire after the shutdown.
 		expect(fetch.calls.slice(from)).toHaveLength(0);
@@ -475,7 +482,7 @@ describe("r6 — the token-gated lifecycle is closed over the credentials", () =
 			const from = fetch.calls.length;
 			await unifi.slothlet.shutdown();
 			expect(transportsFor(handle)).toBe(null);
-			expect(() => lc.init({ instanceID: unifi.slothlet.instanceID }, tok)).toThrow();
+			expect(() => lc.init({ instanceID: unifi.slothlet.instanceID }, tok)).toThrow(/terminally shut down/);
 			expect(transportsFor(handle)).toBe(null);
 			expect(fetch.calls.slice(from), "nothing rode the wire after the shutdown").toHaveLength(0);
 		} finally {
@@ -527,7 +534,7 @@ describe("r7 M-1 — the in-flight half: a login or re-login already on the wire
 		// The 200 answer arrived after the shutdown — the session write is
 		// refused and the follow-up Cookie GET never goes out.
 		expect(after.some(isNetworkconf), "a Cookie GET went out after the shutdown").toBe(false);
-		await expect(pending).rejects.toThrow(/shut down/);
+		await expect(pending).rejects.toMatchObject({ code: "TRANSPORT_NOT_REGISTERED" });
 	});
 
 	test("IF2 — the UniFi OS login answers 401 after the shutdown: the :8443 fallback never sends the password body", async () => {
@@ -539,7 +546,7 @@ describe("r7 M-1 — the in-flight half: a login or re-login already on the wire
 		const { shutAt } = await shutDuring(unifi, fetch, gate, pending, answer401);
 		const after = noCredentialedAfter(fetch, shutAt);
 		expect(after.some(isLegacyLogin), "the legacy fallback login POSTed the password body after the shutdown").toBe(false);
-		await expect(pending).rejects.toThrow(/shut down/);
+		await expect(pending).rejects.toMatchObject({ code: "TRANSPORT_NOT_REGISTERED" });
 	});
 
 	test("IF3b — a 401's re-login is on the wire and answers 200 after the shutdown: no retry Cookie GET", async () => {
@@ -555,7 +562,7 @@ describe("r7 M-1 — the in-flight half: a login or re-login already on the wire
 		const { shutAt } = await shutDuring(unifi, fetch, gate, pending);
 		const after = noCredentialedAfter(fetch, shutAt);
 		expect(after.some(isNetworkconf), "the 401 retry's Cookie GET went out after the shutdown").toBe(false);
-		await expect(pending).rejects.toThrow(/shut down/);
+		await expect(pending).rejects.toMatchObject({ code: "TRANSPORT_NOT_REGISTERED" });
 	});
 
 	test("IF3 — a live session's GET is on the wire and answers 401 after the shutdown: no re-login, no retry", async () => {
@@ -572,7 +579,7 @@ describe("r7 M-1 — the in-flight half: a login or re-login already on the wire
 		const { shutAt } = await shutDuring(unifi, fetch, gate, pending, answer401);
 		const after = noCredentialedAfter(fetch, shutAt);
 		expect(after.some(isOsLogin), "a re-login POST went out after the shutdown").toBe(false);
-		await expect(pending).rejects.toThrow(/shut down/);
+		await expect(pending).rejects.toMatchObject({ code: "TRANSPORT_NOT_REGISTERED" });
 	});
 
 	test("IF2' — the OS login answers 401 before the shutdown and the :8443 attempt is on the wire when it lands: no session write, no retry", async () => {
@@ -592,9 +599,317 @@ describe("r7 M-1 — the in-flight half: a login or re-login already on the wire
 		// The unifises answer arrives after the shutdown: the session write is
 		// refused (the closure's own check) and no retry Cookie GET follows.
 		legacyGate.release(() => new Response("", { status: 200, headers: { "set-cookie": "unifises=doc-legacy-cookie; Path=/" } }));
-		await expect(pending).rejects.toThrow(/shut down/);
+		await expect(pending).rejects.toMatchObject({ code: "TRANSPORT_NOT_REGISTERED" });
 		const after = noCredentialedAfter(fetch, shutAt);
 		expect(after.some(isNetworkconf), "a Cookie GET went out after the shutdown").toBe(false);
+	});
+});
+
+describe("r8 M-1 — the mid-dispatch half: caller code inside a dispatch cannot send after the shutdown", () => {
+	/**
+	 * Mounts a toy api dir on the instance and captures the lifecycle token the
+	 * public `impl:created` / `impl:changed` events carry (the r5 capture
+	 * route), then runs `fn` with the store's own lifecycle handlers and the
+	 * token — the same shape the r7 review's probes used to drive the TERMINAL
+	 * shutdown synchronously from inside a dispatch (tailscale r5 IF8/IF8b).
+	 */
+	async function withToken(unifi, mount, fn) {
+		const toy = await mkdtemp(join(tmpdir(), `${mount}-`));
+		try {
+			await writeFile(join(toy, "ping.mjs"), "export function ping() { return 'pong'; }\n");
+			let tok = null;
+			for (const event of ["impl:created", "impl:changed"]) {
+				unifi.slothlet.lifecycle.on(event, (data, token) => {
+					if (typeof token === "symbol") tok = token;
+				});
+			}
+			await unifi.slothlet.api.add([mount], toy);
+			expect(typeof tok, "the lifecycle token is reachable from a public subscriber").toBe("symbol");
+			return await fn(storeOf(unifi.slothlet.instanceID).config.lifecycle, tok);
+		} finally {
+			await rm(toy, { recursive: true, force: true });
+		}
+	}
+
+	/** Asserts nothing at all rode the wire after `shutAt` (the moment the hostile code ran the shutdown). */
+	function nothingAfter(fetch, shutAt, label) {
+		const after = fetch.calls.slice(shutAt);
+		expect(
+			after,
+			`${label}: wire calls after the hostile code ran the shutdown: ${JSON.stringify(after.map((call) => `${call.method} ${call.pathname}`))}`
+		).toHaveLength(0);
+	}
+
+	test("H1 — a hostile body toJSON that runs the terminal shutdown mid-dispatch sends nothing (legacy, live session)", async () => {
+		const fetch = gatedFetch([...officialRoutes(), ...legacyRoutes()]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
+		const entry = transportsFor(await handleOf(unifi));
+		await entry.call("networks.list", { table: "legacy" }); // live session: the refused dispatch would have carried Cookie + X-Csrf-Token
+		await withToken(unifi, "lu8h1", async (lc, tok) => {
+			let shutAt = null;
+			const hostile = {
+				toJSON: () => {
+					lc.shutdown({ instanceID: unifi.slothlet.instanceID }, tok);
+					shutAt = fetch.calls.length;
+					return { name: "doc" };
+				}
+			};
+			// The toJSON runs INSIDE send's fetch-options build — after the entry
+			// check, so only the closure's own boundary can refuse it. Pre-r8 the
+			// headers were read (Cookie + X-Csrf-Token) BEFORE JSON.stringify ran
+			// the caller code, and the POST went out after the shutdown.
+			await expect(entry.call("radius.users.create", { table: "legacy", data: hostile })).rejects.toMatchObject({
+				code: "TRANSPORT_NOT_REGISTERED"
+			});
+			nothingAfter(fetch, shutAt, "H1");
+		});
+		expect(transportsFor(await handleOf(unifi)), "the mid-dispatch shutdown is terminal — the binding is gone").toBe(null);
+	});
+
+	test("H3 — a hostile body toJSON that runs the terminal shutdown mid-dispatch sends nothing (official)", async () => {
+		const fetch = gatedFetch([...officialRoutes(), ...legacyRoutes()]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: { apiKey: "doc-api-key" } });
+		const entry = transportsFor(await handleOf(unifi));
+		await withToken(unifi, "lu8h3", async (lc, tok) => {
+			let shutAt = null;
+			const hostile = {
+				toJSON: () => {
+					lc.shutdown({ instanceID: unifi.slothlet.instanceID }, tok);
+					shutAt = fetch.calls.length;
+					return { name: "doc" };
+				}
+			};
+			// Pre-r8 the X-API-KEY header was read BEFORE JSON.stringify ran the
+			// caller code, and the POST resolved after the shutdown.
+			await expect(entry.call("firewall.policies.create", { table: "official", body: hostile })).rejects.toMatchObject({
+				code: "TRANSPORT_NOT_REGISTERED"
+			});
+			nothingAfter(fetch, shutAt, "H3");
+		});
+		expect(transportsFor(await handleOf(unifi)), "the mid-dispatch shutdown is terminal — the binding is gone").toBe(null);
+	});
+
+	test("H4 — a hostile page offset whose toString runs the terminal shutdown mid-dispatch sends nothing (official page)", async () => {
+		const fetch = gatedFetch([...officialRoutes(), ...legacyRoutes()]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: { apiKey: "doc-api-key" } });
+		const entry = transportsFor(await handleOf(unifi));
+		await withToken(unifi, "lu8h4", async (lc, tok) => {
+			let shutAt = null;
+			const hostile = {
+				toString: () => {
+					lc.shutdown({ instanceID: unifi.slothlet.instanceID }, tok);
+					shutAt = fetch.calls.length;
+					return "0";
+				}
+			};
+			// Pre-r8 the query string was built (String(offset) ran the caller
+			// code, the shutdown landed, the key was gone) and the page fetch
+			// still went out — uncredentialed — after the shutdown.
+			await expect(entry.page("clients.list", { offset: hostile })).rejects.toMatchObject({ code: "TRANSPORT_NOT_REGISTERED" });
+			nothingAfter(fetch, shutAt, "H4");
+		});
+		expect(transportsFor(await handleOf(unifi)), "the mid-dispatch shutdown is terminal — the binding is gone").toBe(null);
+	});
+
+	test("H6 — a hostile id whose toString runs the terminal shutdown answers the refusal, not AUTH_NO_CREDENTIALS (legacy)", async () => {
+		const fetch = gatedFetch([...officialRoutes(), ...legacyRoutes()]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
+		const entry = transportsFor(await handleOf(unifi));
+		await withToken(unifi, "lu8h6", async (lc, tok) => {
+			// The id's one toString coercion (review M-4) runs the shutdown; with
+			// no live session the flow reaches login, whose credentials check
+			// used to answer AUTH_NO_CREDENTIALS (N-1) — the refusal code is the
+			// promised answer (index.mjs:157-160).
+			const hostile = {
+				toString: () => (lc.shutdown({ instanceID: unifi.slothlet.instanceID }, tok), "11111111-2222-3333-4444-555555555555")
+			};
+			await expect(entry.call("networks.get", { table: "legacy", id: hostile })).rejects.toMatchObject({
+				code: "TRANSPORT_NOT_REGISTERED"
+			});
+		});
+		expect(fetch.calls, "nothing rode the wire at any point").toHaveLength(0);
+		expect(transportsFor(await handleOf(unifi)), "the mid-dispatch shutdown is terminal — the binding is gone").toBe(null);
+	});
+
+	test("H5 — a hostile id whose toString runs the terminal shutdown answers the refusal, not OFFICIAL_NO_API_KEY (official)", async () => {
+		const fetch = gatedFetch([...officialRoutes(), ...legacyRoutes()]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: { apiKey: "doc-api-key" } });
+		const entry = transportsFor(await handleOf(unifi));
+		await withToken(unifi, "lu8h5", async (lc, tok) => {
+			const hostile = {
+				toString: () => (lc.shutdown({ instanceID: unifi.slothlet.instanceID }, tok), "11111111-2222-3333-4444-555555555555")
+			};
+			// The sites send's key check used to answer OFFICIAL_NO_API_KEY (N-1).
+			await expect(entry.call("networks.get", { table: "official", id: hostile })).rejects.toMatchObject({
+				code: "TRANSPORT_NOT_REGISTERED"
+			});
+		});
+		expect(fetch.calls, "nothing rode the wire at any point").toHaveLength(0);
+		expect(transportsFor(await handleOf(unifi)), "the mid-dispatch shutdown is terminal — the binding is gone").toBe(null);
+	});
+
+	test("IF4 — an official /sites request in flight when the shutdown lands answers the refusal (N-1: not OFFICIAL_NO_API_KEY)", async () => {
+		const fetch = gatedFetch([...officialRoutes(), ...legacyRoutes()]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: { apiKey: "doc-api-key" } });
+		const entry = transportsFor(await handleOf(unifi));
+		const gate = fetch.gate((call) => call.pathname === `${OFFICIAL_ROOT}/sites`);
+		const pending = entry.page("clients.list", {});
+		await gate.hit;
+		await unifi.slothlet.shutdown();
+		const shutAt = fetch.calls.length;
+		gate.release();
+		// The sites answer arrives after the shutdown: the send's fetch boundary
+		// refuses before the site-id walk or the page send continues. (Pre-r8
+		// this answered OFFICIAL_NO_API_KEY from the page send's key check.)
+		await expect(pending).rejects.toMatchObject({ code: "TRANSPORT_NOT_REGISTERED" });
+		nothingAfter(fetch, shutAt, "IF4");
+	});
+
+	test("IF5 — the site-id walk continues after the shutdown and refuses (N-1: not OFFICIAL_NO_API_KEY)", async () => {
+		const fetch = gatedFetch([...officialRoutes(), ...legacyRoutes()]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: { apiKey: "doc-api-key" } });
+		const entry = transportsFor(await handleOf(unifi));
+		const gate = fetch.gate((call) => call.pathname === `${OFFICIAL_ROOT}/sites`);
+		const pending = entry.page("clients.list", {});
+		await gate.hit;
+		await unifi.slothlet.shutdown();
+		const shutAt = fetch.calls.length;
+		// The first sites page answers with totalCount 2 — the site-id walk
+		// would page again; the boundary refuses instead. (Pre-r8 the walk ran
+		// on and the next send answered OFFICIAL_NO_API_KEY.)
+		gate.release(
+			() =>
+				new Response(JSON.stringify({ data: [{ id: "site-uuid-1", internalReference: "default" }], totalCount: 2, count: 1 }), {
+					status: 200,
+					headers: { "content-type": "application/json" }
+				})
+		);
+		await expect(pending).rejects.toMatchObject({ code: "TRANSPORT_NOT_REGISTERED" });
+		nothingAfter(fetch, shutAt, "IF5");
+	});
+});
+
+describe("r8 S-2 — the redundant closure guards are pinned (probe7 section G)", () => {
+	/** The auth object a unit `createLegacyAuth` takes. */
+	const mkLegacyAuth = (fetch) => ({
+		fetch,
+		credentials: { username: "op", password: "doc-password" },
+		baseUrl: CONTROLLER,
+		site: "default",
+		timeoutMs: 5000,
+		loginTimeoutMs: 5000,
+		userAgent: "vitest"
+	});
+
+	/** The function name of the frame a shutdownRefusal was thrown from — the guard that fired. */
+	function refusalFrame(error) {
+		const lines = String(error?.stack ?? "").split("\n");
+		const at = lines.findIndex((line) => line.includes("shutdownRefusal"));
+		if (at < 0) return null;
+		for (const line of lines.slice(at + 1)) {
+			const m = line.match(/at (?:async )?(\S+) \(/);
+			if (m && !m[1].includes("shutdownRefusal")) return m[1];
+		}
+		return null;
+	}
+
+	/** Strips V8's `Object.` prefix off an inferred closure name ("Object.call" → "call"). */
+	const fn = (frame) => (frame ? frame.split(".").pop() : frame);
+
+	/** How many `send` frames the refusal's stack carries: 1 = a boundary inside the original send; 2 = the retry's own send was entered. */
+	function sendFrames(error) {
+		return String(error?.stack ?? "")
+			.split("\n")
+			.filter((line) => /at (?:async )?(?:Object\.)?send \(/.test(line)).length;
+	}
+
+	/**
+	 * Sweeps `close()` across k microtask boundaries of a pending `call`
+	 * (probe7 section G): the promise starts, k no-op microtasks run, `close()`
+	 * lands, and the call settles. Records, per k, the guard that fired (the
+	 * frame after `shutdownRefusal` on the stack), how many calls were on the
+	 * wire when it did, and how many credentialed requests went out after.
+	 */
+	async function sweepClose(prep, maxK = 40) {
+		const rows = [];
+		for (let k = 0; k <= maxK; k++) {
+			const fetch = gatedFetch(legacyRoutes());
+			const legacy = authClient.createLegacyAuth(mkLegacyAuth(fetch));
+			await prep?.(legacy, fetch);
+			const pending = legacy.call("networks.list");
+			pending.catch(() => {});
+			for (let i = 0; i < k; i++) await Promise.resolve();
+			const preClose = fetch.calls.length;
+			legacy.close();
+			let frame = "resolved";
+			let error = null;
+			try {
+				await pending;
+			} catch (caught) {
+				error = caught;
+				frame = refusalFrame(caught) ?? "other";
+			}
+			const credAfter = fetch.calls.slice(preClose).filter(credentialed).length;
+			rows.push({ k, frame, error, preClose, credAfter });
+		}
+		return rows;
+	}
+
+	test("login's closed check precedes the credentials check: after a shutdown the refusal is the answer, not AUTH_NO_CREDENTIALS", async () => {
+		const fetch = gatedFetch(legacyRoutes());
+		const legacy = authClient.createLegacyAuth(mkLegacyAuth(fetch));
+		legacy.close();
+		// close() nulled the credentials; the top check must refuse BEFORE the
+		// credentials check answers AUTH_NO_CREDENTIALS (r8 N-1) — and the guard
+		// is login's own, not send's.
+		let error = null;
+		try {
+			await legacy.call("networks.list");
+		} catch (caught) {
+			error = caught;
+		}
+		expect(error, "the closed login answers the shutdown refusal").toMatchObject({ code: "TRANSPORT_NOT_REGISTERED" });
+		expect(fn(refusalFrame(error)), "the refusal comes from login's own top check").toBe("login");
+		expect(fetch.calls, "nothing rode the wire").toHaveLength(0);
+	});
+
+	test("sweep, fresh call (login then send): the post-login boundary in call() and the post-fetch boundary in send() both fire, and no k sends credentialed after the close", async () => {
+		const rows = await sweepClose(null);
+		expect(
+			rows.every((row) => row.credAfter === 0),
+			`a k sent credentialed after the close: ${JSON.stringify(rows.filter((row) => row.credAfter !== 0))}`
+		).toBe(true);
+		const frames = new Set(rows.map((row) => fn(row.frame)));
+		// k=0..1 → login's post-step-1 boundary; k=2 → call's post-login
+		// boundary; k=3..5 → send's post-fetch boundary (probe7 G, k=6+ the call
+		// completed before the close — resolved, its sends were pre-close).
+		expect(frames, "login's post-step-1 boundary fires for some k").toContain("login");
+		expect(frames, "call's post-login boundary fires for some k — pin call:588").toContain("call");
+		expect(frames, "send's post-fetch boundary fires for some k").toContain("send");
+	});
+
+	test("sweep, 401 → re-login → retry: the post-re-login boundary in send() fires in the ORIGINAL send, and no k sends credentialed after the close", async () => {
+		const rows = await sweepClose(async (legacy, fetch) => {
+			await legacy.call("networks.list"); // establish the live session
+			fetch.once(isNetworkconf, answer401); // the in-flight GET answers 401
+		});
+		expect(
+			rows.every((row) => row.credAfter === 0),
+			`a k sent credentialed after the close: ${JSON.stringify(rows.filter((row) => row.credAfter !== 0))}`
+		).toBe(true);
+		// The post-re-login boundary (send:504) fires after the re-login
+		// resolved but before the retry send is entered: the refusal comes from
+		// the ORIGINAL send (one `send` frame — with the boundary gone the
+		// retry's own top check fires from a nested send, two frames), with the
+		// 401'd GET and the re-login POST both already on the wire (2).
+		const boundary = rows.find((row) => fn(row.frame) === "send" && sendFrames(row.error) === 1 && row.preClose === 2);
+		expect(
+			boundary,
+			`no k hit the post-re-login boundary: ${JSON.stringify(rows.map(({ k, frame, preClose }) => ({ k, frame, preClose })))}`
+		).toBeTruthy();
+		const frames = new Set(rows.map((row) => fn(row.frame)));
+		expect(frames, "the post-fetch boundary in send() fires for some k").toContain("send");
+		expect(frames, "login's post-step-1 boundary fires for some k").toContain("login");
 	});
 });
 
