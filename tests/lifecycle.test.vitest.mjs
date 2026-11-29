@@ -72,18 +72,23 @@ const fresh = () => mockFetch([...officialRoutes(), ...legacyRoutes()]);
 function gatedFetch(routes) {
 	const base = mockFetch(routes);
 	const gates = [];
+	// Dispatch-time records: a request is logged when the library SENDS it,
+	// not when the mock serves it — a held request is on the wire before the
+	// shutdown that lands during it (it cannot be unsent), so the
+	// post-shutdown accounting must not count it. `pathname`, matching the
+	// underlying mock's field name, so the wire predicates below are just as
+	// real on a held request as on a served one.
+	const calls = [];
 	const gated = (url, init = {}) => {
 		const parsed = new URL(String(url));
 		const record = {
 			method: (init.method ?? "GET").toUpperCase(),
-			// `pathname`, not `path`: the wire predicates below read the same
-			// field the underlying mock records, so they are just as real on a
-			// held request as on a served one.
 			pathname: parsed.pathname,
 			port: parsed.port,
 			headers: init.headers ?? {},
 			body: init.body ?? null
 		};
+		calls.push(record);
 		const at = gates.findIndex((gate) => gate.pred(record));
 		if (at < 0) return base(url, init);
 		const [gate] = gates.splice(at, 1);
@@ -101,7 +106,7 @@ function gatedFetch(routes) {
 		return { hit: hitPromise, release };
 	};
 	gated.once = (pred, override) => gates.push({ pred, hit: () => {}, respond: Promise.resolve(override) });
-	gated.calls = base.calls;
+	gated.calls = calls;
 	return gated;
 }
 
