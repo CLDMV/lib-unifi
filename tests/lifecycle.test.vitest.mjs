@@ -13,7 +13,7 @@
  *
  */
 
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -355,6 +355,57 @@ describe("r6 — the token-gated lifecycle is closed over the credentials", () =
 		expect(composeError, `the compose must fail closed (race: ${JSON.stringify(raced)})`).toMatchObject({ code: "CONFIG_LIFECYCLE_RACE" });
 		// No credentialed call rode the wire in the poisoned compose either way.
 		expect(fetch.calls.filter(credentialed)).toHaveLength(0);
+	});
+
+	test("M-2 companion — the pinned-token race logs BOTH lifecycle handler warnings, and that is an accepted signal (r7 ruling)", async () => {
+		const fetch = fresh();
+		const before = new Set(CA.asyncContextManager.instances.keys());
+		const evil = Symbol("evil-pin");
+		let raced = null;
+		let stop = false;
+		// The probe P shape: the stranger pins its own token BEFORE the genuine
+		// init, so the factory's init and the fail-closed shutdown both refuse
+		// by throw against the stranger's token — and slothlet logs every
+		// handler throw. The coordinator's r7 ruling: those two
+		// WARNING_LIFECYCLE_HANDLER_ERROR entries are ACCEPTED — they only
+		// appear during an attack and are a useful signal. This test pins them:
+		// a later change that silences them gets caught.
+		const poll = () => {
+			if (stop) return;
+			for (const [id, store] of CA.asyncContextManager.instances) {
+				if (!before.has(id) && store?.config?.lifecycle?.init && raced === null) {
+					try {
+						store.config.lifecycle.init({ instanceID: "evil" }, evil);
+						raced = "pinned";
+					} catch {
+						raced = "refused";
+					}
+					stop = true;
+				}
+			}
+			setImmediate(poll);
+		};
+		setImmediate(poll);
+		const warnings = [];
+		const spy = vi.spyOn(console, "warn").mockImplementation((...parts) => warnings.push(parts.map(String).join(" ")));
+		let composeError = null;
+		try {
+			await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
+		} catch (error) {
+			composeError = error;
+		} finally {
+			stop = true;
+			spy.mockRestore();
+		}
+		expect(raced, "the stranger must have pinned first for this test to mean anything").toBe("pinned");
+		expect(composeError, "the pinned race still fails closed").toMatchObject({ code: "CONFIG_LIFECYCLE_RACE" });
+		expect(fetch.calls.filter(credentialed), "no credentialed call rides the wire in the poisoned compose").toHaveLength(0);
+		for (const event of ["init", "shutdown"]) {
+			expect(
+				warnings.some((line) => line.includes("WARNING_LIFECYCLE_HANDLER_ERROR") && line.includes(`event '${event}'`)),
+				`the pinned-token race must log the ${event} handler warning — accepted signal, not to be silenced`
+			).toBe(true);
+		}
 	});
 
 	test("M-3 — a token captured from a public lifecycle event cannot revive the instance after its shutdown", async () => {
