@@ -13,19 +13,19 @@
  *
  */
 
-import { self, instanceID } from "@cldmv/slothlet/runtime";
+import { self, context } from "@cldmv/slothlet/runtime";
 import { transportsFor } from "#registry";
 import { CapabilityError, TransportError } from "./errors.mjs";
 import { envelopeData } from "./transport/request.mjs";
 
 /**
- * @fileoverview The shared collection operations behind the thin leaves, r4
- * form: every call goes through the instance's registered transport closures
- * (src/lib/auth-client.mjs, looked up in the module-private registry keyed by
- * slothlet's runtime instanceID) and names a ROUTE-TABLE LEAF — the closure
- * owns the method, the path template, the scope and the dry-run gate. A leaf
- * never passes a URL, a method or a path template, and nothing the composed
- * api exposes reaches a credential.
+ * @fileoverview The shared collection operations behind the thin leaves, r5
+ * form: every call goes through the instance's bound transport entry
+ * (src/lib/auth-client.mjs, looked up in the module-private registry under
+ * the per-instance context handle `context.unifi.handle`) and names a
+ * ROUTE-TABLE LEAF — the closure owns the method, the path template, the
+ * scope and the dry-run gate. A leaf never passes a URL, a method or a path
+ * template, and nothing the composed api exposes reaches a credential.
  *
  * Every write takes `{ dryRun: true }` and answers
  * `{ dryRun: true, capability, request: { method, url, body } }` without
@@ -49,34 +49,27 @@ async function caps() {
 }
 
 /**
- * The composed instance's runtime instanceID. `self.slothlet.instanceID` is
- * the plain string inside a leaf call; the runtime export is a Proxy that
- * stringifies to the same id (its toString trap answers the current
- * context's instanceID) and still resolves under a caller's
- * `context.run(...)` envelope, where `self` is unbound.
- * @returns {string}
- */
-function instanceKey() {
-	try {
-		const id = self.slothlet.instanceID;
-		if (typeof id === "string" && id !== "") return id;
-	} catch {
-		/* self is in-call-only — fall through to the runtime export */
-	}
-	const id = instanceID;
-	return typeof id === "string" ? id : String(id);
-}
-
-/**
- * The instance's registered transport closures — the credentials' home, one
- * step removed from the context and unreachable from a caller. Keyed by the
- * composed instance's runtime instanceID (the same id the factory registered
- * under); the registry module itself is the one shared `#registry` copy.
- * @returns {{ legacy: object, official: object }}
+ * The instance's bound transport entry — the credentials' home, one step
+ * removed from the context. Looked up under the per-instance context handle
+ * (`context.unifi.handle`, placed by the factory) — the handle is `===`
+ * itself across reload(), reload({keepInstanceID:true}) and restart(), so no
+ * id string is read or parsed. The entry exposes ONLY the route-table
+ * dispatches: `call(leafName, args)` with `args.table` picking "official" or
+ * "legacy", and `page(leafName, args)` for the official paged collections
+ * (review M-1).
+ * @returns {{ call: Function, page: Function }}
  * @throws {TransportError} when no transports are registered for this instance
  */
 export function transports() {
-	const registered = transportsFor(instanceKey());
+	let handle;
+	try {
+		handle = context.unifi?.handle;
+	} catch {
+		// Outside any slothlet context the ambient context is unresolvable —
+		// the same fail-closed answer as a missing registration.
+		handle = undefined;
+	}
+	const registered = handle ? transportsFor(handle) : null;
 	if (!registered) {
 		throw new TransportError(
 			"TRANSPORT_NOT_REGISTERED",
@@ -158,14 +151,14 @@ function gateCapability(leafName) {
  */
 export async function officialPages(leafName, options = {}) {
 	const { maxPages = 50, idOf = (item) => item?.id } = options;
-	const official = transports().official;
+	const pageRoute = transports().page;
 	const items = [];
 	const seen = new Set();
 	let total = -1;
 
 	for (let page = 0; page < maxPages; page++) {
 		const offset = items.length;
-		const body = await official.page(leafName, { offset });
+		const body = await pageRoute(leafName, { offset });
 		if (
 			!body ||
 			typeof body !== "object" ||
@@ -227,12 +220,15 @@ export async function officialRead(leafName, options = {}) {
  */
 export async function officialGet(leafName, vars = {}) {
 	await officialGate(gateCapability(leafName));
-	return transports().official.call(leafName, vars);
+	return transports().call(leafName, { ...vars, table: "official" });
 }
 
 /**
  * Runs one official route-table write (POST/PUT/PATCH/DELETE), honoring
  * `dryRun` — the dry-run plan is the closure's own answer and sends nothing.
+ * `dryRun` is snapshotted ONCE off the caller's options (review S-2): a
+ * getter that flips between reads cannot answer dry to the gate and real to
+ * the send.
  *
  * @param {string} leafName an OFFICIAL_PLANS write route, e.g. "firewall.policies.create"
  * @param {{ id?: string|number, portIdx?: string|number, body?: object|null }} [vars]
@@ -241,8 +237,9 @@ export async function officialGet(leafName, vars = {}) {
  */
 export async function officialWrite(leafName, vars = {}, options = {}) {
 	await officialGate(gateCapability(leafName));
-	const plan = await transports().official.call(leafName, { ...vars, dryRun: Boolean(options.dryRun) });
-	if (options.dryRun) return plan;
+	const dryRun = options?.dryRun === true;
+	const plan = await transports().call(leafName, { ...vars, table: "official", dryRun });
+	if (dryRun) return plan;
 	return { ok: true, capability: "official", response: plan };
 }
 
@@ -255,12 +252,14 @@ export async function officialWrite(leafName, vars = {}, options = {}) {
  */
 export async function legacyRead(leafName, vars = {}) {
 	await requireLegacy(leafName.split(".").slice(0, -1).join(".") || leafName);
-	const body = await transports().legacy.call(leafName, vars);
+	const body = await transports().call(leafName, { ...vars, table: "legacy" });
 	return envelopeData(body);
 }
 
 /**
- * Runs one legacy route-table write (POST/PUT/DELETE), honoring `dryRun`.
+ * Runs one legacy route-table write (POST/PUT/DELETE), honoring `dryRun` —
+ * snapshotted once off the caller's options (review S-2, same getter-flip
+ * class as officialWrite).
  *
  * @param {string} leafName a LEGACY_PLANS write route, e.g. "radius.users.create"
  * @param {{ id?: string, data?: object|any[]|null, siteKey?: string, relogin?: boolean }} [vars]
@@ -270,8 +269,9 @@ export async function legacyRead(leafName, vars = {}) {
  */
 export async function legacyWrite(leafName, vars = {}, options = {}) {
 	await requireLegacy(leafName.split(".").slice(0, -1).join(".") || leafName);
-	const response = await transports().legacy.call(leafName, { ...vars, dryRun: Boolean(options.dryRun) });
-	if (options.dryRun) return response;
+	const dryRun = options?.dryRun === true;
+	const response = await transports().call(leafName, { ...vars, table: "legacy", dryRun });
+	if (dryRun) return response;
 	const ok = response?.meta?.rc ? response.meta.rc === "ok" : true;
 	return { ok, capability: "legacy", response };
 }

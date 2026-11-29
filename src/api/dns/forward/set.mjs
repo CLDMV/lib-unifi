@@ -66,14 +66,16 @@ export default async function set(forward, options = {}) {
 		);
 	}
 
+	// dryRun is snapshotted once (review S-2, same getter-flip class).
+	const dryRun = options?.dryRun === true;
 	if (caps.dns.forward === "official") {
 		const body = officialForwardPolicyBody({ domain, target, enabled: forward.enabled });
 		// Any policy for the domain counts — replacing a DISABLED rule must not
 		// leave the disabled one behind and POST a duplicate.
 		const existing = (await self.dns.forward.list()).find((rule) => rule.domain === domain);
 		const route = existing ? "dns.forward.update" : "dns.forward.create";
-		const plan = await transports().official.call(route, { id: existing?.id, body, dryRun: Boolean(options.dryRun) });
-		if (options.dryRun) {
+		const plan = await transports().call(route, { id: existing?.id, body, table: "official", dryRun });
+		if (dryRun) {
 			return { ...plan, existing: existing?.id ?? null };
 		}
 		const response = plan;
@@ -87,8 +89,8 @@ export default async function set(forward, options = {}) {
 		(row) => typeof row?.key === "string" && row.key.replace(/\.$/, "").toLowerCase() === domain && row.record_type === "forward"
 	);
 	const route = existing ? "dns.forward.update" : "dns.forward.create";
-	const response = await transports().legacy.call(route, { id: existing?._id, data: body, dryRun: Boolean(options.dryRun) });
-	if (options.dryRun) {
+	const response = await transports().call(route, { id: existing?._id, data: body, table: "legacy", dryRun });
+	if (dryRun) {
 		return { ...response, existing: existing?._id ?? null };
 	}
 	// The transport already threw on a non-2xx status, so only an explicit

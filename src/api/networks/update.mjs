@@ -65,20 +65,24 @@ export default async function update(id, patch = {}, options = {}) {
 	if (dns !== undefined) changed.dns = Array.isArray(dns) ? [...dns] : dns;
 	if (domain !== undefined) changed.domain = domain;
 
+	// dryRun is snapshotted once (review S-2): a getter that flips between
+	// reads must not answer real to the gate and dry to the send, or the
+	// reverse.
+	const dryRun = options?.dryRun === true;
 	const caps = await self.capabilities();
 	if (caps.networks === "official") {
 		const detail = await officialGet("networks.get", { id });
 		const body = officialNetworkUpdateBody(detail, { dns, domain });
-		const plan = await transports().official.call("networks.update", { id, body, dryRun: Boolean(options.dryRun) });
-		if (options.dryRun) {
+		const plan = await transports().call("networks.update", { id, body, table: "official", dryRun });
+		if (dryRun) {
 			return plan;
 		}
 		return { ok: true, capability: "official", id, changed };
 	}
 	if (caps.networks === "legacy") {
 		const body = legacyNetworkUpdateBody({ dns, domain });
-		const response = await transports().legacy.call("networks.update", { id, data: body, dryRun: Boolean(options.dryRun) });
-		if (options.dryRun) {
+		const response = await transports().call("networks.update", { id, data: body, table: "legacy", dryRun });
+		if (dryRun) {
 			return response;
 		}
 		const ok = response?.meta?.rc === "ok";

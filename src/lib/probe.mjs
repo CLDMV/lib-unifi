@@ -72,7 +72,7 @@ export function classifyEndpointVersion(version) {
  */
 async function legacyProbe(leafName, siteKey) {
 	try {
-		const body = await transports().legacy.call(leafName, { siteKey, relogin: false });
+		const body = await transports().call(leafName, { table: "legacy", siteKey, relogin: false });
 		return body !== null && body !== undefined;
 	} catch {
 		return false;
@@ -85,7 +85,7 @@ async function legacyProbe(leafName, siteKey) {
  */
 async function officialProbe(leafName) {
 	try {
-		await transports().official.page(leafName, { offset: 0, limit: 1 });
+		await transports().page(leafName, { offset: 0, limit: 1 });
 		return true;
 	} catch {
 		return false;
@@ -93,13 +93,14 @@ async function officialProbe(leafName) {
 }
 
 /**
- * One legacy detection check (unifi-cli's `tryCheck` shape): fetch a
- * prefix-relative PATH on the session origin with the session's headers, pick
- * a data object, resolve the endpoint version. Returns { data } on success,
- * null on failure.
+ * One legacy detection check (unifi-cli's `tryCheck` shape): a FIXED detection
+ * route on the session origin with the session's headers, pick a data object,
+ * resolve the endpoint version. The paths are the closure's own — `check`
+ * takes no caller path (review M-1). Returns { data } on success, null on
+ * failure.
  */
-async function legacyCheck(path) {
-	return transports().legacy.check(path);
+async function legacyCheck(route, siteKey) {
+	return transports().call(route, { table: "legacy", siteKey });
 }
 
 /**
@@ -111,17 +112,16 @@ async function legacyCheck(path) {
  *   null when the login fails.
  */
 async function probeLegacy(siteKey) {
-	const legacy = transports().legacy;
+	const entry = transports();
 	try {
-		await legacy.login(siteKey);
+		await entry.call("session.login", { table: "legacy", siteKey });
 	} catch (err) {
 		// The probe classifies; it does not raise. The failure reason rides the
 		// report so callers can tell a refused login from an unreachable one.
 		return { authError: { code: err?.code ?? "AUTH_LOGIN_FAILED", message: err?.message ?? String(err), attempts: err?.attempts ?? null } };
 	}
 
-	const meta = legacy.meta(siteKey);
-	const site = siteKey;
+	const meta = await entry.call("session.meta", { table: "legacy", siteKey });
 
 	let version = null;
 	let updateAvailable = null;
@@ -131,7 +131,7 @@ async function probeLegacy(siteKey) {
 	let endpointVersion = "legacy";
 
 	// 1. stat/sysinfo: version >= 7.4 -> unifi_os_v2, else unifi_os_v1.
-	const sysinfo = await legacyCheck(`api/s/${site}/stat/sysinfo`);
+	const sysinfo = await legacyCheck("detect.sysinfo", siteKey);
 	if (sysinfo?.data) {
 		version = sysinfo.data.version ?? sysinfo.data.server_version ?? null;
 		updateAvailable = typeof sysinfo.data.update_available === "boolean" ? sysinfo.data.update_available : null;
@@ -143,7 +143,7 @@ async function probeLegacy(siteKey) {
 
 	// 2. stat/sites (keeps unifi-cli's original assumption: unifi_os_v2).
 	if (version === null) {
-		const sites = await legacyCheck(`api/stat/sites`);
+		const sites = await legacyCheck("detect.sites", siteKey);
 		if (sites?.data) {
 			version = sites.data.version ?? sites.data.server_version ?? null;
 			endpointVersion = "unifi_os_v2";
@@ -154,7 +154,7 @@ async function probeLegacy(siteKey) {
 	// NVR object lives under .nvr (not under data[0]), per unifi-cli's
 	// tryProtectBootstrap pick.
 	if (version === null) {
-		const bootstrap = await legacyCheck(`api/bootstrap`);
+		const bootstrap = await legacyCheck("detect.bootstrap", siteKey);
 		if (bootstrap?.body?.nvr) {
 			version = bootstrap.body.nvr.version ?? null;
 			deviceType = "nvr";
@@ -163,7 +163,11 @@ async function probeLegacy(siteKey) {
 	}
 	// 4. Nothing answered: unifi-cli's final fallback — legacy endpoints, no version.
 
-	legacy.setMeta(siteKey, { endpointType: "network", endpointVersion, version, hostname, name, deviceType });
+	await entry.call("session.setMeta", {
+		table: "legacy",
+		siteKey,
+		patch: { endpointType: "network", endpointVersion, version, hostname, name, deviceType }
+	});
 
 	// --- UDM/NVR probes (unifi-cli's util.controller.detectDeviceType) ---
 	const config = context.unifi;
@@ -171,7 +175,10 @@ async function probeLegacy(siteKey) {
 	let detectedType = "unknown";
 	try {
 		const networkRes = await config.fetch(`${hostUrl}/proxy/network/api`, {
-			signal: AbortSignal.timeout(config.timeoutMs)
+			signal: AbortSignal.timeout(config.timeoutMs),
+			// Detection fetches carry no credentials, but a redirect must not be
+			// followed off the controller either (review nit).
+			redirect: "manual"
 		});
 		const text = await networkRes.text();
 		if (networkRes.ok || text.includes("Cannot GET /api")) detectedType = "udm";
@@ -181,7 +188,8 @@ async function probeLegacy(siteKey) {
 	if (detectedType !== "udm") {
 		try {
 			const protectRes = await config.fetch(`${hostUrl}/proxy/protect/api`, {
-				signal: AbortSignal.timeout(config.timeoutMs)
+				signal: AbortSignal.timeout(config.timeoutMs),
+				redirect: "manual"
 			});
 			const text = await protectRes.text();
 			if (protectRes.ok || text.includes("Cannot GET /api")) detectedType = "nvr";
@@ -189,7 +197,7 @@ async function probeLegacy(siteKey) {
 			/* not an NVR */
 		}
 	}
-	if (detectedType !== "unknown") legacy.setMeta(siteKey, { deviceType: detectedType });
+	if (detectedType !== "unknown") await entry.call("session.setMeta", { table: "legacy", siteKey, patch: { deviceType: detectedType } });
 
 	// --- legacy capability reads ---
 	const staticDnsReachable = await legacyProbe("dns.records.list", siteKey);
@@ -283,7 +291,7 @@ export async function runProbe(options = {}) {
 	if (config.hasLegacy) {
 		// The legacy probe logs in; clear any half-written session state first so
 		// the login result is the only thing in the session.
-		transports().legacy.clearAll();
+		await transports().call("session.clearAll", { table: "legacy" });
 		const probed = await probeLegacy(siteKey);
 		if (probed?.authError) {
 			result.authError = probed.authError;

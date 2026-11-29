@@ -6,8 +6,8 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T11:30:00-08:00 (1795901400)
+ *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
+ *	@Last modified time: 2026-11-29T06:40:00-08:00 (1795960800)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -15,79 +15,154 @@
 
 /**
  * @fileoverview The per-instance transport registry — where the credentials
- * live, one step removed from the context and unreachable from a caller.
+ * live, one step removed from the context.
  *
  * The composed context carries NO transport: no function that can send an
  * authenticated request, no closure over the credentials, no setter that can
  * reach the session state (the r3 review's M-A — `context.get()` used to hand
  * back the legacy and official closures, and `setMeta` on them could rewrite
- * the session origin). Instead the factory registers the transport closures
- * here, and the lib transports look them up at call time.
+ * the session origin). Instead the factory binds the transport entry here and
+ * places the binding's key in the instance's context, and the lib transports
+ * look the entry up at call time.
  *
- * Three properties make the map private, per the r4 design ruling:
+ * **The key is a per-instance context handle, not the instanceID.** The
+ * instanceID is not a secret (`api.slothlet.instanceID` reads it, and
+ * slothlet's own context manager enumerates it), it is rebuilt on every
+ * `reload()` — 3.22.1 appends `_reload_<ts>` to the PREVIOUS id, so each
+ * reload grows the string, and the format is documented rather than
+ * contractual — and no lifecycle event carries the new id (a reload emits
+ * neither `init` nor `shutdown`). Keying on it means parsing a non-contract
+ * format that breaks on the second reload. `bindInstance` therefore creates a
+ * per-instance key object internally and the factory puts it in the context
+ * (`context.unifi.handle`): the context object is the one reference the
+ * factory and the leaves share, and it is `===` itself across `reload()`,
+ * `reload({ keepInstanceID: true })`, `restart()` and reload-after-shutdown,
+ * because slothlet keeps `context` by identity in the config it restarts
+ * from. The leaves read the handle straight off the ambient context — no id
+ * string is parsed anywhere.
  *
- * 1. **Module-scoped, never globalThis.** The map is a `const` inside this
- *    module. The r2 lib-tailscale registry hung off `globalThis[Symbol.for(...)]`
- *    — `Symbol.for` is the process-wide symbol registry, so any code that
- *    guesses the name gets the map; that is the same exfil class this design
- *    exists to close. Nothing here touches globalThis (asserted by
- *    tests/exfil.test.vitest.mjs).
- * 2. **One shared copy, loaded through `#registry`.** Slothlet loads the
- *    modules a leaf imports relatively PER INSTANCE (their resolved URLs carry
- *    the instance cache-bust query), while the factory entry's imports load
- *    once — a plain relative import of this module would give the entry and
- *    the leaves two different maps. A `#`-prefixed subpath resolves through
- *    the package `imports` map query-free, so the entry and every leaf get
- *    ONE copy of this module — the same mechanism `@cldmv/slothlet/runtime`
- *    uses. A `#` specifier is also unresolvable from outside the package: no
- *    caller can import this module at all.
- * 3. **No key in the context.** The map is keyed by slothlet's runtime
- *    `instanceID` (the leaves read it from `@cldmv/slothlet/runtime`, the
- *    factory from the composed api's `slothlet.instanceID`). Nothing on the
- *    context identifies the transport — no own property, no symbol property,
- *    nothing JSON or inspect renders.
+ * **One shared copy, loaded through `#registry`.** Slothlet loads the modules
+ * a leaf imports relatively PER INSTANCE (their resolved URLs carry the
+ * instance cache-bust query), while the factory entry's imports load once — a
+ * plain relative import of this module would give the entry and the leaves
+ * two different maps. A `#`-prefixed subpath resolves through the package
+ * `imports` map query-free, so the entry and every leaf get ONE copy of this
+ * module — the same mechanism `@cldmv/slothlet/runtime` uses. The module is
+ * still importable BY FILE PATH from another package, and the store is a
+ * module-scoped `Map`-like `WeakMap` that never touches globalThis (asserted
+ * by tests/exfil.test.vitest.mjs).
  *
- * The store is a `Map` (the key is the instanceID STRING — a WeakMap cannot
- * key primitives) and every entry is removed when its instance shuts down
- * (`releaseTransports`, wired to the composed api's `shutdown` lifecycle
- * event), so the credentials never outlive the instance they serve.
+ * **The exported surface is two functions.** `bindInstance(entry)` creates
+ * the key internally and returns `{ key, lifecycle }` — an outsider calling it
+ * only ever gets a fresh key of their own, which no composed instance's
+ * context carries, so their entry can never intercept a real one (a squat is
+ * structurally impossible: there is no register-by-id to aim at a victim's
+ * key). `transportsFor(key)` reads one entry back. There is deliberately NO
+ * exported register, release, overwrite or id enumeration.
  *
- * Even a leaked transport can do nothing a leaf cannot: the closures answer
- * route-table leaf names only and refuse everything else (the route table
- * lives in the closures, src/lib/auth-client.mjs).
+ * **The lifecycle handlers are token-gated.** Slothlet copies its config
+ * shallowly into the context store, so `asyncContextManager.instances.get(id)
+ * .config.lifecycle` exposes these very handlers to anyone who can import
+ * that module by file path — the r3 review used exactly that to register a
+ * second key that outlived shutdown, revive a shut-down instance, and release
+ * a live one. The handlers therefore ignore `data.instanceID` entirely (the
+ * key they serve is bound in the closure) and pin the lifecycle token — the
+ * per-instance value slothlet passes as a handler's second argument — from
+ * the first genuine `init`; any later call that does not carry that same
+ * token throws. A stranger driving the handlers through the store has no
+ * token and can do none of those things.
+ *
+ * **The dropped-api case, stated honestly.** The store is a `WeakMap` keyed
+ * on the context handle, so an entry's lifetime follows its instance's: after
+ * `shutdown()` releases it, the entry is collected along with the instance.
+ * Two limits remain, both slothlet's own at 3.22.1: a composed api that is
+ * dropped WITHOUT a shutdown stays pinned by `asyncContextManager.instances`
+ * (the entry stays reachable and the credentials stay in memory), and
+ * `reload()` after a shutdown emits no `init`, so the library refuses calls
+ * until a fresh init — a known limitation, fail-closed by design. Consumers
+ * should shut their instances down.
+ *
+ * Even a leaked entry can do nothing a leaf cannot: it answers route-table
+ * leaf names only and refuses everything else (the route tables live in the
+ * closures, src/lib/auth-client.mjs; the entry carries `call` and `page`
+ * alone).
  */
 
-/** The one store every module copy shares — keyed by runtime instanceID. */
-const transports = new Map();
+/** The one store every module copy shares — keyed by the per-instance context handle. */
+const bindings = new WeakMap();
 
 /**
- * Registers an instance's transport closures under its runtime instanceID.
- * @param {string} instanceID the composed instance's slothlet instanceID
- * @param {{ legacy: object, official: object }} registered the per-instance transport closures
+ * Binds one composed instance's transport entry to a fresh per-instance key
+ * and returns the lifecycle wiring for it.
+ *
+ * The key is created HERE — an outsider calling `bindInstance` gets a fresh
+ * key of their own, which no composed instance's context carries, so their
+ * entry can never be reached by a real leaf, let alone intercept one. The
+ * `lifecycle` handlers are bound to that one key and ignore
+ * `data.instanceID`; the factory passes them as slothlet's config-level
+ * `lifecycle` subscribers, so they are re-subscribed on every load and the
+ * release wiring survives a reload (a runtime
+ * `api.slothlet.lifecycle.on(...)` subscription belongs to the old emitter
+ * and is dropped by it).
+ *
+ * The first genuine `init` pins the lifecycle token slothlet passes as the
+ * handler's second argument; every later call must carry the same token. The
+ * token is per-instance and unforgeable (slothlet keeps it in a module-private
+ * WeakMap), so a stranger driving these handlers through the context store's
+ * config copy — the r3 review's route — is refused on every count: no second
+ * key, no revival of a shut-down instance, no release of a live one.
+ *
+ * @param {{ call: Function, page: Function }} entry the per-instance transport
+ *   entry — exposes ONLY `call(leafName, args)` (the official and legacy route
+ *   tables, `args.table` picking which) and `page(leafName, args)` (the
+ *   official paged-collection path); everything else lives behind route names
+ *   inside the closures
+ * @returns {{ key: object, lifecycle: { init: Function, shutdown: Function }}}
+ *   `key` goes into the instance's context (`context.unifi.handle`); the
+ *   leaves look their entry up with it
+ * @throws {TypeError} from the handlers when a call does not carry the pinned
+ *   lifecycle token, or when the first `init` carries none at all
  */
-export function registerTransports(instanceID, registered) {
-	if (typeof instanceID !== "string" || instanceID === "") {
-		throw new TypeError("registerTransports needs the composed instance's slothlet instanceID");
-	}
-	transports.set(instanceID, registered);
+export function bindInstance(entry) {
+	const key = Object.freeze({});
+	let token = null;
+
+	const init = (data, tokenArg) => {
+		// The first genuine init pins the token and registers the entry. A call
+		// without a token cannot even pin one — otherwise the first stranger to
+		// reach the handlers would own the instance.
+		if (token === null) {
+			if (tokenArg === null || tokenArg === undefined) {
+				throw new TypeError("init refused: no lifecycle token — the first init must carry slothlet's per-instance token");
+			}
+			token = tokenArg;
+			bindings.set(key, entry);
+			return;
+		}
+		if (tokenArg !== token) {
+			throw new TypeError("init refused: the lifecycle token does not match this instance's pinned token");
+		}
+		// A revive (the restart's init, or a slothlet that re-inits a shut-down
+		// instance) re-registers the same entry under the same key.
+		bindings.set(key, entry);
+	};
+
+	const shutdown = (data, tokenArg) => {
+		if (token === null || tokenArg !== token) {
+			throw new TypeError("shutdown refused: the lifecycle token does not match this instance's pinned token");
+		}
+		bindings.delete(key);
+	};
+
+	return { key, lifecycle: { init, shutdown } };
 }
 
 /**
- * The transports registered for an instance, or null when none are.
- * @param {string} instanceID
- * @returns {{ legacy: object, official: object }|null}
+ * The entry bound to a per-instance context handle, or null when none is.
+ * @param {object} key the handle `bindInstance` returned (as carried in the
+ *   instance's context)
+ * @returns {{ call: Function, page: Function }|null}
  */
-export function transportsFor(instanceID) {
-	if (typeof instanceID !== "string" || instanceID === "") return null;
-	return transports.get(instanceID) ?? null;
-}
-
-/**
- * Drops an instance's registered transports (the composed api's shutdown).
- * After this the credentials are unreachable from anywhere in the process.
- * @param {string} instanceID
- */
-export function releaseTransports(instanceID) {
-	if (typeof instanceID !== "string" || instanceID === "") return;
-	transports.delete(instanceID);
+export function transportsFor(key) {
+	return key !== null && typeof key === "object" ? (bindings.get(key) ?? null) : null;
 }

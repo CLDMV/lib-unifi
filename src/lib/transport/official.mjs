@@ -74,7 +74,7 @@ export async function officialList(leafName, options = {}) {
  * @returns {Promise<{ applicationVersion: string|null }>}
  */
 export async function officialInfo() {
-	const body = await transports().official.call("info");
+	const body = await transports().call("info", { table: "official" });
 	return { applicationVersion: typeof body?.applicationVersion === "string" ? body.applicationVersion : null };
 }
 

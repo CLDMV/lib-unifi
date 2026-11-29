@@ -17,7 +17,8 @@ import slothlet from "@cldmv/slothlet";
 import { fileURLToPath } from "node:url";
 import { normalizeConfig, normalizeCredentials } from "./lib/config.mjs";
 import { createLegacyAuth, createOfficialTransport } from "./lib/auth-client.mjs";
-import { registerTransports, releaseTransports } from "#registry";
+import { ValidationError } from "./lib/errors.mjs";
+import { bindInstance } from "#registry";
 
 /**
  * @fileoverview The library entry: `createUnifi` composes the library's own
@@ -29,17 +30,18 @@ import { registerTransports, releaseTransports } from "#registry";
  * with its own session state, so two `createUnifi` instances in one process
  * never share cookies or probes.
  *
- * The credential rule (r4): the API key and the legacy account live in the
+ * The credential rule (r5): the API key and the legacy account live in the
  * per-instance auth closures (src/lib/auth-client.mjs) the factory builds, and
- * those closures are registered in the module-private transport registry
- * (src/lib/registry.mjs) under slothlet's runtime instanceID — the context
- * carries NO transport, no closure and no setter: nothing the returned api
- * exposes (`context.get()`, `JSON.stringify`, `util.inspect`) reaches a
- * credential value or anything that can send one (asserted by
+ * those closures are bound, through the module-private transport registry
+ * (src/lib/registry.mjs), to a per-instance key the factory places in the
+ * instance's context (`context.unifi.handle`) — the context carries NO
+ * transport, no closure and no setter: nothing the returned api exposes
+ * (`context.get()`, `JSON.stringify`, `util.inspect`) reaches a credential
+ * value or anything that can send one (asserted by
  * tests/credentials.test.vitest.mjs and tests/exfil.test.vitest.mjs). The
  * registry is reached through the package `imports` entry `#registry`, which
- * gives the entry and every leaf one shared copy and is unimportable from
- * outside the package.
+ * gives the entry and every leaf one shared copy; it exports only
+ * `bindInstance` (which mints a fresh key per call) and `transportsFor`.
  *
  * There is no host-mount surface: no `api.add` manifest, no exported api dir.
  * Callers that embed the library (the Digby drivers) call the factory from
@@ -101,10 +103,11 @@ export async function createUnifi(config = {}) {
 	if (credentials && typeof credentials.then === "function") credentials = await credentials;
 	// The settings object carries non-secret config only; the credentials go
 	// into the per-instance auth closures (src/lib/auth-client.mjs), which are
-	// registered in the module-private transport registry after composition —
-	// the context carries NO transport at all. Nothing the returned api
-	// exposes — context.get(), JSON.stringify, util.inspect — reaches a
-	// credential value or anything that can send one (asserted by
+	// bound in the module-private transport registry (src/lib/registry.mjs)
+	// under a per-instance key the context carries as `unifi.handle` — the
+	// context carries NO transport at all. Nothing the returned api exposes —
+	// context.get(), JSON.stringify, util.inspect — reaches a credential value
+	// or anything that can send one (asserted by
 	// tests/credentials.test.vitest.mjs and tests/exfil.test.vitest.mjs).
 	const settings = normalizeConfig(config);
 	const sealed = normalizeCredentials({ ...config, credentials });
@@ -126,6 +129,35 @@ export async function createUnifi(config = {}) {
 		timeoutMs: settings.timeoutMs,
 		userAgent: settings.userAgent
 	});
+	// The bound entry exposes ONLY the route-table dispatches (review M-1):
+	// `call(leafName, args)` answers the official and legacy request paths —
+	// `args.table` ("official" | "legacy") picks the route table, the one thing
+	// a leaf name alone cannot say, since both tables carry the same leaf names
+	// for the dual-path leaves — and `page(leafName, args)` answers the
+	// official paged collections. Every session/detection operation is a route
+	// name behind the closures; nothing on the entry can send a request a leaf
+	// could not. Frozen: a holder of the entry cannot re-point its dispatches.
+	const entry = Object.freeze({
+		call: (leafName, args = {}) => {
+			const table = args?.table;
+			if (table === "legacy") return legacyAuth.call(leafName, args);
+			if (table === "official") return officialTransport.call(leafName, args);
+			throw new ValidationError(
+				"VALIDATION_ROUTE",
+				`call() needs args.table "legacy" or "official" — no route table answers ${JSON.stringify(String(table ?? ""))}`
+			);
+		},
+		page: (leafName, args = {}) => officialTransport.page(leafName, args)
+	});
+	// bindInstance creates the per-instance key and the lifecycle wiring: the
+	// config-level `init` handler registers the entry under the key at the cold
+	// start (and at a restart's init), `shutdown` releases it — both pinned to
+	// slothlet's lifecycle token, both re-subscribed on every load, so the
+	// release wiring survives a reload (a runtime `lifecycle.on` belongs to the
+	// old emitter and is dropped by it). The key goes into the context: it is
+	// the one object the factory and the leaves share, and it is `===` itself
+	// across reload(), reload({keepInstanceID:true}) and restart().
+	const { key: instanceHandle, lifecycle } = bindInstance(entry);
 	const composed = await slothlet({
 		// A path string in node mode (the layout doc's shape: the api/ folder
 		// next to this entry, resolved the same from src/ and from dist/).
@@ -137,18 +169,19 @@ export async function createUnifi(config = {}) {
 				// Non-secret availability flags the probe gates on (the VALUES are
 				// only inside the closures — which the context does not carry).
 				hasApiKey: sealed.apiKey !== null,
-				hasLegacy: Boolean(sealed.legacy.username) && sealed.legacy.password !== null && sealed.legacy.password !== undefined
+				hasLegacy: Boolean(sealed.legacy.username) && sealed.legacy.password !== null && sealed.legacy.password !== undefined,
+				// The registry binding's per-instance handle (a frozen {}): the
+				// leaves look their transport entry up with it. No credential, no
+				// transport — an object holding it can reach the entry only
+				// through the route-table dispatches, which is what a leaf gets
+				// anyway.
+				handle: instanceHandle
 			}
-		}
+		},
+		// The registry entry's whole life is wired through the CONFIG-LEVEL
+		// lifecycle subscribers, not a runtime `lifecycle.on`.
+		lifecycle
 	});
-	// The transports are registered AFTER composition, under slothlet's runtime
-	// instanceID — the one key both this factory and the leaves can hold, and
-	// nothing on the context identifies them. No leaf runs before this: eager
-	// composition loads the leaf modules, it does not call them.
-	registerTransports(composed.slothlet.instanceID, { legacy: legacyAuth, official: officialTransport });
-	// When the instance shuts down its transports (and the credentials inside
-	// them) are dropped from the registry — nothing outlives the instance.
-	composed.slothlet.lifecycle.on("shutdown", () => releaseTransports(composed.slothlet.instanceID));
 	return composed;
 }
 

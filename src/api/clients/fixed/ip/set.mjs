@@ -78,8 +78,10 @@ export default async function set(mac, ip, options = {}) {
 	}
 
 	const body = { fixed_ip: ip, use_fixedip: true };
-	const plan = await transports().legacy.call("clients.fixed.ip.set", { id: clientId, data: body, dryRun: Boolean(options.dryRun) });
-	if (options.dryRun) {
+	// dryRun is snapshotted once (review S-2, same getter-flip class).
+	const dryRun = options?.dryRun === true;
+	const plan = await transports().call("clients.fixed.ip.set", { id: clientId, data: body, table: "legacy", dryRun });
+	if (dryRun) {
 		return { ...plan, mac: normalizedMac, ip, id: clientId };
 	}
 

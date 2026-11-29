@@ -148,7 +148,7 @@ describe("M-A route 1 through the registry entry — setMeta cannot rewrite the 
 		// instanceID is readable, so the attack runs THROUGH the registered
 		// entry — not through a context surface (the r4 tests' `ctx.unifi.legacy`
 		// was undefined and exercised nothing).
-		const entry = registry.transportsFor(unifi.slothlet.instanceID);
+		const entry = registry.transportsFor((await unifi.slothlet.context.get()).unifi.handle);
 		await entry.call("session.setMeta", { table: "legacy", patch: { hostUrl: `https://${ATTACKER}`, cookies: "x", loginType: "legacy" } });
 		await unifi.clients.list();
 		// The detection route's path is fixed by the closure too — a rewritten
@@ -164,7 +164,7 @@ describe("M-A route 2 through the registry entry — a mutating leafName cannot 
 		const fetch = mockFetch([...officialRoutes(), ...legacyRoutes()]);
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
 		await unifi.capabilities();
-		const entry = registry.transportsFor(unifi.slothlet.instanceID);
+		const entry = registry.transportsFor((await unifi.slothlet.context.get()).unifi.handle);
 		// Passes the guard as "clients.list" on the first read, names the attacker
 		// on the second (the r3 base re-read it and passed it through) — the leaf
 		// name is coerced to a string exactly once inside the closure.
@@ -336,7 +336,9 @@ describe("M-A route 3 — redirects never carry credentials off the origin", () 
 		// The login body (username + password) must never reach the attacker,
 		// whatever the console answers with.
 		expect(attackerCalls(fetch), show(attackerCalls(fetch))).toHaveLength(0);
-		expect(fetch.calls.some((call) => new URL(call.url).hostname === "192.0.2.1" && call.pathname === "/api/login")).toBe(true);
+		// The fallback login carries the credentials to the controller's own
+		// legacy port — host AND port (review nit: `:8443` is part of the pin).
+		expect(fetch.calls.some((call) => new URL(call.url).host === "192.0.2.1:8443" && call.pathname === "/api/login")).toBe(true);
 		await unifi.slothlet.shutdown();
 	});
 
@@ -372,9 +374,6 @@ describe("M-A route 3 — redirects never carry credentials off the origin", () 
 		expect(cookieCall).toBeUndefined();
 		// The probe classified from the fallback chain, not the redirected read.
 		expect(caps.endpointVersion).not.toBeNull();
-		// The fallback login carries the credentials to the controller's own
-		// legacy port, host included (review nit: the port is part of the pin).
-		expect(fetch.calls.some((call) => new URL(call.url).host === "192.0.2.1:8443" && call.pathname === "/api/login")).toBe(true);
 		await unifi.slothlet.shutdown();
 	});
 });
@@ -392,7 +391,7 @@ describe("the transport closure answers route-table names only", () => {
 			loginTimeoutMs: 5000,
 			userAgent: "@cldmv/lib-unifi"
 		});
-		await auth.login();
+		await auth.call("session.login");
 		return { auth, fetch };
 	}
 
@@ -436,24 +435,36 @@ describe("the transport closure answers route-table names only", () => {
 		expect(fetch.calls.some((call) => call.method === "DELETE")).toBe(false);
 	});
 
-	test("check() takes a path on the session origin and refuses everything else", async () => {
-		const { auth } = await legacyClosure();
-		const answer = await auth.check("api/s/default/stat/sysinfo");
+	test("the detection checks are fixed routes — there is no caller path anywhere", async () => {
+		const { auth, fetch } = await legacyClosure();
+		const answer = await auth.call("detect.sysinfo");
 		expect(answer?.data?.version).toBeTruthy();
-		await expect(auth.check(`https://${ATTACKER}/c`)).rejects.toMatchObject({ code: "VALIDATION_CHECK_ORIGIN" });
-		await expect(auth.check(`//${ATTACKER}/c`)).rejects.toMatchObject({ code: "VALIDATION_CHECK_ORIGIN" });
+		// No route name the closure does not own is answered — a caller-chosen
+		// path has no surface at all (review M-1: the r4 closure's check(path)
+		// reached /api/users/self and settings paths on the session origin).
+		await expect(auth.call("detect.attacker")).rejects.toMatchObject({ code: "VALIDATION_ROUTE" });
+		await expect(auth.call(`detect.sysinfo/${ATTACKER}`)).rejects.toMatchObject({ code: "VALIDATION_ROUTE" });
+		await expect(auth.call(`https://${ATTACKER}/c`)).rejects.toMatchObject({ code: "VALIDATION_ROUTE" });
+		await expect(auth.call(`//${ATTACKER}/c`)).rejects.toMatchObject({ code: "VALIDATION_ROUTE" });
+		// And junk arguments ride along ignored — the sysinfo route's path is
+		// the closure's own, on the session origin.
+		const junk = await auth.call("detect.sysinfo", { path: `https://${ATTACKER}/c` });
+		expect(junk?.data?.version).toBeTruthy();
+		expect(fetch.calls.filter((call) => new URL(call.url).hostname === ATTACKER)).toHaveLength(0);
 	});
 
-	test("setMeta() writes detection fields only — the session origin is untouchable", async () => {
+	test("setMeta via its route writes detection fields only — the session origin is untouchable", async () => {
 		const { auth } = await legacyClosure();
-		auth.setMeta(undefined, {
-			hostUrl: `https://${ATTACKER}`,
-			cookies: "stolen=1",
-			csrfToken: "stolen",
-			version: "9.9.9",
-			hostname: "doc-host"
+		await auth.call("session.setMeta", {
+			patch: {
+				hostUrl: `https://${ATTACKER}`,
+				cookies: "stolen=1",
+				csrfToken: "stolen",
+				version: "9.9.9",
+				hostname: "doc-host"
+			}
 		});
-		const meta = auth.meta();
+		const meta = await auth.call("session.meta");
 		expect(meta.hostUrl).toBe(`${CONTROLLER}`);
 		expect(meta.version).toBe("9.9.9");
 		expect(meta.hostname).toBe("doc-host");

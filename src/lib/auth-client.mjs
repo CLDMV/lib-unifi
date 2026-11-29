@@ -28,7 +28,13 @@ import { resolveUrl } from "./url.mjs";
  * LEAF NAMES only (the r4 design: the closure owns the route table, so even a
  * leaked transport can do nothing a leaf cannot — a caller never passes a
  * URL, a method or a path template; the closure decides them from the leaf
- * name, validates every id slot itself, and owns the dry-run gate).
+ * name, validates every id slot itself, and owns the dry-run gate). The
+ * session/detection operations the probe needs are route names too
+ * (`session.login`, `session.meta`, `session.setMeta`, `session.clearAll`,
+ * and the fixed-path `detect.*` routes) — the registered entry carries only
+ * the route-table dispatches, so none of them is a property on any handed-out
+ * object (review M-1), and `login`'s answer is a summary that never carries
+ * the cookies or the CSRF token.
  *
  * Origin confinement (M-A): every fetch that carries a credential is pinned to
  * the configured controller origin AND runs with `redirect: "manual"` — the
@@ -37,9 +43,12 @@ import { resolveUrl } from "./url.mjs";
  * login takes no host override — the credentials can only go to `baseUrl`
  * (UniFi OS attempt on the baseUrl's own port, legacy fallback on `:8443`,
  * both built with `new URL()` so an IPv6 literal or a custom port survives).
- * `check()` accepts only a PATH on the session origin. Endpoints are coerced
- * to a string ONCE and resolved exclusively over the endpoint table — the
- * absolute-URL passthrough is gone (the r3 review's toString route).
+ * Every id slot is coerced to a string ONCE in `call()` and every later read
+ * (refusal, substitution, plan) uses that one copy (review M-4) — an id whose
+ * `toString` changes between reads can never pass the refusal and resolve
+ * differently on the wire. Endpoints are coerced to a string ONCE and
+ * resolved exclusively over the endpoint table — the absolute-URL passthrough
+ * is gone (the r3 review's toString route).
  *
  * `setMeta` writes detection metadata only: session fields (the cookie, the
  * CSRF token, the origin the login succeeded on) are written by `login` alone,
@@ -182,6 +191,19 @@ function requireId(leafName, slot, value) {
 }
 
 /**
+ * Coerces a caller-supplied id slot to a string EXACTLY ONCE (review M-4).
+ * Every later read — the refusal, the template substitution, the dry-run
+ * plan — uses the returned copy, so an id whose `toString` changes between
+ * reads cannot pass the refusal as one value and reach the wire as another.
+ * Undefined and null pass through (they are refused downstream as missing).
+ * @param {unknown} value
+ * @returns {string|undefined|null}
+ */
+function coerceId(value) {
+	return value === undefined || value === null ? value : String(value);
+}
+
+/**
  * Collects Set-Cookie values from a fetch Response across Node versions.
  * @param {Response} res
  * @returns {string[]}
@@ -214,14 +236,14 @@ function cookieHeader(cookies) {
  *   timeoutMs: number, loginTimeoutMs: number, userAgent: string,
  * }} auth
  * @returns {{
- *   hasSession: (siteKey?: string) => boolean,
- *   login: (siteKey?: string) => Promise<object>,
  *   call: (leafName: string, args?: object) => Promise<any>,
- *   check: (path: string) => Promise<{ ok: boolean, data: any, body: any }|null>,
- *   meta: (siteKey?: string) => object,
- *   setMeta: (siteKey: string, patch: object) => void,
- *   clearAll: () => void,
  * }}
+ *   `call` answers the LEGACY_PLANS route-table names plus the reserved
+ *   session/detection routes (`session.login`, `session.meta`,
+ *   `session.setMeta`, `session.clearAll`, `detect.sysinfo`, `detect.sites`,
+ *   `detect.bootstrap`). Everything else — the credentials, the session
+ *   state, the login — is behind those route names inside this closure; the
+ *   registered entry (src/lib/registry.mjs) carries the dispatches only.
  */
 export function createLegacyAuth(auth) {
 	// The secret state: the legacy account, and the per-site session (cookies,
@@ -285,7 +307,9 @@ export function createLegacyAuth(auth) {
 					loginType: "unifi_os",
 					apiPrefix: UNIFI_OS_PREFIX
 				});
-				return { cookies, csrfToken: csrfToken ?? null, loginType: "unifi_os" };
+				// The answer is a summary (review M-1): the cookies and the CSRF
+				// token live in the session state and are never returned.
+				return { loginType: "unifi_os" };
 			}
 			osError = new AuthError(
 				"AUTH_LOGIN_FAILED",
@@ -322,7 +346,8 @@ export function createLegacyAuth(auth) {
 					loginType: "legacy",
 					apiPrefix: LEGACY_PREFIX
 				});
-				return { cookies: header, csrfToken: null, loginType: "legacy" };
+				// A summary here too — the unifises cookie stays in the session.
+				return { loginType: "legacy" };
 			}
 			throw new AuthError(
 				"AUTH_LOGIN_FAILED",
@@ -430,8 +455,42 @@ export function createLegacyAuth(auth) {
 	 * @param {{ id?: unknown, data?: object|any[]|null, siteKey?: string, relogin?: boolean, dryRun?: boolean }} [args]
 	 * @returns {Promise<any>} the dry-run plan, or the parsed response body
 	 */
+	/**
+	 * The reserved session/detection routes — the operations the probe needs,
+	 * answered BY NAME so none of them is a property on any handed-out object
+	 * (review M-1). `session.login`'s answer is a summary (never the cookies,
+	 * never the CSRF token); the `detect.*` routes build FIXED paths — there is
+	 * no caller-path surface at all (the r4 review's `check('../../../…')`).
+	 */
+	const RESERVED_ROUTES = {
+		"session.login": ({ siteKey } = {}) => login(siteKey),
+		"session.meta": ({ siteKey } = {}) => meta(siteKey),
+		"session.setMeta": ({ siteKey, patch } = {}) => (setMeta(siteKey, patch), meta(siteKey)),
+		"session.clearAll": () => (clearAll(), null),
+		"detect.sysinfo": ({ siteKey } = {}) => detectCheck(`api/s/${siteSegment(siteKey)}/stat/sysinfo`, siteKey),
+		"detect.sites": ({ siteKey } = {}) => detectCheck("api/stat/sites", siteKey),
+		"detect.bootstrap": ({ siteKey } = {}) => detectCheck("api/bootstrap", siteKey)
+	};
+
+	/**
+	 * Encodes the site path segment of a fixed detection path (review S-B): an
+	 * empty, `.` or `..` site is refused, anything else is percent-encoded so
+	 * it stays inside its one segment.
+	 * @param {string|undefined|null} siteKey
+	 * @returns {string}
+	 */
+	function siteSegment(siteKey) {
+		const raw = siteKey === undefined || siteKey === null ? auth.site : String(siteKey);
+		if (raw.trim() === "" || raw === "." || raw === "..") {
+			throw new ValidationError("VALIDATION_ID_REQUIRED", `the site path segment refuses ${JSON.stringify(raw)}`);
+		}
+		return encodeURIComponent(raw);
+	}
+
 	async function call(leafName, args = {}) {
 		const name = String(leafName ?? "");
+		const reserved = RESERVED_ROUTES[name];
+		if (reserved) return reserved(args ?? {});
 		const plan = LEGACY_PLANS[name];
 		if (!plan) {
 			throw new ValidationError(
@@ -439,7 +498,11 @@ export function createLegacyAuth(auth) {
 				`no legacy route table entry for ${JSON.stringify(name)} — the transport answers route-table leaf names only`
 			);
 		}
-		const { id, data = null, siteKey, relogin = true, dryRun = false } = args ?? {};
+		const { data = null, siteKey, relogin = true, dryRun = false } = args ?? {};
+		// The id slot is coerced to a string ONCE (review M-4): the refusal and
+		// every later read — the template substitution, the dry-run plan, the
+		// send — use this one copy.
+		const id = coerceId(args?.id);
 		const site = siteKey || auth.site;
 		if (plan.needsId) requireId(name, plan.needsId, id);
 		if (dryRun) {
@@ -453,20 +516,17 @@ export function createLegacyAuth(auth) {
 	}
 
 	/**
-	 * One raw detection check (unifi-cli's `tryCheck` shape): fetch a PATH on
-	 * the session origin with the session's headers — an absolute URL is
-	 * refused, the session's Cookie and CSRF token never leave the configured
-	 * origin (M-A). Returns { data, body } on success, null on failure.
+	 * One detection check (unifi-cli's `tryCheck` shape): fetch a FIXED path on
+	 * the session origin with the session's headers — the paths are the
+	 * closure's own (the r4 review: `check` never takes a caller path), and the
+	 * session's Cookie and CSRF token never leave the configured origin (M-A).
+	 * Returns { data, body } on success, null on failure.
 	 */
-	async function check(requestPath) {
-		const state = session() ?? {};
+	async function detectCheck(fixedPath, siteKey) {
+		const state = session(siteKey) ?? {};
 		const origin = new URL(state.hostUrl ?? auth.baseUrl).origin;
 		const prefix = state.apiPrefix ?? (state.loginType === "legacy" ? LEGACY_PREFIX : UNIFI_OS_PREFIX);
-		const path = String(requestPath ?? "");
-		if (/^[a-z][a-z0-9+.-]*:/i.test(path) || path.startsWith("//")) {
-			throw new ValidationError("VALIDATION_CHECK_ORIGIN", `check() takes a path on the session origin, not ${JSON.stringify(path)}`);
-		}
-		const target = new URL(`${origin.replace(/\/+$/, "")}${prefix.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}`);
+		const target = new URL(`${origin.replace(/\/+$/, "")}${prefix.replace(/\/+$/, "")}/${fixedPath.replace(/^\/+/, "")}`);
 		try {
 			const res = await auth.fetch(target.toString(), {
 				headers: {
@@ -528,7 +588,9 @@ export function createLegacyAuth(auth) {
 		sessions.clear();
 	}
 
-	return { hasSession, login, call, check, meta, setMeta, clearAll };
+	// The handed-out surface: the route dispatch only. login, meta, setMeta,
+	// clearAll and the detection checks answer through RESERVED_ROUTES (M-1).
+	return { call };
 }
 
 /**
@@ -559,8 +621,11 @@ export function createOfficialTransport(transport) {
 
 	/**
 	 * Builds a site-scoped official path, path-escaping every id segment —
-	 * `/sites/{siteId}/<relative>`. A `.`, `..` or slash-carrying substitution
-	 * is refused (an unrefused `..` normalizes onto the parent resource).
+	 * `/sites/{siteId}/<relative>`. An empty, `.` or `..` substitution is
+	 * refused (an unrefused `..` normalizes onto the parent resource); a
+	 * slash-carrying substitution is PERCENT-ENCODED, so it stays inside the
+	 * one segment it was given for and never resolves onto a neighbouring path
+	 * (review nit: the comment used to say slash ids were refused).
 	 * @param {string} siteId
 	 * @param {string} relative e.g. "firewall/policies" or "firewall/policies/{id}"
 	 * @param {Record<string, string>} vars {id} substitutions
@@ -710,7 +775,13 @@ export function createOfficialTransport(transport) {
 				`no official route table entry for ${JSON.stringify(name)} — the transport answers route-table leaf names only`
 			);
 		}
-		const { id, portIdx, body = null, query, dryRun = false } = args ?? {};
+		const { body = null, query, dryRun = false } = args ?? {};
+		// The id slots are coerced to strings ONCE (review M-4) — the refusal
+		// and the template substitution read this one copy, so an id whose
+		// `toString` changes between reads cannot pass as one value and reach
+		// the wire as another.
+		const id = coerceId(args?.id);
+		const portIdx = coerceId(args?.portIdx);
 		const path = await resolvePath(name, { id, portIdx });
 		if (dryRun) {
 			const url = buildUrl(path, query);
