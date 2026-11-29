@@ -185,4 +185,56 @@ describe("path safety of the {id}/{site} substitutions (review S-B)", () => {
 		expect(fetch.calls.length).toBe(before);
 		await unifi.slothlet.shutdown();
 	});
+
+	test("an id that changes between reads is coerced to a string exactly once (review M-4)", async () => {
+		// The r4 review's TOCTOU: requireId read String(value) three times and
+		// the substitution read it again — an id answering "abc" for the first
+		// N reads and ".." afterwards put DELETE /radius/ on the wire at N=6.
+		// The id is coerced once in call(); every read after that sees the same
+		// string, so for no threshold N in 0..8 does ".." or an empty id reach
+		// the wire.
+		const fetch = mockFetch([...officialRoutes(), ...legacyRoutes()]);
+		const unifi = await createUnifi({
+			baseUrl: CONTROLLER,
+			fetch,
+			credentials: { apiKey: "doc-api-key", legacy: { username: "op", password: "doc-password" } }
+		});
+		await unifi.capabilities();
+		const before = fetch.calls.length;
+		const leaves = [
+			["radius.users.delete", (id, dry) => unifi.radius.users.delete(id, { dryRun: dry })],
+			["networks.update", (id, dry) => unifi.networks.update(id, { domain: "x.example" }, { dryRun: dry })],
+			["wlans.delete", (id, dry) => unifi.wlans.delete(id, { dryRun: dry })]
+		];
+		for (const [name, run] of leaves) {
+			for (let n = 0; n <= 8; n++) {
+				// ".." after N reads: refused at N=0, "abc" (the first answer) at N>=1.
+				let k = 0;
+				const dotDot = { toString: () => (k++ < n ? "abc" : "..") };
+				if (n === 0) {
+					await expect(run(dotDot, true), `${name} n=${n}`).rejects.toMatchObject({ code: "VALIDATION_ID_REQUIRED" });
+				} else {
+					const plan = await run(dotDot, true);
+					const path = new URL(plan.request.url).pathname;
+					expect(path, `${name} n=${n} -> ${path}`).not.toMatch(/\/\.\.(\/|$)/);
+					expect(path.endsWith("/abc"), `${name} n=${n} -> ${path}`).toBe(true);
+				}
+				// The real send must stay inside its one segment too.
+				let k2 = 0;
+				const dotDotReal = { toString: () => (k2++ < n ? "abc" : "..") };
+				await run(dotDotReal, false).catch(() => {});
+				// An empty id after N reads is refused at every threshold.
+				let k3 = 0;
+				const empty = { toString: () => (k3++ < n ? "" : "..") };
+				await expect(run(empty, true), `${name} empty n=${n}`).rejects.toMatchObject({ code: "VALIDATION_ID_REQUIRED" });
+			}
+		}
+		// Nothing on the wire carries a dot segment or an empty (trailing-slash) id.
+		const bad = fetch.calls
+			.slice(before)
+			.map((call) => `${call.method} ${new URL(call.url).pathname}`)
+			.filter((path) => /\/\.\.(\/|$)/.test(path) || path.endsWith("/"));
+		expect(bad).toEqual([]);
+		await unifi.slothlet.shutdown();
+	});
 });

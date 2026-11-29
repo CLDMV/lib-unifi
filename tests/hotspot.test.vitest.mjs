@@ -84,4 +84,28 @@ describe("hotspot.vouchers.purge", () => {
 		expect(fetch.calls.filter((call) => call.method === "DELETE")).toHaveLength(0);
 		await unifi.slothlet.shutdown();
 	});
+
+	test("confirm through the prototype and a flipping dryRun getter cannot turn the purge real (review S-2)", async () => {
+		const fetch = mockFetch(officialRoutes());
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: API_KEY });
+		const collectionDeletes = () =>
+			fetch.calls.filter((call) => call.method === "DELETE" && call.pathname === `${sitePath}/hotspot/vouchers`).length;
+		// `confirm` read through the prototype (Object.create) is not an own
+		// { confirm: true } — refused.
+		await expect(unifi.hotspot.vouchers.purge(Object.create({ confirm: true }))).rejects.toMatchObject({ code: "VALIDATION_CONFIRM" });
+		expect(collectionDeletes()).toBe(0);
+		// A dryRun getter that answers true on the first read and false after is
+		// snapshotted once — the gate decided on the first read holds, and the
+		// delete-all never goes out real.
+		let reads = 0;
+		const flip = {
+			get dryRun() {
+				return reads++ === 0;
+			}
+		};
+		const plan = await unifi.hotspot.vouchers.purge(flip);
+		expect(plan).toMatchObject({ dryRun: true, capability: "official" });
+		expect(collectionDeletes()).toBe(0);
+		await unifi.slothlet.shutdown();
+	});
 });

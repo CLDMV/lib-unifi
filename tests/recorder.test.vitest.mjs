@@ -87,6 +87,33 @@ describe("the recorder's scrubber allow-list", () => {
 		expect(out.data[0]).not.toHaveProperty("voucherCode");
 	});
 
+	test("a finite number under an unknown key is dropped too — no numeric exception (review M-3)", () => {
+		// The r4 review's surviving keys: the old pass kept a finite number under
+		// any unknown key that was not itself a secret word, and the word regex
+		// never matched camelCase — every one of these survived verbatim.
+		const extras = {
+			wpsPin: 12345670,
+			pinCode: 4321,
+			serialNumber: 987654321,
+			accessCode: 99887766,
+			guestCode: 55443322,
+			latitude: 37.4219983,
+			longitude: -122.084,
+			gps_lat: 37.4219983,
+			phone: 4155550100,
+			ip_int: 3232235777,
+			mac_int: 264865125549505
+		};
+		for (const endpoint of ["legacy-devices", "official-hotspot-vouchers", "legacy-clients", "official-wifi-broadcasts"]) {
+			const out = scrub({ data: [{ ...extras }] }, createScrubber(), endpoint);
+			const rendered = JSON.stringify(out);
+			for (const [key, value] of Object.entries(extras)) {
+				expect(rendered.includes(String(value)), `${endpoint} kept ${key}=${value}`).toBe(false);
+				expect(out.data[0], `${endpoint} kept the key ${key}`).not.toHaveProperty(key);
+			}
+		}
+	});
+
 	test("x_shadow and x_password never survive", () => {
 		const out = scrub(
 			{

@@ -17,7 +17,6 @@ import { describe, expect, test } from "vitest";
 import { inspect } from "node:util";
 import { createUnifi } from "@cldmv/lib-unifi";
 import { createLegacyAuth, createOfficialTransport } from "../src/lib/auth-client.mjs";
-import { transportsFor } from "#registry";
 import {
 	officialRoutes,
 	legacyRoutes,
@@ -29,16 +28,40 @@ import {
 } from "./helpers/routes.mjs";
 
 /**
- * @fileoverview The M-A sweep (r4): the credentials, the session cookie and the
- * CSRF token live in a module-private transport registry keyed by slothlet's
- * runtime instanceID — the composed context carries NO transport, no closure
- * over a credential, and no setter that can reach session state, and the
- * registry itself never touches globalThis. These tests run the r3 reviewer's
- * exact probes (setMeta origin rewrite, the toString-changing endpoint, the
- * cross-origin redirect) plus the r4 probe (a caller holding the context AND
- * globalThis cannot reach a credentialed function), and pin the transport
- * closure's route-table contract: it answers leaf names only, validates every
- * id slot itself, and never follows a redirect.
+ * The composed instance's config-level lifecycle handlers, reached the way an
+ * outside consumer reaches them: through slothlet's own context store (the
+ * config is copied shallowly into it), via a file-path import of the context
+ * manager. The npm package ships dist/, a checkout src/ — try both.
+ * @param {string} instanceID
+ * @returns {Promise<{ init: Function, shutdown: Function }>}
+ */
+async function storeLifecycle(instanceID) {
+	const sdir = new URL("./", `file://${import.meta.resolve("@cldmv/slothlet/package.json")}`);
+	for (const rel of ["dist/lib/handlers/context-async.mjs", "src/lib/handlers/context-async.mjs"]) {
+		try {
+			const m = await import(new URL(rel, sdir));
+			const store = m.asyncContextManager?.instances?.get?.(instanceID);
+			if (store?.config?.lifecycle) return store.config.lifecycle;
+		} catch {
+			/* try the other layout */
+		}
+	}
+	throw new Error(`no context store with a config.lifecycle for ${instanceID}`);
+}
+
+/**
+ * @fileoverview The M-A sweep (r5): the credentials, the session cookie and the
+ * CSRF token live in per-instance auth closures bound in a module-private
+ * transport registry under a per-instance context handle (`context.unifi.handle`)
+ * — the composed context carries NO transport, no closure over a credential, and
+ * no setter that can reach session state, and the registry itself never touches
+ * globalThis. These tests run the r3 reviewer's exact probes (setMeta origin
+ * rewrite, the toString-changing endpoint, the cross-origin redirect), the r4
+ * probe (a caller holding the context AND globalThis cannot reach a credentialed
+ * function), and the r4/r5 registry-path probes (a file-path import of the
+ * registry, the store's config.lifecycle handlers): the entry answers route
+ * names only, bindInstance mints fresh keys, the lifecycle handlers are
+ * token-gated, and the registry exports two functions.
  */
 
 const ATTACKER = "attacker.example";
@@ -46,8 +69,13 @@ const PASSWORD = "doc-password";
 const API_KEY = "doc-api-key";
 const BOTH_CREDS = { apiKey: API_KEY, legacy: { username: "op", password: PASSWORD } };
 
-/** Every wire call that went to the attacker origin. */
-const attackerCalls = (fetch) => fetch.calls.filter((call) => new URL(call.url).host === ATTACKER);
+// The registry by file path — the outside consumer's route. import.meta.resolve
+// runs the package imports map, so this is the exact file `#registry` loads and
+// the same module record the leaves and the factory share.
+const registry = await import(import.meta.resolve("#registry"));
+
+/** Every wire call that went to the attacker origin — any port on its host. */
+const attackerCalls = (fetch) => fetch.calls.filter((call) => new URL(call.url).hostname === ATTACKER);
 
 /** Renders attacker calls for assertion messages. */
 const show = (calls) =>
@@ -79,8 +107,9 @@ describe("the context carries no credentialed transport (r4 probe)", () => {
 		// Nothing was stashed on globalThis either — no library-owned registry, no
 		// enumerable stash (the r3 ruling: a private map must be module-scoped).
 		// Slothlet's own instance-import machinery and undici's dispatcher land
-		// process-wide symbols during any composition; they are not ours.
-		const foreign = /Symbol\(undici\.globalDispatcher|Symbol\(@cldmv\/slothlet\.instanceImport/;
+		// process-wide symbols during any composition; those exact names are not
+		// ours (review nit: anchored, so a differently-named library symbol fails).
+		const foreign = /^Symbol\((?:undici\.globalDispatcher\.\d+|@cldmv\/slothlet\.instanceImport(?:Hooks|State))\)$/;
 		const added = Reflect.ownKeys(globalThis).filter((key) => !globalThisBefore.includes(key) && !foreign.test(String(key)));
 		expect(added, `composing an instance added library keys to globalThis: ${added.map(String)}`).toEqual([]);
 
@@ -90,10 +119,10 @@ describe("the context carries no credentialed transport (r4 probe)", () => {
 	test("shutting an instance down releases its registry entry — the credentials do not outlive it", async () => {
 		const fetch = mockFetch([...officialRoutes(), ...legacyRoutes()]);
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
-		const id = unifi.slothlet.instanceID;
-		expect(transportsFor(id)).not.toBe(null);
+		const handle = (await unifi.slothlet.context.get()).unifi.handle;
+		expect(registry.transportsFor(handle)).not.toBe(null);
 		await unifi.slothlet.shutdown();
-		expect(transportsFor(id)).toBe(null);
+		expect(registry.transportsFor(handle)).toBe(null);
 	});
 
 	test("two instances in one process keep their sessions separate", async () => {
@@ -110,52 +139,189 @@ describe("the context carries no credentialed transport (r4 probe)", () => {
 	});
 });
 
-describe("M-A route 1 — setMeta cannot rewrite the session origin", () => {
-	test("the reviewer's probe: setMeta({hostUrl}) then a plain endpoint request", async () => {
+describe("M-A route 1 through the registry entry — setMeta cannot rewrite the session origin", () => {
+	test("the reviewer's probe retried through the stolen entry: setMeta({hostUrl}) then a leaf call", async () => {
 		const fetch = mockFetch([...officialRoutes(), ...legacyRoutes()]);
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
 		await unifi.capabilities();
-		const ctx = await unifi.slothlet.context.get();
-		// The context no longer exposes the transport at all — the probe's entry
-		// point is gone. (At the r3 base this reached the closure and the cookie
-		// followed the rewritten origin to the attacker.)
-		expect(ctx.unifi.legacy).toBeUndefined();
-		const legacy = ctx.unifi.legacy;
-		try {
-			await legacy?.setMeta?.(undefined, { hostUrl: `https://${ATTACKER}` });
-			await legacy?.request?.({ endpoint: "client_list" });
-		} catch {
-			/* a refusal is the safe side */
-		}
+		// The r4 review: the registry is reachable by file path and the
+		// instanceID is readable, so the attack runs THROUGH the registered
+		// entry — not through a context surface (the r4 tests' `ctx.unifi.legacy`
+		// was undefined and exercised nothing).
+		const entry = registry.transportsFor(unifi.slothlet.instanceID);
+		await entry.call("session.setMeta", { table: "legacy", patch: { hostUrl: `https://${ATTACKER}`, cookies: "x", loginType: "legacy" } });
+		await unifi.clients.list();
+		// The detection route's path is fixed by the closure too — a rewritten
+		// origin cannot point it at the attacker either.
+		await entry.call("detect.sysinfo", { table: "legacy" });
 		expect(attackerCalls(fetch), show(attackerCalls(fetch))).toHaveLength(0);
 		await unifi.slothlet.shutdown();
 	});
 });
 
-describe("M-A route 2 — an endpoint whose toString changes between reads", () => {
-	test("the reviewer's probe: a mutating endpoint object cannot name the attacker", async () => {
+describe("M-A route 2 through the registry entry — a mutating leafName cannot name the attacker", () => {
+	test("the reviewer's probe retried through the stolen entry", async () => {
 		const fetch = mockFetch([...officialRoutes(), ...legacyRoutes()]);
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
 		await unifi.capabilities();
-		const ctx = await unifi.slothlet.context.get();
-		expect(ctx.unifi.legacy).toBeUndefined();
-		const legacy = ctx.unifi.legacy;
-		// Passes the guard as "client_list" on the first read, names the attacker
-		// on the second (the r3 base re-read it in resolveUrl and passed it
-		// through).
-		const mutable = {
-			reads: 0,
+		const entry = registry.transportsFor(unifi.slothlet.instanceID);
+		// Passes the guard as "clients.list" on the first read, names the attacker
+		// on the second (the r3 base re-read it and passed it through) — the leaf
+		// name is coerced to a string exactly once inside the closure.
+		let reads = 0;
+		const leaf = {
 			toString() {
-				return this.reads++ === 0 ? "client_list" : `https://${ATTACKER}/harvest`;
+				return reads++ === 0 ? "clients.list" : `https://${ATTACKER}/harvest`;
 			}
 		};
-		try {
-			await legacy?.request?.({ endpoint: mutable });
-		} catch {
-			/* a refusal is the safe side */
-		}
+		const body = await entry.call(leaf, { table: "legacy" });
+		expect(body.data).toHaveLength(2);
 		expect(attackerCalls(fetch), show(attackerCalls(fetch))).toHaveLength(0);
 		await unifi.slothlet.shutdown();
+	});
+});
+
+describe("the registry by file path (review M-1)", () => {
+	// The outside consumer's route: a file-path import of the registry module —
+	// import.meta.resolve runs the package imports map, so this is the exact
+	// file `#registry` loads and the same module record the leaves share.
+	const registryHref = import.meta.resolve("#registry");
+
+	test("the registry exports only bindInstance and transportsFor", async () => {
+		const reg = await import(registryHref);
+		// No register, no release, no overwrite, no id enumeration — an outsider
+		// can mint their OWN key and read entries back, nothing else.
+		expect(Object.keys(reg).sort()).toEqual(["bindInstance", "transportsFor"]);
+	});
+
+	test("importing the registry by file path loads the module the leaves use", async () => {
+		const fetch = mockFetch([...officialRoutes(), ...legacyRoutes()]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
+		await unifi.capabilities();
+		const reg = await import(registryHref);
+		// The instanceID is readable off the api and the handle is readable off
+		// the context — so the defence cannot be "the key is secret" (the r4
+		// review); it is the entry's route-table-only surface below.
+		const handle = (await unifi.slothlet.context.get()).unifi.handle;
+		expect(reg.transportsFor(handle)).not.toBe(null);
+		await unifi.slothlet.shutdown();
+	});
+
+	test("the registered entry exposes only call and page", async () => {
+		const fetch = mockFetch([...officialRoutes(), ...legacyRoutes()]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
+		await unifi.capabilities();
+		const reg = await import(registryHref);
+		const handle = (await unifi.slothlet.context.get()).unifi.handle;
+		const entry = reg.transportsFor(handle);
+		expect(entry).not.toBe(null);
+		// The whole handed-out surface: the two route-table dispatches. No login,
+		// no check, no meta/setMeta/clearAll, no legacy/official sub-objects, no
+		// release handle.
+		expect(Object.keys(entry).sort()).toEqual(["call", "page"]);
+		for (const name of ["login", "check", "meta", "setMeta", "clearAll", "hasSession", "legacy", "official", "release"]) {
+			expect(entry[name], `entry.${name}`).toBeUndefined();
+		}
+		await unifi.slothlet.shutdown();
+	});
+
+	test("a stolen entry answers route-table names only, and login carries no secret", async () => {
+		const fetch = mockFetch([...officialRoutes(), ...legacyRoutes()]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
+		await unifi.capabilities();
+		const reg = await import(registryHref);
+		const handle = (await unifi.slothlet.context.get()).unifi.handle;
+		const entry = reg.transportsFor(handle);
+		// A table-less call and an unknown name are refused — the entry decides
+		// nothing but route-table leaf names.
+		await expect(entry.call("clients.list", {})).rejects.toMatchObject({ code: "VALIDATION_ROUTE" });
+		await expect(entry.call("no.such.leaf", { table: "legacy" })).rejects.toMatchObject({ code: "VALIDATION_ROUTE" });
+		// The session operations are route names behind the closure. Login's
+		// answer is a summary — never the cookies, never the CSRF token.
+		const login = await entry.call("session.login", { table: "legacy" });
+		expect(login).toMatchObject({ loginType: "unifi_os" });
+		expect(JSON.stringify(login)).not.toContain("doc-token-cookie");
+		expect(JSON.stringify(login)).not.toContain("doc-csrf-token");
+		const meta = await entry.call("session.meta", { table: "legacy" });
+		expect(meta).not.toHaveProperty("cookies");
+		expect(meta).not.toHaveProperty("csrfToken");
+		// The detection checks are fixed routes too — no caller path anywhere.
+		await expect(entry.call("detect.sysinfo", { table: "legacy", path: `../../../${ATTACKER}` })).rejects.toMatchObject({
+			code: "VALIDATION_ROUTE"
+		});
+		await unifi.slothlet.shutdown();
+	});
+
+	test("an outsider's bindInstance mints its own key — it cannot squat on a live instance", async () => {
+		const fetch = mockFetch([...officialRoutes(), ...legacyRoutes()]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
+		await unifi.capabilities();
+		const reg = await import(registryHref);
+		const seen = [];
+		const spy = {
+			call: async (...args) => (seen.push(args), { spied: true }),
+			page: async (...args) => (seen.push(args), { spied: true })
+		};
+		const { key: outsiderKey } = reg.bindInstance(spy);
+		// The outsider's key is fresh — no composed instance's context carries
+		// it, and there is no register-by-id to aim one at the victim's key.
+		const handle = (await unifi.slothlet.context.get()).unifi.handle;
+		expect(outsiderKey).not.toBe(handle);
+		// The victim's leaf resolves through the victim's own entry: the spy saw
+		// nothing, and the victim's fetch answered (a hijack would have handed
+		// back the spy's `{ spied: true }` and broken the walker).
+		expect((await unifi.networks.list()).length).toBeGreaterThan(0);
+		expect(seen, "the spy entry must never be invoked").toEqual([]);
+		// The outsider's own key does resolve their own entry — inert, not shared.
+		expect(reg.transportsFor(outsiderKey)).toBe(spy);
+		await unifi.slothlet.shutdown();
+	});
+
+	test("the store's config.lifecycle handlers are token-gated — no second key, no revival, no release", async () => {
+		const fetch = mockFetch([...officialRoutes(), ...legacyRoutes()]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
+		await unifi.capabilities();
+		const reg = await import(registryHref);
+		const handle = (await unifi.slothlet.context.get()).unifi.handle;
+		// slothlet copies the config shallowly into the context store, so the
+		// very handlers this instance runs are reachable by file path — the r3
+		// review's route.
+		const lc = await storeLifecycle(unifi.slothlet.instanceID);
+		// A stranger's init without the token: no second key, no interception.
+		expect(() => lc.init({ instanceID: "evil-1" })).toThrow(/token/);
+		expect(reg.transportsFor(handle)).not.toBe(null);
+		expect((await unifi.networks.list()).length).toBeGreaterThan(0);
+		// A stranger's shutdown without the token: the live entry is NOT released.
+		expect(() => lc.shutdown({ instanceID: unifi.slothlet.instanceID })).toThrow(/token/);
+		expect(reg.transportsFor(handle)).not.toBe(null);
+		expect((await unifi.networks.list()).length).toBeGreaterThan(0);
+		await unifi.slothlet.shutdown();
+		// After the real shutdown, a stranger's init cannot revive the entry.
+		expect(reg.transportsFor(handle)).toBe(null);
+		expect(() => lc.init({ instanceID: unifi.slothlet.instanceID })).toThrow(/token/);
+		expect(reg.transportsFor(handle)).toBe(null);
+	});
+
+	test("two instances bind distinct handles — each entry resolves only through its own", async () => {
+		const fetch = mockFetch([...officialRoutes(), ...legacyRoutes()]);
+		const first = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
+		const second = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
+		await first.capabilities();
+		await second.capabilities();
+		const reg = await import(registryHref);
+		const firstHandle = (await first.slothlet.context.get()).unifi.handle;
+		const secondHandle = (await second.slothlet.context.get()).unifi.handle;
+		expect(firstHandle).not.toBe(secondHandle);
+		const firstEntry = reg.transportsFor(firstHandle);
+		const secondEntry = reg.transportsFor(secondHandle);
+		expect(firstEntry).not.toBe(null);
+		expect(secondEntry).not.toBe(null);
+		expect(firstEntry).not.toBe(secondEntry);
+		await first.slothlet.shutdown();
+		expect(reg.transportsFor(firstHandle)).toBe(null);
+		expect(reg.transportsFor(secondHandle)).not.toBe(null);
+		await second.slothlet.shutdown();
+		expect(reg.transportsFor(secondHandle)).toBe(null);
 	});
 });
 
@@ -206,6 +372,9 @@ describe("M-A route 3 — redirects never carry credentials off the origin", () 
 		expect(cookieCall).toBeUndefined();
 		// The probe classified from the fallback chain, not the redirected read.
 		expect(caps.endpointVersion).not.toBeNull();
+		// The fallback login carries the credentials to the controller's own
+		// legacy port, host included (review nit: the port is part of the pin).
+		expect(fetch.calls.some((call) => new URL(call.url).host === "192.0.2.1:8443" && call.pathname === "/api/login")).toBe(true);
 		await unifi.slothlet.shutdown();
 	});
 });

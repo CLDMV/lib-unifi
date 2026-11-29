@@ -104,4 +104,22 @@ describe("createUnifi composition", () => {
 			isUnifiError(err, "CONFIG_FETCH_REQUIRED")
 		);
 	});
+
+	test("a bare ? or # baseUrl stores the origin — no credentialed request lands on GET / (review S-1)", async () => {
+		for (const baseUrl of ["https://192.0.2.1?", "https://192.0.2.1#"]) {
+			const fetch = mockFetch([...officialRoutes(), ...legacyRoutes()]);
+			const unifi = await createUnifi({ baseUrl, fetch, credentials: { apiKey: "doc-api-key" } });
+			const ctx = await unifi.slothlet.context.get();
+			expect(ctx.unifi.baseUrl, baseUrl).toBe("https://192.0.2.1");
+			await unifi.capabilities().catch(() => {});
+			// Every wire call carries a real path — the raw `?`/`#` must not turn
+			// the request URL into `GET /` with the API key attached.
+			const rootCalls = fetch.calls.filter((call) => new URL(call.url).pathname === "/");
+			expect(
+				rootCalls.map((call) => `${call.method} ${call.url}`),
+				baseUrl
+			).toEqual([]);
+			await unifi.slothlet.shutdown();
+		}
+	});
 });

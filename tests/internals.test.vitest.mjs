@@ -52,6 +52,18 @@ describe("config normalization", () => {
 		expect(() => normalizeConfig({ ...base, baseUrl: "http://192.0.2.1" })).toThrow(/https/);
 	});
 
+	test("a baseUrl with a bare ? or # is accepted and only the origin is stored (review S-1)", () => {
+		// `https://h?` and `https://h#` parse to an empty search/hash, so the
+		// refusals above do not fire — but the raw string must not be stored:
+		// concatenated into a request URL its `?` turns the whole path into a
+		// query and the credentialed request lands on `GET /`.
+		for (const raw of ["https://192.0.2.1?", "https://192.0.2.1#", "https://192.0.2.1?#", "https://192.0.2.1/#"]) {
+			const config = normalizeConfig({ ...base, baseUrl: raw });
+			expect(config.baseUrl, raw).toBe("https://192.0.2.1");
+			expect(config.origin, raw).toBe("https://192.0.2.1");
+		}
+	});
+
 	test("an unusable baseUrl is a ConfigError", () => {
 		expect(() => normalizeConfig({ ...base, baseUrl: "https://[" })).toThrow();
 	});
