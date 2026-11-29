@@ -506,6 +506,45 @@ describe("r7 M-1 — the in-flight half: a login or re-login already on the wire
 		expect(after.some(isNetworkconf), "the 401 retry's Cookie GET went out after the shutdown").toBe(false);
 		await expect(pending).rejects.toThrow(/shut down/);
 	});
+
+	test("IF3 — a live session's GET is on the wire and answers 401 after the shutdown: no re-login, no retry", async () => {
+		const fetch = gatedFetch([...officialRoutes(), ...legacyRoutes()]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
+		const entry = transportsFor(await handleOf(unifi));
+		await entry.call("networks.list", { table: "legacy" }); // establish the live session
+		const gate = fetch.gate(isNetworkconf);
+		const pending = entry.call("networks.list", { table: "legacy" });
+		// (r6 probe IF3: this case leaked nothing even before the fix — close()
+		// had already nulled the credentials, so the re-login died on
+		// AUTH_NO_CREDENTIALS. The refusal now names the shutdown, and the
+		// boundary is checked before the re-login starts at all.)
+		const { shutAt } = await shutDuring(unifi, fetch, gate, pending, answer401);
+		const after = noCredentialedAfter(fetch, shutAt);
+		expect(after.some(isOsLogin), "a re-login POST went out after the shutdown").toBe(false);
+		await expect(pending).rejects.toThrow(/shut down/);
+	});
+
+	test("IF2' — the OS login answers 401 before the shutdown and the :8443 attempt is on the wire when it lands: no session write, no retry", async () => {
+		const fetch = gatedFetch([...officialRoutes(), ...legacyRoutes()]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
+		const entry = transportsFor(await handleOf(unifi));
+		const osGate = fetch.gate(isOsLogin);
+		const pending = entry.call("networks.list", { table: "legacy" });
+		await osGate.hit;
+		// The OS login answers 401 BEFORE the shutdown — the legacy fallback
+		// starts, and its password POST is the request the second gate holds.
+		osGate.release(answer401);
+		const legacyGate = fetch.gate(isLegacyLogin);
+		await legacyGate.hit;
+		await unifi.slothlet.shutdown();
+		const shutAt = fetch.calls.length;
+		// The unifises answer arrives after the shutdown: the session write is
+		// refused (the closure's own check) and no retry Cookie GET follows.
+		legacyGate.release(() => new Response("", { status: 200, headers: { "set-cookie": "unifises=doc-legacy-cookie; Path=/" } }));
+		await expect(pending).rejects.toThrow(/shut down/);
+		const after = noCredentialedAfter(fetch, shutAt);
+		expect(after.some(isNetworkconf), "a Cookie GET went out after the shutdown").toBe(false);
+	});
 });
 
 describe("SIMULATED — a slothlet that re-inits a shut-down instance (the 4.0 sequence)", () => {
