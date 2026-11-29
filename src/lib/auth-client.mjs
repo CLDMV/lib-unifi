@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-11-29T09:15:00-08:00 (1795972500)
+ *	@Last modified time: 2026-11-29T09:25:00-08:00 (1795973100)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -71,8 +71,8 @@ import { resolveUrl } from "./url.mjs";
 /** The Integration API's maximum page size; larger values are silently clamped. */
 export const PAGE_LIMIT = 200;
 
-/** The legacy endpoint-table routes the legacy transport answers. */
-const LEGACY_PLANS = {
+/** The legacy endpoint-table routes the legacy transport answers — NULL-PROTOTYPE, so a prototype name (`constructor`, `toString`, `__proto__`) never resolves as a route (r6 nit). */
+const LEGACY_PLANS = Object.assign(Object.create(null), {
 	"networks.list": { endpoint: "network_config", method: "GET" },
 	"networks.get": { endpoint: "network_config_update", method: "GET", needsId: "id" },
 	"networks.update": { endpoint: "network_config_update", method: "PUT", needsId: "id" },
@@ -94,10 +94,10 @@ const LEGACY_PLANS = {
 	"dns.forward.update": { endpoint: "static_dns_update", method: "PUT", needsId: "id" },
 	"sites.list": { endpoint: "sites_list", method: "GET" },
 	"switching.ports.list": { endpoint: "port_config", method: "GET" }
-};
+});
 
-/** The official Integration API routes the official transport answers. */
-const OFFICIAL_PLANS = {
+/** The official Integration API routes the official transport answers — NULL-PROTOTYPE, so a prototype name never resolves as a route (r6 nit). */
+const OFFICIAL_PLANS = Object.assign(Object.create(null), {
 	info: { relative: "info", method: "GET", topLevel: true },
 	"sites.list": { relative: "sites", method: "GET", topLevel: true },
 	"networks.list": { relative: "networks", method: "GET" },
@@ -174,7 +174,7 @@ const OFFICIAL_PLANS = {
 	"dpi.applications.list": { relative: "dpi/applications", method: "GET", topLevel: true },
 	"dpi.categories.list": { relative: "dpi/categories", method: "GET", topLevel: true },
 	"countries.list": { relative: "countries", method: "GET", topLevel: true }
-};
+});
 
 /**
  * Validates one path-substitution slot: a missing, empty, `.` or `..` value is
@@ -473,7 +473,8 @@ export function createLegacyAuth(auth) {
 	 * never the CSRF token); the `detect.*` routes build FIXED paths — there is
 	 * no caller-path surface at all (the r4 review's `check('../../../…')`).
 	 */
-	const RESERVED_ROUTES = {
+	// NULL-PROTOTYPE: a prototype name must not resolve as a reserved route (r6 nit).
+	const RESERVED_ROUTES = Object.assign(Object.create(null), {
 		"session.login": ({ siteKey } = {}) => login(siteKey),
 		"session.meta": ({ siteKey } = {}) => meta(siteKey),
 		"session.setMeta": ({ siteKey, patch } = {}) => (setMeta(siteKey, patch), meta(siteKey)),
@@ -481,7 +482,7 @@ export function createLegacyAuth(auth) {
 		"detect.sysinfo": ({ siteKey } = {}) => detectCheck(`api/s/${siteSegment(siteKey)}/stat/sysinfo`, siteKey),
 		"detect.sites": ({ siteKey } = {}) => detectCheck("api/stat/sites", siteKey),
 		"detect.bootstrap": ({ siteKey } = {}) => detectCheck("api/bootstrap", siteKey)
-	};
+	});
 
 	/**
 	 * Encodes the site path segment of a fixed detection path (review S-B): an
@@ -791,7 +792,10 @@ export function createOfficialTransport(transport) {
 	 * dry-run gate is answered here without sending anything.
 	 *
 	 * @param {string} leafName an OFFICIAL_PLANS key
-	 * @param {{ id?: unknown, portIdx?: unknown, body?: object|null, query?: Record<string, string|number>, dryRun?: boolean }} [args]
+	 * @param {{ id?: unknown, portIdx?: unknown, body?: object|null, dryRun?: boolean }} [args]
+	 *   No `query` — the official routes take none from the caller (r6 S-2: the
+	 *   last caller-chosen input on the entry; the paged reads take offset and
+	 *   limit through `page`).
 	 * @returns {Promise<any>} the dry-run plan, or the parsed response body
 	 */
 	async function call(leafName, args = {}) {
@@ -803,7 +807,7 @@ export function createOfficialTransport(transport) {
 				`no official route table entry for ${JSON.stringify(name)} — the transport answers route-table leaf names only`
 			);
 		}
-		const { body = null, query, dryRun = false } = args ?? {};
+		const { body = null, dryRun = false } = args ?? {};
 		// The id slots are coerced to strings ONCE (review M-4) — the refusal
 		// and the template substitution read this one copy, so an id whose
 		// `toString` changes between reads cannot pass as one value and reach
@@ -812,22 +816,10 @@ export function createOfficialTransport(transport) {
 		const portIdx = coerceId(args?.portIdx);
 		const path = await resolvePath(name, { id, portIdx });
 		if (dryRun) {
-			const url = buildUrl(path, query);
+			const url = `${transport.baseUrl}${transport.officialBase}${path}`;
 			return { dryRun: true, capability: "official", request: { method: plan.method, url, body } };
 		}
-		return send(plan.method, path, query, body);
-	}
-
-	/** Builds the full URL for a path (dry-run reporting). */
-	function buildUrl(path, query) {
-		const base = `${transport.baseUrl}${transport.officialBase}`;
-		const qs = query
-			? Object.entries(query)
-					.filter(([, v]) => v !== undefined && v !== null)
-					.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
-					.join("&")
-			: "";
-		return qs ? `${base}${path}?${qs}` : `${base}${path}`;
+		return send(plan.method, path, null, body);
 	}
 
 	/**
