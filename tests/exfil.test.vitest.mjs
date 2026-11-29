@@ -36,7 +36,7 @@ import {
  * @returns {Promise<{ init: Function, shutdown: Function }>}
  */
 async function storeLifecycle(instanceID) {
-	const sdir = new URL("./", `file://${import.meta.resolve("@cldmv/slothlet/package.json")}`);
+	const sdir = new URL("./", import.meta.resolve("@cldmv/slothlet/package.json"));
 	for (const rel of ["dist/lib/handlers/context-async.mjs", "src/lib/handlers/context-async.mjs"]) {
 		try {
 			const m = await import(new URL(rel, sdir));
@@ -90,16 +90,30 @@ describe("the context carries no credentialed transport (r4 probe)", () => {
 		const ctx = await unifi.slothlet.context.get();
 
 		// No symbol property and no own function property on the context — the
-		// settings' `fetch` is the CALLER'S own function and is excluded.
+		// settings' `fetch` is the CALLER'S own function and is excluded, and
+		// `handle` is the registry binding's key: a frozen NULLARY function,
+		// the one live reference the context carries (slothlet keeps context
+		// functions by reference through run()/scope(), #408, so the binding
+		// survives a run envelope). It takes and returns nothing and owns
+		// nothing — it is a key, not a transport.
 		expect(Object.getOwnPropertySymbols(ctx.unifi)).toHaveLength(0);
 		for (const [key, value] of Object.entries(ctx.unifi)) {
-			if (key === "fetch") continue;
+			if (key === "fetch" || key === "handle") continue;
 			expect(typeof value, `context.unifi.${key}`).not.toBe("function");
 		}
+		const handle = ctx.unifi.handle;
+		expect(typeof handle).toBe("function");
+		expect(Object.isFrozen(handle)).toBe(true);
+		expect(handle.length).toBe(0);
+		expect(Object.keys(handle)).toEqual([]);
+		expect(await handle()).toBeUndefined();
 		// Rendered (JSON and inspect), the context exposes nothing callable and
-		// no credential value either.
-		const { fetch: _callersFetch, ...settings } = ctx.unifi;
+		// no credential value either — the handle is excluded from the render
+		// sweep because inspect prints the function itself, and the assertions
+		// above already pin it.
+		const { fetch: _callersFetch, handle: _theHandle, ...settings } = ctx.unifi;
 		void _callersFetch;
+		void _theHandle;
 		expect(inspect(settings, { depth: 8 })).not.toMatch(/\[Function/);
 		expect(JSON.stringify(settings)).not.toContain(PASSWORD);
 		expect(JSON.stringify(settings)).not.toContain(API_KEY);
@@ -262,9 +276,12 @@ describe("the registry by file path (review M-1)", () => {
 			call: async (...args) => (seen.push(args), { spied: true }),
 			page: async (...args) => (seen.push(args), { spied: true })
 		};
-		const { key: outsiderKey } = reg.bindInstance(spy);
-		// The outsider's key is fresh — no composed instance's context carries
-		// it, and there is no register-by-id to aim one at the victim's key.
+		const { key: outsiderKey, lifecycle: outsiderLifecycle } = reg.bindInstance(spy);
+		// The outsider binds their OWN entry under their OWN key — the only way
+		// to make a key live is to run its own lifecycle's init with their own
+		// token, and there is no register-by-id to aim one at the victim's key.
+		const outsiderToken = Symbol("outsider-token");
+		outsiderLifecycle.init({ instanceID: "outsider" }, outsiderToken);
 		const handle = (await unifi.slothlet.context.get()).unifi.handle;
 		expect(outsiderKey).not.toBe(handle);
 		// The victim's leaf resolves through the victim's own entry: the spy saw
@@ -274,6 +291,10 @@ describe("the registry by file path (review M-1)", () => {
 		expect(seen, "the spy entry must never be invoked").toEqual([]);
 		// The outsider's own key does resolve their own entry — inert, not shared.
 		expect(reg.transportsFor(outsiderKey)).toBe(spy);
+		// And their own shutdown releases only their own.
+		outsiderLifecycle.shutdown({ instanceID: "outsider" }, outsiderToken);
+		expect(reg.transportsFor(outsiderKey)).toBe(null);
+		expect(reg.transportsFor(handle)).not.toBe(null);
 		await unifi.slothlet.shutdown();
 	});
 

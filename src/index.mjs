@@ -136,9 +136,10 @@ export async function createUnifi(config = {}) {
 	// for the dual-path leaves — and `page(leafName, args)` answers the
 	// official paged collections. Every session/detection operation is a route
 	// name behind the closures; nothing on the entry can send a request a leaf
-	// could not. Frozen: a holder of the entry cannot re-point its dispatches.
+	// could not. Async, so a refusal is a rejection like every other route
+	// error; frozen, so a holder of the entry cannot re-point its dispatches.
 	const entry = Object.freeze({
-		call: (leafName, args = {}) => {
+		call: async (leafName, args = {}) => {
 			const table = args?.table;
 			if (table === "legacy") return legacyAuth.call(leafName, args);
 			if (table === "official") return officialTransport.call(leafName, args);
@@ -147,7 +148,7 @@ export async function createUnifi(config = {}) {
 				`call() needs args.table "legacy" or "official" — no route table answers ${JSON.stringify(String(table ?? ""))}`
 			);
 		},
-		page: (leafName, args = {}) => officialTransport.page(leafName, args)
+		page: async (leafName, args = {}) => officialTransport.page(leafName, args)
 	});
 	// bindInstance creates the per-instance key and the lifecycle wiring: the
 	// config-level `init` handler registers the entry under the key at the cold
@@ -157,6 +158,15 @@ export async function createUnifi(config = {}) {
 	// old emitter and is dropped by it). The key goes into the context: it is
 	// the one object the factory and the leaves share, and it is `===` itself
 	// across reload(), reload({keepInstanceID:true}) and restart().
+	//
+	// The handle is a frozen NULLARY FUNCTION, not a frozen `{}`: a run()/scope()
+	// envelope deep-clones the context (slothlet #408), and structuredClone
+	// rebuilds a plain object — the handle's identity would be lost under any
+	// run envelope and every leaf would refuse. Slothlet keeps context FUNCTIONS
+	// by reference (its documented live-reference rule: "a transport injected
+	// into context can ride run()/scope()"), so a nullary frozen function is the
+	// one handle shape that survives a run envelope identity-intact. It takes
+	// and returns nothing and owns nothing — it is a key, not a transport.
 	const { key: instanceHandle, lifecycle } = bindInstance(entry);
 	const composed = await slothlet({
 		// A path string in node mode (the layout doc's shape: the api/ folder
@@ -170,11 +180,11 @@ export async function createUnifi(config = {}) {
 				// only inside the closures — which the context does not carry).
 				hasApiKey: sealed.apiKey !== null,
 				hasLegacy: Boolean(sealed.legacy.username) && sealed.legacy.password !== null && sealed.legacy.password !== undefined,
-				// The registry binding's per-instance handle (a frozen {}): the
-				// leaves look their transport entry up with it. No credential, no
-				// transport — an object holding it can reach the entry only
-				// through the route-table dispatches, which is what a leaf gets
-				// anyway.
+				// The registry binding's per-instance handle (a frozen nullary
+				// function — see above for why not a frozen {}): the leaves look
+				// their transport entry up with it. No credential, no transport —
+				// an object holding it can reach the entry only through the
+				// route-table dispatches, which is what a leaf gets anyway.
 				handle: instanceHandle
 			}
 		},
