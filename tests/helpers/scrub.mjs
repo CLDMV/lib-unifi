@@ -24,14 +24,13 @@
  * endpoint's set here — the recorded output is never committed, it exists so
  * the maintainer can eyeball real response shapes.
  *
- * Two keyed exceptions to the drop, both fail-closed readings of the key's
- * own name: a NUMBER under a secret-word key the shape does not carry is kept
- * but replaced with a documentation stand-in (a voucher `code`, a numeric
- * `secret` — replaced rather than trusted), and a number under any other
- * unknown key survives the pass untouched (`portIdx`, `count` — controller
- * telemetry, not data). Everything else unknown — strings, objects, keys that
- * are themselves data (a MAC or a hostname used as an object key, `__proto__`)
- * — is dropped whole.
+ * The drop is unconditional (review M-3): every unknown key — at any depth,
+ * numbers included — is gone. A number under an ALLOWED key that reads as a
+ * secret (a voucher `code`, a numeric `secret`) is kept but replaced with a
+ * documentation stand-in; controller telemetry like `count` and `portIdx`
+ * lives in the allow-lists. Everything else unknown — strings, objects, keys
+ * that are themselves data (a MAC or a hostname used as an object key,
+ * `__proto__`) — is dropped whole.
  *
  * What survives an allowed key is still scrubbed: MACs (separated AND bare
  * 12-hex), IPv4s, IPv6 addresses AND prefixes, uuids and 24-hex ids, every
@@ -335,10 +334,15 @@ const SECRET_KEYS = /(token|cookie|csrf|secret|password|passwd|passphrase|psk|sh
 /**
  * Keys whose values are secret-ish only as whole words — voucher `code`,
  * `pin`, `serial` — in every value type now (the r3 review: a string voucher
- * code, a numeric password, a numeric psk). Word boundaries so `portIdx`,
- * `count` and `origin` do not match.
+ * code, a numeric password, a numeric psk). The key is camelCase-split before
+ * the word test, so `wpsPin`, `pinCode` and `serialNumber` match a real
+ * camelCase boundary, while `portIdx`, `count` and `origin` do not
+ * (review M-3).
  */
 const SECRET_WORD_KEYS = /(?:^|[^a-z])(?:code|pin|serial)(?:[^a-z]|$)/i;
+
+/** Splits a camelCase key into words so the word-key regexes see boundaries. */
+const splitCamelCase = (key) => String(key).replace(/([a-z0-9])([A-Z])/g, "$1 $2");
 
 /**
  * Keys whose NUMERIC values were always scrubbed (voucher codes, numeric ids,
@@ -408,7 +412,7 @@ export function isIpv6(token) {
  * @returns {boolean}
  */
 function isSecretKey(key) {
-	return SECRET_KEYS.test(key) || SECRET_WORD_KEYS.test(key);
+	return SECRET_KEYS.test(key) || SECRET_WORD_KEYS.test(splitCamelCase(key));
 }
 
 /**
@@ -496,9 +500,7 @@ export function createScrubber() {
 
 /**
  * Scrubs one recorded answer: keys not in the endpoint's allow-list are
- * dropped at every depth — except a number under a non-secret-word key, which
- * survives untouched (controller telemetry like `portIdx`), and a number
- * under a secret-word key, which is kept but replaced. Allowed keys keep
+ * dropped at every depth, numbers included (review M-3). Allowed keys keep
  * their values, pattern-scrubbed (MACs bare and separated, IPv4s, IPv6
  * addresses and prefixes, uuids, 24-hex ids, non-RFC-2606 domains),
  * name-bearing strings replaced, token/secret values replaced in every value
@@ -543,18 +545,15 @@ export function scrub(value, scrubber = createScrubber(), endpoint = "") {
 		if (node !== null && typeof node === "object") {
 			const out = {};
 			for (const [childKey, childValue] of Object.entries(node)) {
-				// The allow-list decides: a key the endpoint's shape does not carry is
-				// dropped — MACs, hostnames and `__proto__` used as keys included
-				// (and `__proto__` is never assigned, so nothing reaches a prototype).
-				// A finite NUMBER under an unknown non-secret-word key is the one
-				// exception: controller telemetry (`portIdx`, `count`) survives the
-				// pass untouched; under a secret-word key it is kept but replaced.
-				if (!allowed.has(childKey)) {
-					if (typeof childValue === "number" && Number.isFinite(childValue) && !SECRET_KEYS.test(childKey)) {
-						out[childKey] = SECRET_WORD_KEYS.test(childKey) ? scrubber.number(childValue) : childValue;
-					}
-					continue;
-				}
+				// The allow-list decides, unconditionally (review M-3): a key the
+				// endpoint's shape does not carry is dropped — MACs, hostnames,
+				// `__proto__` used as a key, and finite NUMBERS included. (The r4
+				// form kept a number under a non-secret-word key — `wpsPin`,
+				// `serialNumber`, `ip_int` all survived it.) A number under an
+				// ALLOWED key is still scrubbed when the key reads as a secret
+				// (a voucher `code`); controller telemetry like `count` and
+				// `portIdx` lives in the allow-lists.
+				if (!allowed.has(childKey)) continue;
 				out[childKey] = walk(childValue, childKey);
 			}
 			return out;
