@@ -13,56 +13,23 @@
  *
  */
 
-import { context } from "@cldmv/slothlet/runtime";
-
 /**
- * @fileoverview The authenticated legacy request path, ported from unifi-cli's
- * `lib/api/request/request.mjs`. The request engine itself (login, cookie and
- * CSRF headers, self re-login, response handling) lives in the per-instance
- * auth closure (`src/lib/auth-client.mjs`) — the credentials never leave it.
- * This module is the leaves' window onto that closure: the same call shapes
- * (`legacyRequest`, `legacyUrl`) the port started with, now backed by the
- * closure instead of module state.
+ * @fileoverview The legacy envelope's data-array unwrapper. The authenticated
+ * legacy request path itself (login, cookie and CSRF headers, self re-login,
+ * response handling, the endpoint table) lives in the per-instance auth
+ * closure (src/lib/auth-client.mjs) and is reached through the module-private
+ * `#registry` (src/lib/crud.mjs) — the credentials never leave the closure,
+ * and a caller names a route-table leaf, never a URL or a method.
  */
-
-/**
- * Makes an authenticated legacy API request.
- *
- * @param {{
- *   endpoint: string, method?: string, data?: object|null, variables?: object,
- *   siteKey?: string, endpointType?: string, endpointVersion?: string,
- *   relogin?: boolean
- * }} params
- * @returns {Promise<any>} the parsed response body (the whole envelope —
- *   callers use `envelopeData` when they want the data array)
- * @throws {AuthError} when no session can be established
- * @throws {ApiError} when the controller answers non-2xx
- * @throws {TransportError} when the fetch itself fails
- */
-export async function legacyRequest(params) {
-	return context.unifi.legacy.request(params);
-}
-
-/**
- * Resolves the full URL for a legacy endpoint without sending anything — what
- * a dry-run answer reports. Reads the same site session the real request would.
- *
- * @param {string} endpoint endpoint key
- * @param {Record<string, string>} [variables]
- * @param {{ endpointType?: string, endpointVersion?: string }} [overrides]
- * @returns {string}
- */
-export function legacyUrl(endpoint, variables = {}, overrides = {}) {
-	return context.unifi.legacy.url(endpoint, variables, overrides);
-}
 
 /**
  * Reads the legacy envelope's data array (`{ meta: { rc }, data }`, or a bare
- * array, or a bare object).
- * @param {any} body
- * @returns {any[]|any} the `data` payload, or the body itself when it has none
+ * array) — the shape every legacy collection read answers.
+ * @param {any} body the parsed response body
+ * @returns {any[]}
  */
 export function envelopeData(body) {
-	if (body && typeof body === "object" && !Array.isArray(body) && "data" in body) return body.data ?? [];
-	return body;
+	if (Array.isArray(body)) return body;
+	if (body && typeof body === "object" && Array.isArray(body.data)) return body.data;
+	return body === null || body === undefined ? [] : body;
 }

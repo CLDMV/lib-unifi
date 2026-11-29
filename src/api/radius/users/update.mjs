@@ -37,5 +37,5 @@ export default async function run(id, data, options = {}) {
 	if (data === null || (typeof data !== "object" && !Array.isArray(data))) {
 		throw new ValidationError("VALIDATION_BODY", "the change must be an object or an array of rows, in the controller's own field names");
 	}
-	return legacyWrite("radius.users", { endpoint: "radius_update", method: "PUT", variables: { id }, data }, options);
+	return legacyWrite("radius.users.update", { id, data }, options);
 }

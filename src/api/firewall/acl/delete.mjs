@@ -31,5 +31,5 @@ export default async function run(id, options = {}) {
 	if (typeof id !== "string" || id.trim() === "") {
 		throw new ValidationError("VALIDATION_ID_REQUIRED", "the resource id is required");
 	}
-	return officialWrite("firewall.acl", { method: "DELETE", relative: "acl-rules/{id}", vars: { id: id }, body: null }, options);
+	return officialWrite("firewall.acl.delete", { id }, options);
 }

@@ -32,9 +32,5 @@ export default async function run(id, options = {}) {
 	if (typeof id !== "string" || id.trim() === "") {
 		throw new ValidationError("VALIDATION_ID_REQUIRED", "the resource id is required");
 	}
-	return officialWrite(
-		"firewall.matching",
-		{ method: "DELETE", relative: "traffic-matching-lists/{id}", vars: { id: id }, body: null },
-		options
-	);
+	return officialWrite("firewall.matching.delete", { id }, options);
 }

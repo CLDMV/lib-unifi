@@ -26,5 +26,5 @@ import { officialRead } from "../../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function list() {
-	return officialRead("devices", "pending-devices", { topLevel: true, idOf: (item) => item?.macAddress ?? item?.id });
+	return officialRead("devices.pending.list", { idOf: (item) => item?.macAddress ?? item?.id });
 }

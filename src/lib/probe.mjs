@@ -15,8 +15,8 @@
 
 import { context } from "@cldmv/slothlet/runtime";
 import { getProbeCache, setProbeCache } from "./session.mjs";
-import { legacyRequest } from "./transport/request.mjs";
-import { officialInfo, officialRequest, resolveOfficialSiteId } from "./transport/official.mjs";
+import { transports } from "./crud.mjs";
+import { officialInfo, resolveOfficialSiteId } from "./transport/official.mjs";
 
 /**
  * @fileoverview The capability probe — the port of unifi-cli's endpoint-type
@@ -67,11 +67,12 @@ export function classifyEndpointVersion(version) {
 
 /**
  * True when a legacy GET answered 2xx with a body. A dedicated helper so each
- * capability read reads as one line.
+ * capability read reads as one line. The route-table leaf name decides the
+ * endpoint; the closure sends it (relogin off — the probe already logged in).
  */
-async function legacyProbe(endpoint, siteKey) {
+async function legacyProbe(leafName, siteKey) {
 	try {
-		const body = await legacyRequest({ endpoint, method: "GET", siteKey, relogin: false });
+		const body = await transports().legacy.call(leafName, { siteKey, relogin: false });
 		return body !== null && body !== undefined;
 	} catch {
 		return false;
@@ -79,15 +80,12 @@ async function legacyProbe(endpoint, siteKey) {
 }
 
 /**
- * True when an official site-scoped GET answered 2xx.
+ * True when an official list route answered 2xx (one row page, through the
+ * closure — the site id is the closure's own resolved one).
  */
-async function officialProbe(relativePath, siteId) {
+async function officialProbe(leafName) {
 	try {
-		await officialRequest({
-			method: "GET",
-			path: `/sites/${encodeURIComponent(siteId)}/${relativePath.replace(/^\/+/, "")}`,
-			query: { offset: 0, limit: 1 }
-		});
+		await transports().official.page(leafName, { offset: 0, limit: 1 });
 		return true;
 	} catch {
 		return false;
@@ -95,12 +93,13 @@ async function officialProbe(relativePath, siteId) {
 }
 
 /**
- * One legacy detection check (unifi-cli's `tryCheck` shape): fetch a URL with
- * the session's headers, pick a data object, resolve the endpoint version.
- * Returns { data } on success, null on failure.
+ * One legacy detection check (unifi-cli's `tryCheck` shape): fetch a
+ * prefix-relative PATH on the session origin with the session's headers, pick
+ * a data object, resolve the endpoint version. Returns { data } on success,
+ * null on failure.
  */
-async function legacyCheck(url) {
-	return context.unifi.legacy.check(url);
+async function legacyCheck(path) {
+	return transports().legacy.check(path);
 }
 
 /**
@@ -112,7 +111,7 @@ async function legacyCheck(url) {
  *   null when the login fails.
  */
 async function probeLegacy(siteKey) {
-	const legacy = context.unifi.legacy;
+	const legacy = transports().legacy;
 	try {
 		await legacy.login(siteKey);
 	} catch (err) {
@@ -122,8 +121,6 @@ async function probeLegacy(siteKey) {
 	}
 
 	const meta = legacy.meta(siteKey);
-	const prefix = meta.prefix;
-	const base = `${(meta.hostUrl ?? context.unifi.baseUrl).replace(/\/+$/, "")}${prefix.replace(/\/+$/, "")}`;
 	const site = siteKey;
 
 	let version = null;
@@ -134,7 +131,7 @@ async function probeLegacy(siteKey) {
 	let endpointVersion = "legacy";
 
 	// 1. stat/sysinfo: version >= 7.4 -> unifi_os_v2, else unifi_os_v1.
-	const sysinfo = await legacyCheck(`${base}/api/s/${site}/stat/sysinfo`);
+	const sysinfo = await legacyCheck(`api/s/${site}/stat/sysinfo`);
 	if (sysinfo?.data) {
 		version = sysinfo.data.version ?? sysinfo.data.server_version ?? null;
 		updateAvailable = typeof sysinfo.data.update_available === "boolean" ? sysinfo.data.update_available : null;
@@ -146,7 +143,7 @@ async function probeLegacy(siteKey) {
 
 	// 2. stat/sites (keeps unifi-cli's original assumption: unifi_os_v2).
 	if (version === null) {
-		const sites = await legacyCheck(`${base}/api/stat/sites`);
+		const sites = await legacyCheck(`api/stat/sites`);
 		if (sites?.data) {
 			version = sites.data.version ?? sites.data.server_version ?? null;
 			endpointVersion = "unifi_os_v2";
@@ -157,7 +154,7 @@ async function probeLegacy(siteKey) {
 	// NVR object lives under .nvr (not under data[0]), per unifi-cli's
 	// tryProtectBootstrap pick.
 	if (version === null) {
-		const bootstrap = await legacyCheck(`${base}/api/bootstrap`);
+		const bootstrap = await legacyCheck(`api/bootstrap`);
 		if (bootstrap?.body?.nvr) {
 			version = bootstrap.body.nvr.version ?? null;
 			deviceType = "nvr";
@@ -195,14 +192,14 @@ async function probeLegacy(siteKey) {
 	if (detectedType !== "unknown") legacy.setMeta(siteKey, { deviceType: detectedType });
 
 	// --- legacy capability reads ---
-	const staticDnsReachable = await legacyProbe("static_dns_list", siteKey);
+	const staticDnsReachable = await legacyProbe("dns.records.list", siteKey);
 	return {
 		endpointVersion,
 		version,
 		updateAvailable,
 		legacy: {
-			networks: await legacyProbe("network_config", siteKey),
-			clients: await legacyProbe("client_list", siteKey),
+			networks: await legacyProbe("networks.list", siteKey),
+			clients: await legacyProbe("clients.list", siteKey),
 			// The fixed-IP write (PUT rest/user/{id}) exists whenever the legacy
 			// session works; it cannot be probed read-only.
 			fixedIp: true,
@@ -261,10 +258,10 @@ export async function runProbe(options = {}) {
 			result.site = siteId;
 			result.official = true;
 			const [networksOk, clientsOk, policiesOk, devicesOk] = await Promise.all([
-				officialProbe("networks", siteId),
-				officialProbe("clients", siteId),
-				officialProbe("dns/policies", siteId),
-				officialProbe("devices", siteId)
+				officialProbe("networks.list"),
+				officialProbe("clients.list"),
+				officialProbe("dns.records.list"),
+				officialProbe("devices.list")
 			]);
 			result.networks = networksOk ? "official" : "none";
 			result.clients = clientsOk ? "official" : "none";
@@ -286,7 +283,7 @@ export async function runProbe(options = {}) {
 	if (config.hasLegacy) {
 		// The legacy probe logs in; clear any half-written session state first so
 		// the login result is the only thing in the session.
-		context.unifi.legacy.clearAll();
+		transports().legacy.clearAll();
 		const probed = await probeLegacy(siteKey);
 		if (probed?.authError) {
 			result.authError = probed.authError;

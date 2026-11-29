@@ -6,8 +6,8 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T06:10:32-08:00 (1795875032)
+ *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
+ *	@Last modified time: 2026-11-28T11:30:00-08:00 (1795901400)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,27 +20,30 @@ import { resolveUrl } from "./url.mjs";
 /**
  * @fileoverview The auth transports — where the credentials live. The factory
  * (`createUnifi`) calls `createLegacyAuth` and `createOfficialTransport` once
- * per composed instance; the API key and the legacy account's username and
- * password are closed over and are reachable only through the returned
- * functions. The composed context carries those functions (and the non-secret
- * settings), so the lib transports send requests without ever seeing a
- * credential value — and nothing the returned api exposes reads one back:
- * `context.get()` hands back functions, JSON.stringify drops them,
- * util.inspect shows `[Function]`, and no leaf, error, report or dry-run
- * answer reads a credential (tests/credentials.test.vitest.mjs asserts this).
+ * per composed instance and registers the returned closures in the
+ * module-private registry (src/lib/registry.mjs, keyed by slothlet's runtime
+ * instanceID); the composed context carries no transport at all. The API key
+ * and the legacy account's username and password are closed over and are
+ * reachable only through those closures — and the closures answer ROUTE-TABLE
+ * LEAF NAMES only (the r4 design: the closure owns the route table, so even a
+ * leaked transport can do nothing a leaf cannot — a caller never passes a
+ * URL, a method or a path template; the closure decides them from the leaf
+ * name, validates every id slot itself, and owns the dry-run gate).
  *
- * The closures also carry the per-instance legacy session state (cookies, CSRF
- * token, the origin the login succeeded on) — same isolation: two
- * `createUnifi` instances in one process never share sessions, and nothing
- * exports a cookie value.
+ * Origin confinement (M-A): every fetch that carries a credential is pinned to
+ * the configured controller origin AND runs with `redirect: "manual"` — the
+ * r3 review showed undici following a cross-origin redirect with the API key
+ * and CSRF token still attached, and a 307 replaying the login body. The
+ * login takes no host override — the credentials can only go to `baseUrl`
+ * (UniFi OS attempt on the baseUrl's own port, legacy fallback on `:8443`,
+ * both built with `new URL()` so an IPv6 literal or a custom port survives).
+ * `check()` accepts only a PATH on the session origin. Endpoints are coerced
+ * to a string ONCE and resolved exclusively over the endpoint table — the
+ * absolute-URL passthrough is gone (the r3 review's toString route).
  *
- * Origin confinement (M-A): every closure that sends is pinned to the
- * configured controller origin. `login` takes no host override — the
- * credentials can only go to `baseUrl` (UniFi OS attempt on the baseUrl's own
- * port, legacy fallback on `:8443`, both built with `new URL()` so an IPv6
- * literal or a custom port survives). `request` refuses absolute endpoints;
- * `check` accepts only URLs on the session origin. A caller holding the api
- * cannot point the password, the cookie or the CSRF token at another host.
+ * `setMeta` writes detection metadata only: session fields (the cookie, the
+ * CSRF token, the origin the login succeeded on) are written by `login` alone,
+ * so no reachable path can point the session at another origin.
  *
  * The login is the port of unifi-cli's `lib/api/login/login.mjs` (UniFi OS on
  * `:443`, legacy fallback on `:8443` with the `unifises` cookie and a Referer
@@ -49,6 +52,134 @@ import { resolveUrl } from "./url.mjs";
  * 401). The offline/skip-login cache read becomes fixture replay in the test
  * harness; `process.exit` paths become typed errors.
  */
+
+/** The Integration API's maximum page size; larger values are silently clamped. */
+export const PAGE_LIMIT = 200;
+
+/** The legacy endpoint-table routes the legacy transport answers. */
+const LEGACY_PLANS = {
+	"networks.list": { endpoint: "network_config", method: "GET" },
+	"networks.get": { endpoint: "network_config_update", method: "GET", needsId: "id" },
+	"networks.update": { endpoint: "network_config_update", method: "PUT", needsId: "id" },
+	"clients.list": { endpoint: "client_list", method: "GET" },
+	"clients.records": { endpoint: "client_records", method: "GET" },
+	"clients.get": { endpoint: "client_detail", method: "GET", needsId: "id" },
+	"clients.fixed.ip.set": { endpoint: "client_update", method: "PUT", needsId: "id" },
+	"devices.list": { endpoint: "device_list", method: "GET" },
+	"devices.get": { endpoint: "device_detail", method: "GET", needsId: "id" },
+	"devices.statistics.list": { endpoint: "device_stat", method: "GET" },
+	"admins.list": { endpoint: "admin_list", method: "GET" },
+	"admins.get": { endpoint: "admin_detail", method: "GET", needsId: "id" },
+	"radius.users.list": { endpoint: "radius_list", method: "GET" },
+	"radius.users.create": { endpoint: "radius_add", method: "POST" },
+	"radius.users.update": { endpoint: "radius_update", method: "PUT", needsId: "id" },
+	"radius.users.delete": { endpoint: "radius_delete", method: "DELETE", needsId: "id" },
+	"dns.records.list": { endpoint: "static_dns_list", method: "GET" },
+	"dns.forward.create": { endpoint: "static_dns_create", method: "POST" },
+	"dns.forward.update": { endpoint: "static_dns_update", method: "PUT", needsId: "id" },
+	"sites.list": { endpoint: "sites_list", method: "GET" },
+	"switching.ports.list": { endpoint: "port_config", method: "GET" }
+};
+
+/** The official Integration API routes the official transport answers. */
+const OFFICIAL_PLANS = {
+	info: { relative: "info", method: "GET", topLevel: true },
+	"sites.list": { relative: "sites", method: "GET", topLevel: true },
+	"networks.list": { relative: "networks", method: "GET" },
+	"networks.create": { relative: "networks", method: "POST" },
+	"networks.get": { relative: "networks/{id}", method: "GET", needsId: true },
+	"networks.update": { relative: "networks/{id}", method: "PUT", needsId: true },
+	"networks.delete": { relative: "networks/{id}", method: "DELETE", needsId: true },
+	"clients.list": { relative: "clients", method: "GET" },
+	"clients.get": { relative: "clients/{id}", method: "GET", needsId: true },
+	"clients.guest.authorize": { relative: "clients/{id}/actions", method: "POST", needsId: true },
+	"clients.guest.unauthorize": { relative: "clients/{id}/actions", method: "POST", needsId: true },
+	"devices.list": { relative: "devices", method: "GET" },
+	"devices.get": { relative: "devices/{id}", method: "GET", needsId: true },
+	"devices.adopt": { relative: "devices", method: "POST" },
+	"devices.forget": { relative: "devices/{id}", method: "DELETE", needsId: true },
+	"devices.action": { relative: "devices/{id}/actions", method: "POST", needsId: true },
+	"devices.port.action": { relative: "devices/{id}/interfaces/ports/{portIdx}/actions", method: "POST", needsId: true, needsPort: true },
+	"devices.tags.list": { relative: "device-tags", method: "GET" },
+	"devices.pending.list": { relative: "pending-devices", method: "GET", topLevel: true },
+	"devices.statistics.latest": { relative: "devices/{id}/statistics/latest", method: "GET", needsId: true },
+	"dns.records.list": { relative: "dns/policies", method: "GET" },
+	"dns.records.create": { relative: "dns/policies", method: "POST" },
+	"dns.records.get": { relative: "dns/policies/{id}", method: "GET", needsId: true },
+	"dns.records.update": { relative: "dns/policies/{id}", method: "PUT", needsId: true },
+	"dns.records.delete": { relative: "dns/policies/{id}", method: "DELETE", needsId: true },
+	"dns.forward.create": { relative: "dns/policies", method: "POST" },
+	"dns.forward.list": { relative: "dns/policies", method: "GET" },
+	"dns.forward.update": { relative: "dns/policies/{id}", method: "PUT", needsId: true },
+	"firewall.policies.list": { relative: "firewall/policies", method: "GET" },
+	"firewall.policies.create": { relative: "firewall/policies", method: "POST" },
+	"firewall.policies.get": { relative: "firewall/policies/{id}", method: "GET", needsId: true },
+	"firewall.policies.update": { relative: "firewall/policies/{id}", method: "PUT", needsId: true },
+	"firewall.policies.patch": { relative: "firewall/policies/{id}", method: "PATCH", needsId: true },
+	"firewall.policies.delete": { relative: "firewall/policies/{id}", method: "DELETE", needsId: true },
+	"firewall.policies.ordering.get": { relative: "firewall/policies/ordering", method: "GET" },
+	"firewall.policies.ordering.set": { relative: "firewall/policies/ordering", method: "PUT" },
+	"firewall.zones.list": { relative: "firewall/zones", method: "GET" },
+	"firewall.zones.create": { relative: "firewall/zones", method: "POST" },
+	"firewall.zones.get": { relative: "firewall/zones/{id}", method: "GET", needsId: true },
+	"firewall.zones.update": { relative: "firewall/zones/{id}", method: "PUT", needsId: true },
+	"firewall.zones.delete": { relative: "firewall/zones/{id}", method: "DELETE", needsId: true },
+	"firewall.acl.list": { relative: "acl-rules", method: "GET" },
+	"firewall.acl.create": { relative: "acl-rules", method: "POST" },
+	"firewall.acl.get": { relative: "acl-rules/{id}", method: "GET", needsId: true },
+	"firewall.acl.update": { relative: "acl-rules/{id}", method: "PUT", needsId: true },
+	"firewall.acl.delete": { relative: "acl-rules/{id}", method: "DELETE", needsId: true },
+	"firewall.acl.ordering.get": { relative: "acl-rules/ordering", method: "GET" },
+	"firewall.acl.ordering.set": { relative: "acl-rules/ordering", method: "PUT" },
+	"firewall.matching.list": { relative: "traffic-matching-lists", method: "GET" },
+	"firewall.matching.create": { relative: "traffic-matching-lists", method: "POST" },
+	"firewall.matching.get": { relative: "traffic-matching-lists/{id}", method: "GET", needsId: true },
+	"firewall.matching.update": { relative: "traffic-matching-lists/{id}", method: "PUT", needsId: true },
+	"firewall.matching.delete": { relative: "traffic-matching-lists/{id}", method: "DELETE", needsId: true },
+	"wlans.list": { relative: "wifi/broadcasts", method: "GET" },
+	"wlans.create": { relative: "wifi/broadcasts", method: "POST" },
+	"wlans.get": { relative: "wifi/broadcasts/{id}", method: "GET", needsId: true },
+	"wlans.update": { relative: "wifi/broadcasts/{id}", method: "PUT", needsId: true },
+	"wlans.delete": { relative: "wifi/broadcasts/{id}", method: "DELETE", needsId: true },
+	"hotspot.vouchers.list": { relative: "hotspot/vouchers", method: "GET" },
+	"hotspot.vouchers.create": { relative: "hotspot/vouchers", method: "POST" },
+	"hotspot.vouchers.get": { relative: "hotspot/vouchers/{id}", method: "GET", needsId: true },
+	"hotspot.vouchers.delete": { relative: "hotspot/vouchers/{id}", method: "DELETE", needsId: true },
+	"hotspot.vouchers.purge": { relative: "hotspot/vouchers", method: "DELETE" },
+	"radius.profiles.list": { relative: "radius/profiles", method: "GET" },
+	"switching.lags.list": { relative: "switching/lags", method: "GET" },
+	"switching.lags.get": { relative: "switching/lags/{id}", method: "GET", needsId: true },
+	"switching.stacks.list": { relative: "switching/switch-stacks", method: "GET" },
+	"switching.stacks.get": { relative: "switching/switch-stacks/{id}", method: "GET", needsId: true },
+	"switching.mclag.list": { relative: "switching/mc-lag-domains", method: "GET" },
+	"switching.mclag.get": { relative: "switching/mc-lag-domains/{id}", method: "GET", needsId: true },
+	"vpn.servers.list": { relative: "vpn/servers", method: "GET" },
+	"vpn.tunnels.list": { relative: "vpn/site-to-site-tunnels", method: "GET" },
+	"wan.list": { relative: "wans", method: "GET" },
+	"dpi.applications.list": { relative: "dpi/applications", method: "GET", topLevel: true },
+	"dpi.categories.list": { relative: "dpi/categories", method: "GET", topLevel: true },
+	"countries.list": { relative: "countries", method: "GET", topLevel: true }
+};
+
+/**
+ * Validates one path-substitution slot: a missing, empty, `.` or `..` value is
+ * refused — an unrefused `..` normalizes onto the parent resource (review
+ * S-B), and a missing id used to send `DELETE …/{id}` literally. A
+ * slash-carrying id stays inside its one segment: the template substitution
+ * percent-encodes it (the committed S-B dry-run contract), so it can never
+ * resolve onto a neighbouring path.
+ * @param {string} leafName the route-table leaf name (for the error message)
+ * @param {string} slot the template slot name
+ * @param {unknown} value the caller's value
+ */
+function requireId(leafName, slot, value) {
+	if (value === undefined || value === null || String(value).trim() === "" || String(value) === "." || String(value) === "..") {
+		throw new ValidationError(
+			"VALIDATION_ID_REQUIRED",
+			`the ${slot} path segment is required for ${leafName} ("." and ".." would target the parent resource — refused)`
+		);
+	}
+}
 
 /**
  * Collects Set-Cookie values from a fetch Response across Node versions.
@@ -85,9 +216,8 @@ function cookieHeader(cookies) {
  * @returns {{
  *   hasSession: (siteKey?: string) => boolean,
  *   login: (siteKey?: string) => Promise<object>,
- *   request: (params: object) => Promise<any>,
- *   url: (endpoint: string, variables?: object, overrides?: object) => string,
- *   check: (url: string) => Promise<{ ok: boolean, data: any, body: any }|null>,
+ *   call: (leafName: string, args?: object) => Promise<any>,
+ *   check: (path: string) => Promise<{ ok: boolean, data: any, body: any }|null>,
  *   meta: (siteKey?: string) => object,
  *   setMeta: (siteKey: string, patch: object) => void,
  *   clearAll: () => void,
@@ -138,7 +268,9 @@ export function createLegacyAuth(auth) {
 					"User-Agent": auth.userAgent
 				},
 				body: JSON.stringify({ username, password }),
-				signal: AbortSignal.timeout(auth.loginTimeoutMs)
+				signal: AbortSignal.timeout(auth.loginTimeoutMs),
+				// The login body must never be replayed to a redirect target (M-A).
+				redirect: "manual"
 			});
 			const cookies = cookieHeader(setCookies(res));
 			const csrfToken = res.headers.get("x-csrf-token");
@@ -148,7 +280,7 @@ export function createLegacyAuth(auth) {
 					csrfToken: csrfToken ?? null,
 					loggedIn: true,
 					// The origin the session's cookies were issued for — every later
-					// legacy request goes here, port included.
+					// legacy request goes here, port included. ONLY login writes it.
 					hostUrl: osLoginUrl.origin,
 					loginType: "unifi_os",
 					apiPrefix: UNIFI_OS_PREFIX
@@ -174,7 +306,8 @@ export function createLegacyAuth(auth) {
 					"Referer": `${legacyLoginUrl.origin}/login`
 				},
 				body: JSON.stringify({ username, password }),
-				signal: AbortSignal.timeout(auth.loginTimeoutMs)
+				signal: AbortSignal.timeout(auth.loginTimeoutMs),
+				redirect: "manual"
 			});
 			const cookies = setCookies(res);
 			if (res.ok && cookies.some((cookie) => cookie.toLowerCase().startsWith("unifises"))) {
@@ -220,22 +353,22 @@ export function createLegacyAuth(auth) {
 		};
 	}
 
-	/** Resolves the full URL for a legacy endpoint without sending anything. */
-	function url(endpoint, variables = {}, overrides = {}) {
-		const state = session() ?? {};
-		const siteData = {
+	/** Builds the site data the URL resolver works from. */
+	function siteDataFor(site) {
+		const state = session(site) ?? {};
+		return {
 			host_url: state.hostUrl ?? auth.baseUrl,
-			site: siteKeyOf(),
+			site,
 			api: {
 				prefix: state.apiPrefix ?? (state.loginType === "legacy" ? LEGACY_PREFIX : UNIFI_OS_PREFIX),
-				endpointType: state.endpointType,
-				endpointVersion: state.endpointVersion
+				endpointType: state.endpointType ?? "network",
+				// The probe's setMeta refines this; a login-only session (the exfil
+				// closure tests) still resolves the right table: a UniFi OS login
+				// serves the v2 surface, a standalone :8443 login the legacy one.
+				endpointVersion: state.endpointVersion ?? (state.loginType === "legacy" ? "legacy" : "unifi_os_v2")
 			}
 		};
-		return resolveUrl(siteData, endpoint, variables, overrides);
 	}
-
-	const siteKeyOf = () => auth.site;
 
 	/** Parses a response body as JSON, tolerating an empty body. */
 	async function parseBody(res) {
@@ -248,106 +381,100 @@ export function createLegacyAuth(auth) {
 		}
 	}
 
-	async function send(siteKey, params) {
-		const { endpoint, method = "GET", data = null, variables = {}, endpointType, endpointVersion, relogin = true } = params;
-		const state = session(siteKey) ?? {};
-		const siteData = {
-			host_url: state.hostUrl ?? auth.baseUrl,
-			site: siteKey,
-			api: {
-				prefix: state.apiPrefix ?? (state.loginType === "legacy" ? LEGACY_PREFIX : UNIFI_OS_PREFIX),
-				endpointType: state.endpointType,
-				endpointVersion: state.endpointVersion
-			}
-		};
-		const requestUrl = resolveUrl(siteData, endpoint, variables, { endpointType, endpointVersion });
-
+	/**
+	 * Sends one route-table request on the session origin. The URL is rebuilt
+	 * from the CURRENT session state (a re-login can move the origin from the
+	 * UniFi OS port to the legacy fallback port).
+	 */
+	async function send(site, plan, args, relogin) {
+		const requestUrl = resolveUrl(siteDataFor(site), plan.endpoint, { id: args.id });
 		let res;
 		try {
 			res = await auth.fetch(requestUrl, {
-				method,
-				headers: legacyHeaders(state, data !== null && data !== undefined),
-				body: data !== null && data !== undefined ? JSON.stringify(data) : undefined,
-				signal: AbortSignal.timeout(auth.timeoutMs)
+				method: plan.method,
+				headers: legacyHeaders(session(site), args.data !== null && args.data !== undefined),
+				body: args.data !== null && args.data !== undefined ? JSON.stringify(args.data) : undefined,
+				signal: AbortSignal.timeout(auth.timeoutMs),
+				// The cookie and CSRF token must never ride a redirect (M-A).
+				redirect: "manual"
 			});
 		} catch (err) {
-			const error = new TransportError("TRANSPORT_REQUEST_FAILED", `${method} ${requestUrl} failed: ${err?.message ?? err}`);
-			throw error;
+			throw new TransportError("TRANSPORT_REQUEST_FAILED", `${plan.method} ${requestUrl} failed: ${err?.message ?? err}`);
 		}
 
 		if (res.status === 401 && relogin) {
 			// Session expired mid-flight: clear it, log in again, retry once.
-			sessions.delete(siteKey);
-			await login(siteKey);
-			return send(siteKey, { ...params, relogin: false });
+			sessions.delete(site);
+			await login(site);
+			return send(site, plan, args, false);
 		}
 
 		const body = await parseBody(res);
 		if (!res.ok) {
 			const message = body?.meta?.msg ?? body?.message ?? `${res.status} ${res.statusText ?? ""}`.trim();
-			const error = new ApiError(res.status, body?.meta?.msg ?? null, `${method} ${requestUrl} answered ${res.status}: ${message}`, {
-				method,
+			throw new ApiError(res.status, body?.meta?.msg ?? null, `${plan.method} ${requestUrl} answered ${res.status}: ${message}`, {
+				method: plan.method,
 				url: requestUrl
 			});
-			throw error;
 		}
 		return body;
 	}
 
 	/**
-	 * Makes an authenticated legacy API request: logs in first when the session
-	 * is missing (unifi-cli's request path), then sends. The endpoint is an
-	 * endpoint-table key or a path on the session origin — an absolute URL is
-	 * refused before anything (including the login) is sent, so the session
-	 * cookie and CSRF token can never ride a request to another host (M-A).
+	 * Runs one route-table request for the legacy transport: the leaf name
+	 * decides the endpoint and method (the route table lives here), the id
+	 * slots are validated here, and the dry-run gate is answered here without
+	 * sending anything. Callers never pass a URL, a method or a path template.
+	 *
+	 * @param {string} leafName a LEGACY_PLANS key
+	 * @param {{ id?: unknown, data?: object|any[]|null, siteKey?: string, relogin?: boolean, dryRun?: boolean }} [args]
+	 * @returns {Promise<any>} the dry-run plan, or the parsed response body
 	 */
-	async function request(params) {
-		const { siteKey, ...rest } = params;
-		if (/^https?:\/\//i.test(String(rest.endpoint ?? ""))) {
+	async function call(leafName, args = {}) {
+		const name = String(leafName ?? "");
+		const plan = LEGACY_PLANS[name];
+		if (!plan) {
 			throw new ValidationError(
-				"VALIDATION_ENDPOINT_ORIGIN",
-				"legacy request endpoints are endpoint-table keys or paths on the session origin — absolute URLs to other hosts are refused"
+				"VALIDATION_ROUTE",
+				`no legacy route table entry for ${JSON.stringify(name)} — the transport answers route-table leaf names only`
 			);
 		}
-		const key = siteKey || auth.site;
-		if (!hasSession(key)) {
-			await login(key);
+		const { id, data = null, siteKey, relogin = true, dryRun = false } = args ?? {};
+		const site = siteKey || auth.site;
+		if (plan.needsId) requireId(name, plan.needsId, id);
+		if (dryRun) {
+			const requestUrl = resolveUrl(siteDataFor(site), plan.endpoint, { id });
+			return { dryRun: true, capability: "legacy", request: { method: plan.method, url: requestUrl, body: data } };
 		}
-		return send(key, rest);
+		if (!hasSession(site)) {
+			await login(site);
+		}
+		return send(site, plan, { id, data }, relogin);
 	}
 
 	/**
-	 * One raw detection check (unifi-cli's `tryCheck` shape): fetch a URL with
-	 * the session's headers, pick a data object. The URL is a path on the
-	 * session origin (an absolute URL that names another origin is refused) —
-	 * the session's Cookie and CSRF token never leave the configured origin.
-	 * Returns { data, body } on success, null on failure.
+	 * One raw detection check (unifi-cli's `tryCheck` shape): fetch a PATH on
+	 * the session origin with the session's headers — an absolute URL is
+	 * refused, the session's Cookie and CSRF token never leave the configured
+	 * origin (M-A). Returns { data, body } on success, null on failure.
 	 */
-	async function check(requestUrl) {
+	async function check(requestPath) {
 		const state = session() ?? {};
 		const origin = new URL(state.hostUrl ?? auth.baseUrl).origin;
-		let target;
-		try {
-			target = new URL(String(requestUrl), origin);
-		} catch {
-			throw new ValidationError(
-				"VALIDATION_CHECK_ORIGIN",
-				`check() takes a path on the session origin, not ${JSON.stringify(String(requestUrl))}`
-			);
+		const prefix = state.apiPrefix ?? (state.loginType === "legacy" ? LEGACY_PREFIX : UNIFI_OS_PREFIX);
+		const path = String(requestPath ?? "");
+		if (/^[a-z][a-z0-9+.-]*:/i.test(path) || path.startsWith("//")) {
+			throw new ValidationError("VALIDATION_CHECK_ORIGIN", `check() takes a path on the session origin, not ${JSON.stringify(path)}`);
 		}
-		if (target.origin !== origin) {
-			throw new ValidationError(
-				"VALIDATION_CHECK_ORIGIN",
-				`check() only sends to the session origin (${origin}); ${target.origin} is refused`
-			);
-		}
+		const target = new URL(`${origin.replace(/\/+$/, "")}${prefix.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}`);
 		try {
 			const res = await auth.fetch(target.toString(), {
 				headers: {
 					...(state.cookies ? { "Cookie": state.cookies } : {}),
 					...(state.csrfToken ? { "X-Csrf-Token": state.csrfToken } : {})
 				},
-				signal: AbortSignal.timeout(auth.timeoutMs)
+				signal: AbortSignal.timeout(auth.timeoutMs),
+				redirect: "manual"
 			});
 			if (!res.ok) return null;
 			const body = await res.json();
@@ -377,9 +504,23 @@ export function createLegacyAuth(auth) {
 		};
 	}
 
-	/** Writes detection metadata into the site's session state. */
+	/** The detection fields setMeta may write — everything else is refused. */
+	const DETECTION_FIELDS = ["endpointType", "endpointVersion", "version", "hostname", "name", "deviceType"];
+
+	/**
+	 * Writes detection metadata into the site's session state. Only the
+	 * detection fields are taken: the session origin, the cookie, the CSRF
+	 * token and the login type are written by `login` alone (M-A — the r3
+	 * review's setMeta route rewrote the session origin through this path).
+	 */
 	function setMeta(siteKey, patch) {
-		setSession(siteKey, patch);
+		const filtered = {};
+		if (patch && typeof patch === "object") {
+			for (const field of DETECTION_FIELDS) {
+				if (field in patch) filtered[field] = patch[field];
+			}
+		}
+		setSession(siteKey, filtered);
 	}
 
 	/** Forgets every site's session (used before a re-probe). */
@@ -387,7 +528,7 @@ export function createLegacyAuth(auth) {
 		sessions.clear();
 	}
 
-	return { hasSession, login, request, url, check, meta, setMeta, clearAll };
+	return { hasSession, login, call, check, meta, setMeta, clearAll };
 }
 
 /**
@@ -396,22 +537,86 @@ export function createLegacyAuth(auth) {
  * @param {{
  *   fetch: typeof fetch,
  *   apiKey: string|null,
- *   baseUrl: string, officialBase: string, timeoutMs: number, userAgent: string,
+ *   baseUrl: string, officialBase: string, site: string,
+ *   timeoutMs: number, userAgent: string,
  * }} transport
- * @returns {{ request: (params: object) => Promise<any> }}
+ * @returns {{
+ *   call: (leafName: string, args?: object) => Promise<any>,
+ *   page: (leafName: string, args?: object) => Promise<any>,
+ * }}
  */
 export function createOfficialTransport(transport) {
+	/** The site UUID, resolved once per instance from the sites collection. */
+	let cachedSiteId = null;
+
 	/**
-	 * Makes one official API request — the API key rides the header from the
-	 * closure and is never exposed.
-	 * @param {{ method?: string, path: string, query?: Record<string, string|number>, body?: object|null }} params
-	 * @returns {Promise<any>} parsed JSON, or null for an empty body
-	 * @throws {CapabilityError} when no API key was given ("OFFICIAL_NO_API_KEY")
-	 * @throws {ApiError} when the controller answers non-2xx
-	 * @throws {TransportError} when the fetch itself fails
+	 * Validates one path-substitution slot for an official route.
+	 * @param {string} leafName
+	 * @param {string} slot
+	 * @param {unknown} value
 	 */
-	async function request(params) {
-		const { method = "GET", path, query, body = null } = params;
+	const requireSlot = (leafName, slot, value) => requireId(leafName, slot, value);
+
+	/**
+	 * Builds a site-scoped official path, path-escaping every id segment —
+	 * `/sites/{siteId}/<relative>`. A `.`, `..` or slash-carrying substitution
+	 * is refused (an unrefused `..` normalizes onto the parent resource).
+	 * @param {string} siteId
+	 * @param {string} relative e.g. "firewall/policies" or "firewall/policies/{id}"
+	 * @param {Record<string, string>} vars {id} substitutions
+	 * @returns {string}
+	 */
+	function siteScopedPath(siteId, relative, vars, leafName) {
+		const segments = ["sites", siteId, ...relative.split("/")].map((segment) => {
+			if (/^\{.+\}$/.test(segment)) {
+				const key = segment.slice(1, -1);
+				requireSlot(leafName, key, vars[key]);
+				return encodeURIComponent(String(vars[key]));
+			}
+			return segment;
+		});
+		return `/${segments.join("/")}`;
+	}
+
+	/**
+	 * Resolves the site reference (internalReference or id, case-insensitive)
+	 * to the site UUID the site-scoped official endpoints take.
+	 * @returns {Promise<string>} the site UUID
+	 * @throws {ApiError} 404-shaped when no site matches
+	 */
+	async function siteId() {
+		if (cachedSiteId) return cachedSiteId;
+		const items = [];
+		for (let offset = 0; ; offset = items.length) {
+			const body = await send("GET", "/sites", { offset, limit: PAGE_LIMIT });
+			if (!body || typeof body !== "object" || !Array.isArray(body.data) || typeof body.totalCount !== "number") {
+				throw new TransportError("TRANSPORT_PAGE_INCOMPLETE", `sites page at offset ${offset} has no data/totalCount`);
+			}
+			items.push(...body.data);
+			if (items.length >= body.totalCount) break;
+		}
+		const ref = String(transport.site ?? "default");
+		const match = items.find((s) => s?.id?.toLowerCase() === ref.toLowerCase() || s?.internalReference === ref);
+		if (!match) {
+			const available = items
+				.map((s) => s?.internalReference)
+				.filter(Boolean)
+				.join(", ");
+			throw new ApiError(404, null, `no site matching ${JSON.stringify(ref)} on the official API; have ${available || "(none)"}`);
+		}
+		cachedSiteId = match.id;
+		return cachedSiteId;
+	}
+
+	/**
+	 * Sends one official request and parses the answer.
+	 * @param {string} method
+	 * @param {string} path path under the Integration API root
+	 * @param {Record<string, string|number>|null} [query]
+	 * @param {object|null} [body]
+	 * @returns {Promise<any>} parsed JSON, or null for an empty body
+	 */
+	async function send(method, path, query = null, body = null) {
 		if (!transport.apiKey) {
 			throw new CapabilityError("OFFICIAL_NO_API_KEY", "the official Integration API path needs `credentials.apiKey` in createUnifi", {
 				capability: "official",
@@ -437,18 +642,18 @@ export function createOfficialTransport(transport) {
 					"User-Agent": transport.userAgent
 				},
 				body: body !== null && body !== undefined ? JSON.stringify(body) : undefined,
-				signal: AbortSignal.timeout(transport.timeoutMs)
+				signal: AbortSignal.timeout(transport.timeoutMs),
+				// The API key must never ride a redirect (M-A).
+				redirect: "manual"
 			});
 		} catch (err) {
-			const error = new TransportError("TRANSPORT_REQUEST_FAILED", `${method} ${url} failed: ${err?.message ?? err}`);
-			throw error;
+			throw new TransportError("TRANSPORT_REQUEST_FAILED", `${method} ${url} failed: ${err?.message ?? err}`);
 		}
 
 		const text = await res.text();
 		if (!res.ok) {
 			const parsed = parseOfficialError(text);
-			const error = new ApiError(res.status, parsed.code, `${method} ${url} answered ${res.status}: ${parsed.message}`, { method, url });
-			throw error;
+			throw new ApiError(res.status, parsed.code, `${method} ${url} answered ${res.status}: ${parsed.message}`, { method, url });
 		}
 		if (text.trim() === "") return null;
 		try {
@@ -458,7 +663,96 @@ export function createOfficialTransport(transport) {
 		}
 	}
 
-	return { request };
+	/**
+	 * Resolves a route to its full path and validates its id slots. The leaf
+	 * name decides the path template and method (the route table lives here);
+	 * callers never pass a URL, a method or a path template.
+	 * @param {string} name
+	 * @param {{ id?: unknown, portIdx?: unknown }} vars
+	 * @returns {Promise<string>} the path under the Integration API root
+	 */
+	async function resolvePath(name, vars) {
+		const plan = OFFICIAL_PLANS[name];
+		if (!plan) {
+			throw new ValidationError(
+				"VALIDATION_ROUTE",
+				`no official route table entry for ${JSON.stringify(name)} — the transport answers route-table leaf names only`
+			);
+		}
+		const substitutions = {};
+		if (plan.needsId) {
+			requireSlot(name, "id", vars.id);
+			substitutions.id = vars.id;
+		}
+		if (plan.needsPort) {
+			requireSlot(name, "portIdx", vars.portIdx);
+			substitutions.portIdx = vars.portIdx;
+		}
+		if (plan.topLevel) return `/${plan.relative}`;
+		return siteScopedPath(await siteId(), plan.relative, substitutions, name);
+	}
+
+	/**
+	 * Runs one route-table request for the official transport: the leaf name
+	 * decides the path and method, the id slots are validated here, and the
+	 * dry-run gate is answered here without sending anything.
+	 *
+	 * @param {string} leafName an OFFICIAL_PLANS key
+	 * @param {{ id?: unknown, portIdx?: unknown, body?: object|null, query?: Record<string, string|number>, dryRun?: boolean }} [args]
+	 * @returns {Promise<any>} the dry-run plan, or the parsed response body
+	 */
+	async function call(leafName, args = {}) {
+		const name = String(leafName ?? "");
+		const plan = OFFICIAL_PLANS[name];
+		if (!plan) {
+			throw new ValidationError(
+				"VALIDATION_ROUTE",
+				`no official route table entry for ${JSON.stringify(name)} — the transport answers route-table leaf names only`
+			);
+		}
+		const { id, portIdx, body = null, query, dryRun = false } = args ?? {};
+		const path = await resolvePath(name, { id, portIdx });
+		if (dryRun) {
+			const url = buildUrl(path, query);
+			return { dryRun: true, capability: "official", request: { method: plan.method, url, body } };
+		}
+		return send(plan.method, path, query, body);
+	}
+
+	/** Builds the full URL for a path (dry-run reporting). */
+	function buildUrl(path, query) {
+		const base = `${transport.baseUrl}${transport.officialBase}`;
+		const qs = query
+			? Object.entries(query)
+					.filter(([, v]) => v !== undefined && v !== null)
+					.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
+					.join("&")
+			: "";
+		return qs ? `${base}${path}?${qs}` : `${base}${path}`;
+	}
+
+	/**
+	 * Reads ONE page of an official list route (the list walker in
+	 * src/lib/transport/official.mjs pages through and sanity-checks).
+	 * @param {string} leafName an OFFICIAL_PLANS key naming a collection
+	 * @param {{ offset?: number, limit?: number }} [args]
+	 * @returns {Promise<any>} the page envelope
+	 */
+	async function page(leafName, args = {}) {
+		const name = String(leafName ?? "");
+		const plan = OFFICIAL_PLANS[name];
+		if (!plan) {
+			throw new ValidationError(
+				"VALIDATION_ROUTE",
+				`no official route table entry for ${JSON.stringify(name)} — the transport answers route-table leaf names only`
+			);
+		}
+		const { offset = 0, limit = PAGE_LIMIT } = args ?? {};
+		const path = plan.topLevel ? `/${plan.relative}` : siteScopedPath(await siteId(), plan.relative, {}, name);
+		return send("GET", path, { offset, limit });
+	}
+
+	return { call, page };
 }
 
 /**

@@ -25,5 +25,5 @@ import { officialRead } from "../../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function list() {
-	return officialRead("firewall.acl", "acl-rules", { topLevel: false, idOf: (item) => item?.id });
+	return officialRead("firewall.acl.list", { idOf: (item) => item?.id });
 }

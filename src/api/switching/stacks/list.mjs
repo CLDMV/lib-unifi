@@ -24,5 +24,5 @@ import { officialRead } from "../../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function list() {
-	return officialRead("switching.stacks", "switching/switch-stacks", { topLevel: false, idOf: (item) => item?.id });
+	return officialRead("switching.stacks.list", { idOf: (item) => item?.id });
 }

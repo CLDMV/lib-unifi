@@ -32,5 +32,5 @@ export default async function run(ordering, options = {}) {
 	if (ordering === null || typeof ordering !== "object" || Array.isArray(ordering)) {
 		throw new ValidationError("VALIDATION_BODY", "the ordering object must be exactly as the Integration API documents it");
 	}
-	return officialWrite("firewall.acl", { method: "PUT", relative: "acl-rules/ordering", body: ordering }, options);
+	return officialWrite("firewall.acl.ordering.set", { body: ordering }, options);
 }

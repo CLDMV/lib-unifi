@@ -43,9 +43,5 @@ export default async function action(id, portIdx, request = { action: "POWER_CYC
 			'the port action request must be { action: "POWER_CYCLE" } — the one action the Integration API documents'
 		);
 	}
-	return officialWrite(
-		"devices",
-		{ method: "POST", relative: "devices/{id}/interfaces/ports/{portIdx}/actions", vars: { id, portIdx }, body: request },
-		options
-	);
+	return officialWrite("devices.port.action", { id, portIdx, body: request }, options);
 }

@@ -27,5 +27,5 @@ import { legacyWrite } from "../../../lib/crud.mjs";
  * @throws {CapabilityError} when the legacy path is unavailable
  */
 export default async function run(id, options = {}) {
-	return legacyWrite("radius.users", { endpoint: "radius_delete", method: "DELETE", variables: { id }, data: null }, options);
+	return legacyWrite("radius.users.delete", { id }, options);
 }

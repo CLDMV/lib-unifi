@@ -26,5 +26,5 @@ import { legacyRead } from "../../../lib/crud.mjs";
  * @throws {CapabilityError} when the legacy path is unavailable
  */
 export default async function list() {
-	return legacyRead("switching.ports", "port_config");
+	return legacyRead("switching.ports.list");
 }

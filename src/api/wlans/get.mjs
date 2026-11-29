@@ -31,5 +31,5 @@ export default async function get(id) {
 	if (typeof id !== "string" || id.trim() === "") {
 		throw new ValidationError("VALIDATION_ID_REQUIRED", "the resource id is required");
 	}
-	return officialGet("wlans", "wifi/broadcasts/{id}", { id: id });
+	return officialGet("wlans.get", { id: id });
 }

@@ -15,7 +15,7 @@
 
 import { self } from "@cldmv/slothlet/runtime";
 import { CapabilityError, ValidationError } from "../../../lib/errors.mjs";
-import { officialRequest } from "../../../lib/transport/official.mjs";
+import { officialGet } from "../../../lib/crud.mjs";
 
 /**
  * @fileoverview `dns.records.get(id)` — one official DNS policy's full row.
@@ -39,5 +39,5 @@ export default async function get(id) {
 			{ capability: "dns.records", hint: "dns.records.list() reads the legacy static-DNS collection when legacy credentials are given" }
 		);
 	}
-	return officialRequest({ method: "GET", path: `/sites/${encodeURIComponent(caps.site)}/dns/policies/${encodeURIComponent(id)}` });
+	return officialGet("dns.records.get", { id });
 }

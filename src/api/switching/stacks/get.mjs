@@ -30,5 +30,5 @@ export default async function get(id) {
 	if (typeof id !== "string" || id.trim() === "") {
 		throw new ValidationError("VALIDATION_ID_REQUIRED", "the resource id is required");
 	}
-	return officialGet("switching.stacks", "switching/switch-stacks/{id}", { id: id });
+	return officialGet("switching.stacks.get", { id: id });
 }

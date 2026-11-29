@@ -13,18 +13,26 @@
  *
  */
 
-import { self } from "@cldmv/slothlet/runtime";
-import { CapabilityError, ValidationError } from "./errors.mjs";
-import { officialList, officialRequest, officialUrl, resolveOfficialSiteId } from "./transport/official.mjs";
-import { legacyRequest, legacyUrl, envelopeData } from "./transport/request.mjs";
+import { self, instanceID } from "@cldmv/slothlet/runtime";
+import { transportsFor } from "#registry";
+import { CapabilityError, TransportError } from "./errors.mjs";
+import { envelopeData } from "./transport/request.mjs";
 
 /**
- * @fileoverview The shared collection operations behind the thin leaves. Every
- * write takes `{ dryRun: true }` and answers
+ * @fileoverview The shared collection operations behind the thin leaves, r4
+ * form: every call goes through the instance's registered transport closures
+ * (src/lib/auth-client.mjs, looked up in the module-private registry keyed by
+ * slothlet's runtime instanceID) and names a ROUTE-TABLE LEAF — the closure
+ * owns the method, the path template, the scope and the dry-run gate. A leaf
+ * never passes a URL, a method or a path template, and nothing the composed
+ * api exposes reaches a credential.
+ *
+ * Every write takes `{ dryRun: true }` and answers
  * `{ dryRun: true, capability, request: { method, url, body } }` without
- * sending anything; dry-run answers never carry credentials (the request's
- * headers are not included). Reads page through the official list envelope
- * (`officialList`) or answer the legacy `data` array (`legacyRead`).
+ * sending anything — the closure builds that plan, so it can never name an
+ * origin or a route the route table does not carry. Reads page through the
+ * official list envelope (`officialRead`'s walker) or answer the legacy
+ * `data` array (`legacyRead`).
  *
  * Capability gates: an official-only leaf needs the probed official surface
  * (`capabilities().official === true`); a legacy-only leaf needs the probed
@@ -38,6 +46,44 @@ import { legacyRequest, legacyUrl, envelopeData } from "./transport/request.mjs"
  */
 async function caps() {
 	return self.capabilities();
+}
+
+/**
+ * The composed instance's runtime instanceID. `self.slothlet.instanceID` is
+ * the plain string inside a leaf call; the runtime export is a Proxy that
+ * stringifies to the same id (its toString trap answers the current
+ * context's instanceID) and still resolves under a caller's
+ * `context.run(...)` envelope, where `self` is unbound.
+ * @returns {string}
+ */
+function instanceKey() {
+	try {
+		const id = self.slothlet.instanceID;
+		if (typeof id === "string" && id !== "") return id;
+	} catch {
+		/* self is in-call-only — fall through to the runtime export */
+	}
+	const id = instanceID;
+	return typeof id === "string" ? id : String(id);
+}
+
+/**
+ * The instance's registered transport closures — the credentials' home, one
+ * step removed from the context and unreachable from a caller. Keyed by the
+ * composed instance's runtime instanceID (the same id the factory registered
+ * under); the registry module itself is the one shared `#registry` copy.
+ * @returns {{ legacy: object, official: object }}
+ * @throws {TransportError} when no transports are registered for this instance
+ */
+export function transports() {
+	const registered = transportsFor(instanceKey());
+	if (!registered) {
+		throw new TransportError(
+			"TRANSPORT_NOT_REGISTERED",
+			"no transports are registered for this instance — compose the library with createUnifi()"
+		);
+	}
+	return registered;
 }
 
 /**
@@ -65,18 +111,6 @@ export async function officialGate(capability, report) {
 }
 
 /**
- * Resolves the official site id, throwing CapabilityError when the official
- * surface is not usable.
- * @param {string} capability
- * @param {object} [report] a cached capability report (skips the probe)
- * @returns {Promise<string>} the site UUID
- */
-export async function officialSiteId(capability, report) {
-	const report_ = await officialGate(capability, report);
-	return report_.site ?? (await resolveOfficialSiteId());
-}
-
-/**
  * A legacy surface gate: the probe must have logged in (endpointVersion set).
  * @param {string} capability
  * @param {object} [report]
@@ -98,128 +132,146 @@ export async function requireLegacy(capability, report) {
 }
 
 /**
- * The official path for a site-scoped collection, path-escaped —
- * `/sites/{siteId}/<relative>`, the shape every site-scoped Integration API
- * endpoint carries. A substitution that is empty, `.`, `..` or carries a `/`
- * is refused (review S-B): an unrefused `..` normalizes onto the parent
- * collection.
- * @param {string} siteId
- * @param {string} relative e.g. "firewall/policies" or "firewall/policies/{id}"
- * @param {Record<string,string>} [vars] {id} substitutions
+ * The capability string a route-table leaf gates on — its leaf prefix
+ * ("wlans.list" gates the "wlans" surface).
+ * @param {string} leafName
  * @returns {string}
  */
-function siteScopedPath(siteId, relative, vars = {}) {
-	const segments = ["sites", siteId, ...relative.split("/")].map((segment) => {
-		if (/^\{.+\}$/.test(segment)) {
-			const key = segment.slice(1, -1);
-			const substituted = vars[key];
-			if (
-				substituted === undefined ||
-				substituted === null ||
-				String(substituted).trim() === "" ||
-				String(substituted) === "." ||
-				String(substituted) === ".." ||
-				String(substituted).includes("/")
-			) {
-				throw new ValidationError("VALIDATION_ID_REQUIRED", `the ${key} path segment is required`);
-			}
-			return encodeURIComponent(String(substituted));
-		}
-		return segment;
-	});
-	return `/${segments.join("/")}`;
+function gateCapability(leafName) {
+	return leafName.split(".").slice(0, -1).join(".");
 }
 
 /**
- * Lists an official collection (all pages) — site-scoped by default, or one of
- * the application-level collections (`/dpi/applications`, `/countries`,
- * `/pending-devices`) with `topLevel: true`.
- * @param {string} capability
- * @param {string} relative site-scoped path under /sites/{siteId}/, or the top-level path
- * @param {{ idOf?: (item: any) => string|null, topLevel?: boolean }} [options]
+ * Pages through an official list route until every item has been fetched, with
+ * the sanity checks that keep a partial page from being mistaken for a
+ * complete listing (missing page fields, an empty page before totalCount, a
+ * totalCount that drifts between pages, repeated ids). Ungated — the probe
+ * and the error tests walk routes before any capability report exists; the
+ * leaf-facing `officialRead` gates first.
+ *
+ * @param {string} leafName an OFFICIAL_PLANS list route, e.g. "clients.list"
+ * @param {{ maxPages?: number, idOf?: (item: any) => string|null }} [options]
+ *   `idOf` enables the repeated-id check; pass null to skip it.
+ * @returns {Promise<any[]>} every item across the pages
+ * @throws {ApiError} on any non-2xx page
+ * @throws {TransportError} when a page is not a trustworthy listing
+ */
+export async function officialPages(leafName, options = {}) {
+	const { maxPages = 50, idOf = (item) => item?.id } = options;
+	const official = transports().official;
+	const items = [];
+	const seen = new Set();
+	let total = -1;
+
+	for (let page = 0; page < maxPages; page++) {
+		const offset = items.length;
+		const body = await official.page(leafName, { offset });
+		if (
+			!body ||
+			typeof body !== "object" ||
+			!Array.isArray(body.data) ||
+			typeof body.totalCount !== "number" ||
+			typeof body.count !== "number"
+		) {
+			throw new TransportError("TRANSPORT_PAGE_INCOMPLETE", `list page at offset ${offset} of ${leafName} has no data/totalCount/count`);
+		}
+		if (total >= 0 && body.totalCount !== total) {
+			throw new TransportError("TRANSPORT_PAGE_DRIFT", `totalCount changed from ${total} to ${body.totalCount} while paging ${leafName}`);
+		}
+		total = body.totalCount;
+		if (body.count !== body.data.length) {
+			throw new TransportError(
+				"TRANSPORT_PAGE_INCOMPLETE",
+				`page at offset ${offset} of ${leafName} reports count ${body.count} for ${body.data.length} items`
+			);
+		}
+		if (body.data.length === 0 && offset < total) {
+			throw new TransportError("TRANSPORT_PAGE_INCOMPLETE", `empty page at offset ${offset} of ${total} while paging ${leafName}`);
+		}
+		for (const item of body.data) {
+			if (idOf) {
+				const id = idOf(item);
+				if (id === undefined || id === null || id === "") {
+					throw new TransportError("TRANSPORT_PAGE_INCOMPLETE", `page at offset ${offset} of ${leafName} contains an item without an id`);
+				}
+				if (seen.has(id)) {
+					throw new TransportError("TRANSPORT_PAGE_REPEAT", `page at offset ${offset} of ${leafName} repeats id ${id}`);
+				}
+				seen.add(id);
+			}
+			items.push(item);
+		}
+		if (items.length >= total) return items;
+	}
+	throw new TransportError("TRANSPORT_PAGE_DRIFT", `listing ${leafName} did not complete within ${maxPages} pages`);
+}
+
+/**
+ * Lists an official collection through its route-table name, gated on the
+ * probed official surface (the leaves' entry point).
+ * @param {string} leafName e.g. "clients.list"
+ * @param {{ maxPages?: number, idOf?: (item: any) => string|null }} [options]
  * @returns {Promise<any[]>}
  */
-export async function officialRead(capability, relative, options = {}) {
-	if (options.topLevel) {
-		await officialGate(capability);
-		return officialList(`/${relative.replace(/^\/+/, "")}`, { idOf: options.idOf ?? ((item) => item?.id) });
-	}
-	const siteId = await officialSiteId(capability);
-	return officialList(siteScopedPath(siteId, relative), { idOf: options.idOf ?? ((item) => item?.id) });
+export async function officialRead(leafName, options = {}) {
+	await officialGate(gateCapability(leafName));
+	return officialPages(leafName, options);
 }
 
 /**
- * Reads one site-scoped official resource.
- * @param {string} capability
- * @param {string} relative
- * @param {Record<string,string>} vars {id} substitutions
- * @returns {Promise<any>}
+ * Reads one site-scoped official resource through its route-table name,
+ * gated on the probed official surface.
+ * @param {string} leafName e.g. "firewall.policies.get"
+ * @param {{ id?: string|number, portIdx?: string|number }} [vars] the route's id slots
+ * @returns {Promise<any>} the resource as the API answers it
  */
-export async function officialGet(capability, relative, vars = {}) {
-	const siteId = await officialSiteId(capability);
-	return officialRequest({ method: "GET", path: siteScopedPath(siteId, relative, vars) });
+export async function officialGet(leafName, vars = {}) {
+	await officialGate(gateCapability(leafName));
+	return transports().official.call(leafName, vars);
 }
 
 /**
- * Writes one site-scoped official resource (POST/PUT/PATCH/DELETE), honoring
- * `dryRun` — the dry-run answer describes the request and sends nothing.
+ * Runs one official route-table write (POST/PUT/PATCH/DELETE), honoring
+ * `dryRun` — the dry-run plan is the closure's own answer and sends nothing.
  *
- * @param {string} capability
- * @param {{ method: "POST"|"PUT"|"PATCH"|"DELETE", relative: string, vars?: Record<string,string>,
- *           body?: object|null, siteId?: string }} plan
+ * @param {string} leafName an OFFICIAL_PLANS write route, e.g. "firewall.policies.create"
+ * @param {{ id?: string|number, portIdx?: string|number, body?: object|null }} [vars]
  * @param {{ dryRun?: boolean }} [options]
- * @returns {Promise<object|any>} the dry-run description, or `{ ok: true, capability, response }`
+ * @returns {Promise<object|any>} the dry-run plan, or `{ ok: true, capability: "official", response }`
  */
-export async function officialWrite(capability, plan, options = {}) {
-	const { method, relative, vars = {}, body = null } = plan;
-	const siteId = plan.siteId ?? (await officialSiteId(capability));
-	const path = siteScopedPath(siteId, relative, vars);
-	const url = officialUrl(path);
-	if (options.dryRun) {
-		return { dryRun: true, capability: "official", request: { method, url, body } };
-	}
-	const response = await officialRequest({ method, path, body });
-	return { ok: true, capability: "official", response };
+export async function officialWrite(leafName, vars = {}, options = {}) {
+	await officialGate(gateCapability(leafName));
+	const plan = await transports().official.call(leafName, { ...vars, dryRun: Boolean(options.dryRun) });
+	if (options.dryRun) return plan;
+	return { ok: true, capability: "official", response: plan };
 }
 
 /**
- * Reads a legacy collection through its endpoint table key.
- * @param {string} capability
- * @param {string} endpoint endpoint key, e.g. "radius_list"
- * @param {{ variables?: Record<string,string>, endpointType?: string, endpointVersion?: string }} [options]
+ * Reads a legacy collection through its route-table name and unwraps the
+ * envelope.
+ * @param {string} leafName a LEGACY_PLANS route, e.g. "radius.users.list"
+ * @param {{ id?: string, siteKey?: string, relogin?: boolean }} [vars]
  * @returns {Promise<any[]>} the data rows
  */
-export async function legacyRead(capability, endpoint, options = {}) {
-	await requireLegacy(capability);
-	const body = await legacyRequest({
-		endpoint,
-		method: "GET",
-		variables: options.variables,
-		endpointType: options.endpointType,
-		endpointVersion: options.endpointVersion
-	});
-	return Array.isArray(body) ? body : envelopeData(body);
+export async function legacyRead(leafName, vars = {}) {
+	await requireLegacy(leafName.split(".").slice(0, -1).join(".") || leafName);
+	const body = await transports().legacy.call(leafName, vars);
+	return envelopeData(body);
 }
 
 /**
- * Writes a legacy endpoint (POST/PUT/DELETE through the endpoint table),
- * honoring `dryRun`.
+ * Runs one legacy route-table write (POST/PUT/DELETE), honoring `dryRun`.
  *
- * @param {string} capability
- * @param {{ endpoint: string, method: "POST"|"PUT"|"DELETE", data?: object|any[]|null,
- *           variables?: Record<string,string>, endpointType?: string, endpointVersion?: string }} plan
+ * @param {string} leafName a LEGACY_PLANS write route, e.g. "radius.users.create"
+ * @param {{ id?: string, data?: object|any[]|null, siteKey?: string, relogin?: boolean }} [vars]
  * @param {{ dryRun?: boolean }} [options]
- * @returns {Promise<object>} the dry-run description, or
+ * @returns {Promise<object|any>} the dry-run plan, or
  *   `{ ok, capability: "legacy", response }` (`ok` reads the legacy `meta.rc`)
  */
-export async function legacyWrite(capability, plan, options = {}) {
-	await requireLegacy(capability);
-	const { endpoint, method, data = null, variables = {}, endpointType, endpointVersion } = plan;
-	const url = legacyUrl(endpoint, variables, { endpointType, endpointVersion });
-	if (options.dryRun) {
-		return { dryRun: true, capability: "legacy", request: { method, url, body: data } };
-	}
-	const response = await legacyRequest({ endpoint, method, data, variables, endpointType, endpointVersion });
+export async function legacyWrite(leafName, vars = {}, options = {}) {
+	await requireLegacy(leafName.split(".").slice(0, -1).join(".") || leafName);
+	const response = await transports().legacy.call(leafName, { ...vars, dryRun: Boolean(options.dryRun) });
+	if (options.dryRun) return response;
 	const ok = response?.meta?.rc ? response.meta.rc === "ok" : true;
 	return { ok, capability: "legacy", response };
 }

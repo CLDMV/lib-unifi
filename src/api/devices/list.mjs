@@ -15,8 +15,7 @@
 
 import { self } from "@cldmv/slothlet/runtime";
 import { CapabilityError } from "../../lib/errors.mjs";
-import { officialList } from "../../lib/transport/official.mjs";
-import { legacyRequest, envelopeData } from "../../lib/transport/request.mjs";
+import { legacyRead, officialRead } from "../../lib/crud.mjs";
 
 /**
  * @fileoverview `devices.list()` — the Network gear the site manages (APs,
@@ -40,11 +39,10 @@ import { legacyRequest, envelopeData } from "../../lib/transport/request.mjs";
 export default async function list() {
 	const caps = await self.capabilities();
 	if (caps.devices === "official") {
-		return officialList(`/sites/${encodeURIComponent(caps.site)}/devices`, { idOf: (device) => device?.id });
+		return officialRead("devices.list", { idOf: (device) => device?.id });
 	}
 	if (caps.endpointVersion !== null) {
-		const body = await legacyRequest({ endpoint: "device_list", method: "GET" });
-		return Array.isArray(body) ? body : envelopeData(body);
+		return legacyRead("devices.list");
 	}
 	throw new CapabilityError(
 		"CAPABILITY_UNAVAILABLE",

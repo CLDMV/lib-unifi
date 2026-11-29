@@ -29,5 +29,5 @@ export default async function get(id) {
 	if (typeof id !== "string" || id.trim() === "") {
 		throw new ValidationError("VALIDATION_ID_REQUIRED", "the resource id is required");
 	}
-	return officialGet("switching.mclag", "switching/mc-lag-domains/{id}", { id: id });
+	return officialGet("switching.mclag.get", { id: id });
 }

@@ -17,6 +17,7 @@ import { describe, expect, test } from "vitest";
 import { inspect } from "node:util";
 import { createUnifi } from "@cldmv/lib-unifi";
 import { createLegacyAuth, createOfficialTransport } from "../src/lib/auth-client.mjs";
+import { transportsFor } from "#registry";
 import {
 	officialRoutes,
 	legacyRoutes,
@@ -75,12 +76,24 @@ describe("the context carries no credentialed transport (r4 probe)", () => {
 		expect(JSON.stringify(settings)).not.toContain(PASSWORD);
 		expect(JSON.stringify(settings)).not.toContain(API_KEY);
 
-		// Nothing was stashed on globalThis either — no Symbol.for registry, no
+		// Nothing was stashed on globalThis either — no library-owned registry, no
 		// enumerable stash (the r3 ruling: a private map must be module-scoped).
-		const added = Reflect.ownKeys(globalThis).filter((key) => !globalThisBefore.includes(key));
-		expect(added, "composing an instance added keys to globalThis").toEqual([]);
+		// Slothlet's own instance-import machinery and undici's dispatcher land
+		// process-wide symbols during any composition; they are not ours.
+		const foreign = /Symbol\(undici\.globalDispatcher|Symbol\(@cldmv\/slothlet\.instanceImport/;
+		const added = Reflect.ownKeys(globalThis).filter((key) => !globalThisBefore.includes(key) && !foreign.test(String(key)));
+		expect(added, `composing an instance added library keys to globalThis: ${added.map(String)}`).toEqual([]);
 
 		await unifi.slothlet.shutdown();
+	});
+
+	test("shutting an instance down releases its registry entry — the credentials do not outlive it", async () => {
+		const fetch = mockFetch([...officialRoutes(), ...legacyRoutes()]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
+		const id = unifi.slothlet.instanceID;
+		expect(transportsFor(id)).not.toBe(null);
+		await unifi.slothlet.shutdown();
+		expect(transportsFor(id)).toBe(null);
 	});
 
 	test("two instances in one process keep their sessions separate", async () => {
@@ -157,7 +170,7 @@ describe("M-A route 3 — redirects never carry credentials off the origin", () 
 		// The login body (username + password) must never reach the attacker,
 		// whatever the console answers with.
 		expect(attackerCalls(fetch), show(attackerCalls(fetch))).toHaveLength(0);
-		expect(fetch.calls.some((call) => new URL(call.url).host === "192.0.2.1" && call.pathname === "/api/login")).toBe(true);
+		expect(fetch.calls.some((call) => new URL(call.url).hostname === "192.0.2.1" && call.pathname === "/api/login")).toBe(true);
 		await unifi.slothlet.shutdown();
 	});
 
@@ -217,21 +230,26 @@ describe("the transport closure answers route-table names only", () => {
 	test("call() resolves a table name to its pinned request and refuses unknown names", async () => {
 		const { auth, fetch } = await legacyClosure();
 		const body = await auth.call("clients.list");
-		expect(body.data).toHaveLength(1);
+		expect(body.data).toHaveLength(2);
 		expect(fetch.calls.at(-1).url).toBe(`${CONTROLLER}/proxy/network/api/s/default/stat/sta`);
 		await expect(auth.call("no.such.leaf", {})).rejects.toMatchObject({ code: "VALIDATION_ROUTE" });
 		await expect(auth.call("../../etc/passwd", {})).rejects.toMatchObject({ code: "VALIDATION_ROUTE" });
 	});
 
-	test("call() refuses a missing, empty, dot, dot-dot or slash id on id-slot plans", async () => {
+	test("call() refuses a missing, empty, dot or dot-dot id on id-slot plans; a slash id stays one segment", async () => {
 		const { auth, fetch } = await legacyClosure();
-		for (const id of [undefined, null, "", ".", "..", "a/b"]) {
+		for (const id of [undefined, null, "", ".", ".."]) {
 			await expect(auth.call("radius.users.delete", { id }), `id ${JSON.stringify(id)}`).rejects.toMatchObject({
 				code: "VALIDATION_ID_REQUIRED"
 			});
 		}
 		// Nothing was sent for any of them.
 		expect(fetch.calls.some((call) => call.method === "DELETE")).toBe(false);
+		// A slash-carrying id stays inside its one path segment (review S-B):
+		// percent-encoded, never resolved as a path — the dry-run sweep pins the
+		// exact v2 shape one level up.
+		const traversal = await auth.call("radius.users.delete", { id: "../etc/passwd", dryRun: true });
+		expect(new URL(traversal.request.url).pathname.endsWith("/..%2Fetc%2Fpasswd")).toBe(true);
 	});
 
 	test("call() with dryRun answers the plan and sends nothing", async () => {

@@ -92,6 +92,7 @@ const required = [
 	"api/hotspot/vouchers/delete.mjs",
 	"api/hotspot/vouchers/get.mjs",
 	"api/hotspot/vouchers/list.mjs",
+	"api/hotspot/vouchers/purge.mjs",
 	"api/networks/create.mjs",
 	"api/networks/delete.mjs",
 	"api/networks/list.mjs",
@@ -116,7 +117,8 @@ const required = [
 	"api/wlans/delete.mjs",
 	"api/wlans/get.mjs",
 	"api/wlans/list.mjs",
-	"api/wlans/update.mjs"
+	"api/wlans/update.mjs",
+	"lib/registry.mjs"
 ];
 for (const file of required) {
 	const p = path.join(dist, file);

@@ -39,5 +39,5 @@ export default async function authorize(id, request = {}, options = {}) {
 		throw new ValidationError("VALIDATION_BODY", "the guest-access limits must be an object");
 	}
 	const body = { action: "AUTHORIZE_GUEST_ACCESS", ...request };
-	return officialWrite("clients", { method: "POST", relative: "clients/{id}/actions", vars: { id }, body }, options);
+	return officialWrite("clients.guest.authorize", { id, body }, options);
 }

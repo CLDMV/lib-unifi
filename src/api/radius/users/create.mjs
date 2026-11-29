@@ -34,5 +34,5 @@ import { legacyWrite } from "../../../lib/crud.mjs";
 export default async function run(data, options = {}) {
 	// The legacy batch shape: an ARRAY of rows; a single object is wrapped.
 	const batch = Array.isArray(data) ? data : [data];
-	return legacyWrite("radius.users", { endpoint: "radius_add", method: "POST", data: batch }, options);
+	return legacyWrite("radius.users.create", { data: batch }, options);
 }

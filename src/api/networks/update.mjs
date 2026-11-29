@@ -15,8 +15,7 @@
 
 import { self } from "@cldmv/slothlet/runtime";
 import { CapabilityError, ValidationError } from "../../lib/errors.mjs";
-import { officialRequest, officialUrl, resolveOfficialSiteId } from "../../lib/transport/official.mjs";
-import { legacyRequest, legacyUrl } from "../../lib/transport/request.mjs";
+import { officialGet, transports } from "../../lib/crud.mjs";
 import { officialNetworkUpdateBody, legacyNetworkUpdateBody } from "../../lib/normalize/network.mjs";
 import { isIpv4 } from "../../lib/normalize/client.mjs";
 
@@ -68,22 +67,20 @@ export default async function update(id, patch = {}, options = {}) {
 
 	const caps = await self.capabilities();
 	if (caps.networks === "official") {
-		const siteId = caps.site ?? (await resolveOfficialSiteId());
-		const path = `/sites/${encodeURIComponent(siteId)}/networks/${encodeURIComponent(id)}`;
-		const detail = await officialRequest({ method: "GET", path });
+		const detail = await officialGet("networks.get", { id });
 		const body = officialNetworkUpdateBody(detail, { dns, domain });
+		const plan = await transports().official.call("networks.update", { id, body, dryRun: Boolean(options.dryRun) });
 		if (options.dryRun) {
-			return { dryRun: true, capability: "official", request: { method: "PUT", url: officialUrl(path), body } };
+			return plan;
 		}
-		await officialRequest({ method: "PUT", path, body });
 		return { ok: true, capability: "official", id, changed };
 	}
 	if (caps.networks === "legacy") {
 		const body = legacyNetworkUpdateBody({ dns, domain });
+		const response = await transports().legacy.call("networks.update", { id, data: body, dryRun: Boolean(options.dryRun) });
 		if (options.dryRun) {
-			return { dryRun: true, capability: "legacy", request: { method: "PUT", url: legacyUrl("network_config_update", { id }), body } };
+			return response;
 		}
-		const response = await legacyRequest({ endpoint: "network_config_update", method: "PUT", data: body, variables: { id } });
 		const ok = response?.meta?.rc === "ok";
 		return { ok, capability: "legacy", id, changed, response };
 	}

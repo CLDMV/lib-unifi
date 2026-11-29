@@ -15,8 +15,7 @@
 
 import { self } from "@cldmv/slothlet/runtime";
 import { CapabilityError } from "../../lib/errors.mjs";
-import { officialList, officialRequest, resolveOfficialSiteId } from "../../lib/transport/official.mjs";
-import { legacyRequest, envelopeData } from "../../lib/transport/request.mjs";
+import { legacyRead, officialGet, officialRead } from "../../lib/crud.mjs";
 import { officialNetworkFromDetail, legacyNetworkFromRow } from "../../lib/normalize/network.mjs";
 
 /**
@@ -36,22 +35,18 @@ import { officialNetworkFromDetail, legacyNetworkFromRow } from "../../lib/norma
 export default async function list() {
 	const caps = await self.capabilities();
 	if (caps.networks === "official") {
-		const siteId = caps.site ?? (await resolveOfficialSiteId());
-		const overview = await officialList(`/sites/${encodeURIComponent(siteId)}/networks`, { idOf: (network) => network?.id });
+		const overview = await officialRead("networks.list", { idOf: (network) => network?.id });
 		const networks = [];
 		for (const entry of overview) {
-			const detail = await officialRequest({
-				method: "GET",
-				path: `/sites/${encodeURIComponent(siteId)}/networks/${encodeURIComponent(entry.id)}`
-			});
+			const detail = await officialGet("networks.get", { id: entry.id });
 			const normalized = officialNetworkFromDetail(detail);
 			if (normalized) networks.push(normalized);
 		}
 		return networks;
 	}
 	if (caps.networks === "legacy") {
-		const body = await legacyRequest({ endpoint: "network_config", method: "GET" });
-		return (Array.isArray(body) ? body : envelopeData(body)).map((row) => legacyNetworkFromRow(row)).filter(Boolean);
+		const rows = await legacyRead("networks.list");
+		return rows.map((row) => legacyNetworkFromRow(row)).filter(Boolean);
 	}
 	throw new CapabilityError(
 		"CAPABILITY_UNAVAILABLE",

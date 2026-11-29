@@ -24,5 +24,5 @@ import { officialRead } from "../../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function list() {
-	return officialRead("firewall.matching", "traffic-matching-lists", { topLevel: false, idOf: (item) => item?.id });
+	return officialRead("firewall.matching.list", { idOf: (item) => item?.id });
 }

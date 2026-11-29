@@ -26,5 +26,5 @@ import { officialRead } from "../../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function list() {
-	return officialRead("radius.profiles", "radius/profiles", { topLevel: false, idOf: (item) => item?.id });
+	return officialRead("radius.profiles.list", { idOf: (item) => item?.id });
 }

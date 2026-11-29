@@ -15,7 +15,7 @@
 
 import { self } from "@cldmv/slothlet/runtime";
 import { CapabilityError, ValidationError } from "../../lib/errors.mjs";
-import { legacyRequest, envelopeData } from "../../lib/transport/request.mjs";
+import { legacyRead } from "../../lib/crud.mjs";
 
 /**
  * @fileoverview `admins.get(id)` — one controller login account's row (the
@@ -47,7 +47,6 @@ export default async function get(id) {
 			{ capability: "admins", hint: "use admins.list() on a legacy surface" }
 		);
 	}
-	const body = await legacyRequest({ endpoint: "admin_detail", method: "GET", variables: { id } });
-	const rows = Array.isArray(body) ? body : envelopeData(body);
+	const rows = await legacyRead("admins.get", { id });
 	return Array.isArray(rows) ? (rows[0] ?? null) : rows;
 }

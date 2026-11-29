@@ -15,8 +15,7 @@
 
 import { self } from "@cldmv/slothlet/runtime";
 import { CapabilityError } from "../../../lib/errors.mjs";
-import { officialList, resolveOfficialSiteId } from "../../../lib/transport/official.mjs";
-import { legacyRequest, envelopeData } from "../../../lib/transport/request.mjs";
+import { legacyRead, officialRead } from "../../../lib/crud.mjs";
 import { officialPolicyFromRow, legacyStaticDnsFromRow } from "../../../lib/normalize/dns-record.mjs";
 
 /**
@@ -35,13 +34,11 @@ import { officialPolicyFromRow, legacyStaticDnsFromRow } from "../../../lib/norm
 export default async function list() {
 	const caps = await self.capabilities();
 	if (caps.dns.records === "official") {
-		const siteId = caps.site ?? (await resolveOfficialSiteId());
-		const policies = await officialList(`/sites/${encodeURIComponent(siteId)}/dns/policies`, { idOf: (policy) => policy?.id });
+		const policies = await officialRead("dns.records.list", { idOf: (policy) => policy?.id });
 		return policies.map((policy) => officialPolicyFromRow(policy)).filter(Boolean);
 	}
 	if (caps.dns.records === "legacy") {
-		const body = await legacyRequest({ endpoint: "static_dns_list", method: "GET" });
-		const rows = Array.isArray(body) ? body : envelopeData(body);
+		const rows = await legacyRead("dns.records.list");
 		return rows.map((row) => legacyStaticDnsFromRow(row)).filter(Boolean);
 	}
 	throw new CapabilityError(

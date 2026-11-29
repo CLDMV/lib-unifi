@@ -16,7 +16,7 @@
 import { describe, expect, test } from "vitest";
 import { createUnifi } from "@cldmv/lib-unifi";
 import { ApiError, AuthError, CapabilityError, ConfigError, TransportError, UnifiError, isUnifiError } from "../src/lib/errors.mjs";
-import { officialList, officialPath, officialUrl, parseOfficialError } from "../src/lib/transport/official.mjs";
+import { officialList, officialUrl, parseOfficialError } from "../src/lib/transport/official.mjs";
 import { officialRoutes, legacyRoutes, mockFetch, CONTROLLER, OFFICIAL_ROOT, SITE_ID } from "./helpers/routes.mjs";
 
 // The error-transport tests run through the composed api: lib modules read the
@@ -82,14 +82,6 @@ describe("official transport errors", () => {
 		expect(parseOfficialError("<html>502</html>")).toEqual({ code: null, message: "<html>502</html>" });
 	});
 
-	test("officialPath escapes ids and refuses slashes and empties", () => {
-		// Spaces are escaped; a slash in an id would change the endpoint and is refused.
-		expect(officialPath("sites", "a b")).toBe("/sites/a%20b");
-		expect(officialPath("sites", SITE_ID, "dns", "policies")).toBe(`/sites/${SITE_ID}/dns/policies`);
-		expect(() => officialPath("sites", "a/b")).toThrow();
-		expect(() => officialPath("sites", "")).toThrow();
-	});
-
 	test("officialUrl joins the configured base", async () => {
 		await withInstance({ baseUrl: CONTROLLER, fetch: mockFetch([]), credentials: { apiKey: "k" } }, async (unifi) => {
 			await unifi.slothlet.context.run({}, async () => {
@@ -127,51 +119,53 @@ describe("official transport errors", () => {
 	test("officialList refuses listings it cannot trust (drift, repeats, incomplete pages)", async () => {
 		const driftFetch = mockFetch([
 			{
-				path: `${OFFICIAL_ROOT}/x`,
+				path: `${OFFICIAL_ROOT}/sites`,
 				match: ({ url }) => url.searchParams.get("offset") === "0",
 				body: { offset: 0, limit: 200, count: 1, totalCount: 2, data: [{ id: "a" }] }
 			},
 			{
-				path: `${OFFICIAL_ROOT}/x`,
+				path: `${OFFICIAL_ROOT}/sites`,
 				match: ({ url }) => url.searchParams.get("offset") === "1",
 				body: { offset: 1, limit: 200, count: 2, totalCount: 3, data: [{ id: "b" }, { id: "c" }] }
 			}
 		]);
 		await withInstance({ baseUrl: CONTROLLER, fetch: driftFetch, credentials: { apiKey: "k" } }, async (unifi) => {
 			await unifi.slothlet.context.run({}, async () => {
-				await expect(officialList("/x")).rejects.toMatchObject({ code: "TRANSPORT_PAGE_DRIFT" });
+				await expect(officialList("sites.list")).rejects.toMatchObject({ code: "TRANSPORT_PAGE_DRIFT" });
 			});
 		});
 
 		const repeatFetch = mockFetch([
-			{ path: `${OFFICIAL_ROOT}/x`, body: { offset: 0, limit: 200, count: 2, totalCount: 2, data: [{ id: "a" }, { id: "a" }] } }
+			{ path: `${OFFICIAL_ROOT}/sites`, body: { offset: 0, limit: 200, count: 2, totalCount: 2, data: [{ id: "a" }, { id: "a" }] } }
 		]);
 		await withInstance({ baseUrl: CONTROLLER, fetch: repeatFetch, credentials: { apiKey: "k" } }, async (unifi) => {
 			await unifi.slothlet.context.run({}, async () => {
-				await expect(officialList("/x")).rejects.toMatchObject({ code: "TRANSPORT_PAGE_REPEAT" });
+				await expect(officialList("sites.list")).rejects.toMatchObject({ code: "TRANSPORT_PAGE_REPEAT" });
 			});
 		});
 
-		const incompleteFetch = mockFetch([{ path: `${OFFICIAL_ROOT}/x`, body: { offset: 0, limit: 200, data: [{ id: "a" }] } }]);
+		const incompleteFetch = mockFetch([{ path: `${OFFICIAL_ROOT}/sites`, body: { offset: 0, limit: 200, data: [{ id: "a" }] } }]);
 		await withInstance({ baseUrl: CONTROLLER, fetch: incompleteFetch, credentials: { apiKey: "k" } }, async (unifi) => {
 			await unifi.slothlet.context.run({}, async () => {
-				await expect(officialList("/x")).rejects.toMatchObject({ code: "TRANSPORT_PAGE_INCOMPLETE" });
+				await expect(officialList("sites.list")).rejects.toMatchObject({ code: "TRANSPORT_PAGE_INCOMPLETE" });
 			});
 		});
 
-		const emptyPageFetch = mockFetch([{ path: `${OFFICIAL_ROOT}/x`, body: { offset: 0, limit: 200, count: 0, totalCount: 5, data: [] } }]);
+		const emptyPageFetch = mockFetch([
+			{ path: `${OFFICIAL_ROOT}/sites`, body: { offset: 0, limit: 200, count: 0, totalCount: 5, data: [] } }
+		]);
 		await withInstance({ baseUrl: CONTROLLER, fetch: emptyPageFetch, credentials: { apiKey: "k" } }, async (unifi) => {
 			await unifi.slothlet.context.run({}, async () => {
-				await expect(officialList("/x")).rejects.toMatchObject({ code: "TRANSPORT_PAGE_INCOMPLETE" });
+				await expect(officialList("sites.list")).rejects.toMatchObject({ code: "TRANSPORT_PAGE_INCOMPLETE" });
 			});
 		});
 
 		const okFetch = mockFetch([
-			{ path: `${OFFICIAL_ROOT}/x`, body: { offset: 0, limit: 200, count: 1, totalCount: 1, data: [{ id: "a" }] } }
+			{ path: `${OFFICIAL_ROOT}/sites`, body: { offset: 0, limit: 200, count: 1, totalCount: 1, data: [{ id: "a" }] } }
 		]);
 		await withInstance({ baseUrl: CONTROLLER, fetch: okFetch, credentials: { apiKey: "k" } }, async (unifi) => {
 			await unifi.slothlet.context.run({}, async () => {
-				expect(await officialList("/x")).toEqual([{ id: "a" }]);
+				expect(await officialList("sites.list")).toEqual([{ id: "a" }]);
 			});
 		});
 	});
@@ -180,7 +174,7 @@ describe("official transport errors", () => {
 		const fetch = mockFetch([]);
 		await withInstance({ baseUrl: CONTROLLER, fetch }, async (unifi) => {
 			await unifi.slothlet.context.run({}, async () => {
-				await expect(officialList("/x")).rejects.toMatchObject({ code: "OFFICIAL_NO_API_KEY" });
+				await expect(officialList("sites.list")).rejects.toMatchObject({ code: "OFFICIAL_NO_API_KEY" });
 				expect(fetch.calls).toHaveLength(0);
 			});
 		});

@@ -15,8 +15,7 @@
 
 import { self } from "@cldmv/slothlet/runtime";
 import { CapabilityError } from "../../lib/errors.mjs";
-import { officialList, resolveOfficialSiteId } from "../../lib/transport/official.mjs";
-import { legacyRequest, envelopeData } from "../../lib/transport/request.mjs";
+import { legacyRead, officialRead } from "../../lib/crud.mjs";
 import { officialClientFromRow, legacyClientFromStaRow, legacyClientRecordFromUserRow, normalizeMac } from "../../lib/normalize/client.mjs";
 
 /**
@@ -64,8 +63,7 @@ export default async function list(options = {}) {
 				}
 			);
 		}
-		const siteId = caps.site ?? (await resolveOfficialSiteId());
-		const rows = await officialList(`/sites/${encodeURIComponent(siteId)}/clients`, { idOf: (client) => client?.id });
+		const rows = await officialRead("clients.list", { idOf: (client) => client?.id });
 		for (const row of rows) {
 			const client = officialClientFromRow(row);
 			if (client) clients.push(client);
@@ -77,8 +75,7 @@ export default async function list(options = {}) {
 			// builds) answers 404 — the enrichment is then simply absent.
 			let records = [];
 			try {
-				const recordsBody = await legacyRequest({ endpoint: "client_records", method: "GET" });
-				records = Array.isArray(recordsBody) ? recordsBody : envelopeData(recordsBody);
+				records = await legacyRead("clients.records");
 			} catch (err) {
 				if (err?.status !== 404) throw err;
 			}
@@ -105,15 +102,15 @@ export default async function list(options = {}) {
 		return clients;
 	}
 	if (caps.clients === "legacy") {
-		const staBody = await legacyRequest({ endpoint: "client_list", method: "GET" });
-		for (const row of Array.isArray(staBody) ? staBody : envelopeData(staBody)) {
+		const staRows = await legacyRead("clients.list");
+		for (const row of staRows) {
 			const client = legacyClientFromStaRow(row);
 			if (client) clients.push(client);
 		}
 		if (!active) {
-			const recordsBody = await legacyRequest({ endpoint: "client_records", method: "GET" });
+			const records = await legacyRead("clients.records");
 			const seen = new Set(clients.map((client) => client.mac));
-			for (const row of Array.isArray(recordsBody) ? recordsBody : envelopeData(recordsBody)) {
+			for (const row of records) {
 				const record = legacyClientRecordFromUserRow(row);
 				if (record && !seen.has(record.mac)) clients.push(record);
 			}

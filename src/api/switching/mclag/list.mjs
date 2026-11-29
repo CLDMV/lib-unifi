@@ -24,5 +24,5 @@ import { officialRead } from "../../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function list() {
-	return officialRead("switching.mclag", "switching/mc-lag-domains", { topLevel: false, idOf: (item) => item?.id });
+	return officialRead("switching.mclag.list", { idOf: (item) => item?.id });
 }

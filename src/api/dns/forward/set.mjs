@@ -15,8 +15,7 @@
 
 import { self } from "@cldmv/slothlet/runtime";
 import { CapabilityError, ValidationError } from "../../../lib/errors.mjs";
-import { officialRequest, officialUrl, resolveOfficialSiteId } from "../../../lib/transport/official.mjs";
-import { legacyRequest, legacyUrl, envelopeData } from "../../../lib/transport/request.mjs";
+import { legacyRead, transports } from "../../../lib/crud.mjs";
 import { officialForwardPolicyBody, legacyForwardBody, isDomainName, isIpLiteral } from "../../../lib/normalize/dns-record.mjs";
 
 /**
@@ -68,40 +67,30 @@ export default async function set(forward, options = {}) {
 	}
 
 	if (caps.dns.forward === "official") {
-		const siteId = caps.site ?? (await resolveOfficialSiteId());
-		const collectionPath = `/sites/${encodeURIComponent(siteId)}/dns/policies`;
 		const body = officialForwardPolicyBody({ domain, target, enabled: forward.enabled });
 		// Any policy for the domain counts — replacing a DISABLED rule must not
 		// leave the disabled one behind and POST a duplicate.
 		const existing = (await self.dns.forward.list()).find((rule) => rule.domain === domain);
-		const method = existing ? "PUT" : "POST";
-		const path = existing ? `${collectionPath}/${encodeURIComponent(existing.id)}` : collectionPath;
+		const route = existing ? "dns.forward.update" : "dns.forward.create";
+		const plan = await transports().official.call(route, { id: existing?.id, body, dryRun: Boolean(options.dryRun) });
 		if (options.dryRun) {
-			return { dryRun: true, capability: "official", existing: existing?.id ?? null, request: { method, url: officialUrl(path), body } };
+			return { ...plan, existing: existing?.id ?? null };
 		}
-		const response = await officialRequest({ method, path, body });
+		const response = plan;
 		return { ok: true, capability: "official", domain, target, id: response?.id ?? existing?.id ?? null, created: !existing, response };
 	}
 
 	// Legacy: the static-DNS collection.
 	const body = legacyForwardBody({ domain, target, enabled: forward.enabled });
-	const rows = await legacyRequest({ endpoint: "static_dns_list", method: "GET" });
-	const existing = (Array.isArray(rows) ? rows : envelopeData(rows)).find(
+	const rows = await legacyRead("dns.records.list");
+	const existing = rows.find(
 		(row) => typeof row?.key === "string" && row.key.replace(/\.$/, "").toLowerCase() === domain && row.record_type === "forward"
 	);
-	const method = existing ? "PUT" : "POST";
-	const variables = existing ? { id: existing._id } : {};
+	const route = existing ? "dns.forward.update" : "dns.forward.create";
+	const response = await transports().legacy.call(route, { id: existing?._id, data: body, dryRun: Boolean(options.dryRun) });
 	if (options.dryRun) {
-		const path = existing ? "static_dns_update" : "static_dns_create";
-		return {
-			dryRun: true,
-			capability: "legacy",
-			existing: existing?._id ?? null,
-			request: { method, url: legacyUrl(path, variables), body }
-		};
+		return { ...response, existing: existing?._id ?? null };
 	}
-	const endpoint = existing ? "static_dns_update" : "static_dns_create";
-	const response = await legacyRequest({ endpoint, method, data: body, variables });
 	// The transport already threw on a non-2xx status, so only an explicit
 	// `meta.rc` error in the envelope marks the write failed.
 	const ok = response?.meta?.rc ? response.meta.rc === "ok" : true;

@@ -15,8 +15,7 @@
 
 import { self } from "@cldmv/slothlet/runtime";
 import { CapabilityError, ValidationError } from "../../lib/errors.mjs";
-import { officialRequest } from "../../lib/transport/official.mjs";
-import { legacyRequest, envelopeData } from "../../lib/transport/request.mjs";
+import { officialGet, legacyRead } from "../../lib/crud.mjs";
 
 /**
  * @fileoverview `clients.get(id)` — one client's full row: the Integration
@@ -43,13 +42,12 @@ export default async function get(id) {
 	}
 	const caps = await self.capabilities();
 	if (caps.clients === "official") {
-		return officialRequest({ method: "GET", path: `/sites/${encodeURIComponent(caps.site)}/clients/${encodeURIComponent(id)}` });
+		return officialGet("clients.get", { id });
 	}
 	if (caps.endpointVersion !== null) {
 		// The legacy detail answers the { meta, data } envelope — the leaf
 		// returns the row.
-		const body = await legacyRequest({ endpoint: "client_detail", method: "GET", variables: { id } });
-		const rows = Array.isArray(body) ? body : envelopeData(body);
+		const rows = await legacyRead("clients.get", { id });
 		return Array.isArray(rows) ? (rows[0] ?? null) : rows;
 	}
 	throw new CapabilityError(

@@ -23,5 +23,5 @@ import { officialRead } from "../../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function list() {
-	return officialRead("dpi.categories", "dpi/categories", { topLevel: true, idOf: (item) => item?.id });
+	return officialRead("dpi.categories.list", { idOf: (item) => item?.id });
 }

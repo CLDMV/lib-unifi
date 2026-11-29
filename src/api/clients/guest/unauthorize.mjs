@@ -32,9 +32,5 @@ export default async function unauthorize(id, options = {}) {
 	if (typeof id !== "string" || id.trim() === "") {
 		throw new ValidationError("VALIDATION_ID_REQUIRED", "the client id is required");
 	}
-	return officialWrite(
-		"clients",
-		{ method: "POST", relative: "clients/{id}/actions", vars: { id }, body: { action: "UNAUTHORIZE_GUEST_ACCESS" } },
-		options
-	);
+	return officialWrite("clients.guest.unauthorize", { id, body: { action: "UNAUTHORIZE_GUEST_ACCESS" } }, options);
 }

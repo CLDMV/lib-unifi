@@ -24,5 +24,5 @@ import { officialRead } from "../../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function list() {
-	return officialRead("vpn.tunnels", "vpn/site-to-site-tunnels", { topLevel: false, idOf: (item) => item?.id });
+	return officialRead("vpn.tunnels.list", { idOf: (item) => item?.id });
 }

@@ -17,6 +17,7 @@ import slothlet from "@cldmv/slothlet";
 import { fileURLToPath } from "node:url";
 import { normalizeConfig, normalizeCredentials } from "./lib/config.mjs";
 import { createLegacyAuth, createOfficialTransport } from "./lib/auth-client.mjs";
+import { registerTransports, releaseTransports } from "#registry";
 
 /**
  * @fileoverview The library entry: `createUnifi` composes the library's own
@@ -28,11 +29,17 @@ import { createLegacyAuth, createOfficialTransport } from "./lib/auth-client.mjs
  * with its own session state, so two `createUnifi` instances in one process
  * never share cookies or probes.
  *
- * The credential rule: the API key and the legacy account live in the
- * per-instance auth closures (src/lib/auth-client.mjs) the factory builds; the
- * composed context carries those closures — functions, never values — next to
- * the non-secret settings. Nothing the returned api exposes (`context.get()`,
- * `JSON.stringify`, `util.inspect`) reaches a credential value.
+ * The credential rule (r4): the API key and the legacy account live in the
+ * per-instance auth closures (src/lib/auth-client.mjs) the factory builds, and
+ * those closures are registered in the module-private transport registry
+ * (src/lib/registry.mjs) under slothlet's runtime instanceID — the context
+ * carries NO transport, no closure and no setter: nothing the returned api
+ * exposes (`context.get()`, `JSON.stringify`, `util.inspect`) reaches a
+ * credential value or anything that can send one (asserted by
+ * tests/credentials.test.vitest.mjs and tests/exfil.test.vitest.mjs). The
+ * registry is reached through the package `imports` entry `#registry`, which
+ * gives the entry and every leaf one shared copy and is unimportable from
+ * outside the package.
  *
  * There is no host-mount surface: no `api.add` manifest, no exported api dir.
  * Callers that embed the library (the Digby drivers) call the factory from
@@ -93,10 +100,12 @@ export async function createUnifi(config = {}) {
 	if (typeof credentials === "function") credentials = await credentials();
 	if (credentials && typeof credentials.then === "function") credentials = await credentials;
 	// The settings object carries non-secret config only; the credentials go
-	// into the per-instance auth closures (src/lib/auth-client.mjs) and the
-	// context carries those closures — functions, never values. Nothing the
-	// returned api exposes — context.get(), JSON.stringify, util.inspect —
-	// reaches a credential value (asserted by tests/credentials.test.vitest.mjs).
+	// into the per-instance auth closures (src/lib/auth-client.mjs), which are
+	// registered in the module-private transport registry after composition —
+	// the context carries NO transport at all. Nothing the returned api
+	// exposes — context.get(), JSON.stringify, util.inspect — reaches a
+	// credential value or anything that can send one (asserted by
+	// tests/credentials.test.vitest.mjs and tests/exfil.test.vitest.mjs).
 	const settings = normalizeConfig(config);
 	const sealed = normalizeCredentials({ ...config, credentials });
 	const legacyAuth = createLegacyAuth({
@@ -113,10 +122,11 @@ export async function createUnifi(config = {}) {
 		apiKey: sealed.apiKey,
 		baseUrl: settings.baseUrl,
 		officialBase: settings.officialBase,
+		site: settings.site,
 		timeoutMs: settings.timeoutMs,
 		userAgent: settings.userAgent
 	});
-	return slothlet({
+	const composed = await slothlet({
 		// A path string in node mode (the layout doc's shape: the api/ folder
 		// next to this entry, resolved the same from src/ and from dist/).
 		base: fileURLToPath(new URL("./api/", import.meta.url)),
@@ -125,14 +135,21 @@ export async function createUnifi(config = {}) {
 			unifi: {
 				...settings,
 				// Non-secret availability flags the probe gates on (the VALUES are
-				// only inside the closures).
+				// only inside the closures — which the context does not carry).
 				hasApiKey: sealed.apiKey !== null,
-				hasLegacy: Boolean(sealed.legacy.username) && sealed.legacy.password !== null && sealed.legacy.password !== undefined,
-				official: officialTransport,
-				legacy: legacyAuth
+				hasLegacy: Boolean(sealed.legacy.username) && sealed.legacy.password !== null && sealed.legacy.password !== undefined
 			}
 		}
 	});
+	// The transports are registered AFTER composition, under slothlet's runtime
+	// instanceID — the one key both this factory and the leaves can hold, and
+	// nothing on the context identifies them. No leaf runs before this: eager
+	// composition loads the leaf modules, it does not call them.
+	registerTransports(composed.slothlet.instanceID, { legacy: legacyAuth, official: officialTransport });
+	// When the instance shuts down its transports (and the credentials inside
+	// them) are dropped from the registry — nothing outlives the instance.
+	composed.slothlet.lifecycle.on("shutdown", () => releaseTransports(composed.slothlet.instanceID));
+	return composed;
 }
 
 export default createUnifi;

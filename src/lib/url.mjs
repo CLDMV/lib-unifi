@@ -13,6 +13,7 @@
  *
  */
 
+import { ValidationError } from "./errors.mjs";
 import { resolveEndpoint } from "./endpoints.mjs";
 
 /**
@@ -68,19 +69,29 @@ export function joinSiteUrl(siteData, endpointPath) {
 }
 
 /**
- * Resolves an endpoint key (or an absolute URL) to the full URL for a site.
- * Mirrors unifi-cli's `cleanEndpoint`: an "https?://" value is returned as-is,
- * a key is looked up in the endpoint table with `{site}`/`{id}` substitution.
+ * Resolves an endpoint-table key to the full URL for a site. The endpoint is
+ * coerced to a string ONCE and the absolute-URL passthrough is GONE (review
+ * M-A): unifi-cli's `cleanEndpoint` returned an "https?://" value as-is, which
+ * let an endpoint object whose `toString` changes between reads pass the
+ * origin guard and name an attacker URL — every resolved URL is now built
+ * from the endpoint table on the session origin only.
  *
  * @param {{ host_url: string, site: string, api: { prefix: string, endpointType: string|null, endpointVersion: string|null } }} siteData
- * @param {string} endpoint endpoint key or absolute URL
+ * @param {string|object} endpoint an endpoint-table key (coerced to a string exactly once)
  * @param {Record<string, string>} [variables] extra `{name}` substitutions
  * @param {{ endpointType?: string, endpointVersion?: string }} [overrides]
  * @returns {string}
+ * @throws {ValidationError} when the endpoint names an absolute URL
  */
 export function resolveUrl(siteData, endpoint, variables = {}, overrides = {}) {
-	if (/^https?:\/\//i.test(endpoint)) return endpoint;
-	const cleaned = endpoint.replace(/^\/+|\/+$/g, "");
+	const requested = String(endpoint ?? "");
+	if (/^https?:\/\//i.test(requested)) {
+		throw new ValidationError(
+			"VALIDATION_ENDPOINT_ORIGIN",
+			`resolveUrl takes endpoint-table keys, not absolute URLs — ${JSON.stringify(requested)} is refused`
+		);
+	}
+	const cleaned = requested.replace(/^\/+|\/+$/g, "");
 
 	const endpointType = overrides.endpointType ?? siteData.api?.endpointType ?? "network";
 	const endpointVersion = overrides.endpointVersion ?? siteData.api?.endpointVersion ?? "legacy";

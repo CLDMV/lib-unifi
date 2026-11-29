@@ -30,5 +30,5 @@ export default async function get(id) {
 	if (typeof id !== "string" || id.trim() === "") {
 		throw new ValidationError("VALIDATION_ID_REQUIRED", "the resource id is required");
 	}
-	return officialGet("firewall.matching", "traffic-matching-lists/{id}", { id: id });
+	return officialGet("firewall.matching.get", { id: id });
 }

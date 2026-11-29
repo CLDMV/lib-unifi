@@ -31,5 +31,5 @@ export default async function run(id, options = {}) {
 	if (typeof id !== "string" || id.trim() === "") {
 		throw new ValidationError("VALIDATION_ID_REQUIRED", "the resource id is required");
 	}
-	return officialWrite("devices", { method: "DELETE", relative: "devices/{id}", vars: { id: id }, body: null }, options);
+	return officialWrite("devices.forget", { id }, options);
 }

@@ -34,5 +34,5 @@ export default async function run(body, options = {}) {
 	if (body === null || typeof body !== "object" || Array.isArray(body)) {
 		throw new ValidationError("VALIDATION_BODY", "the request body must be an object, exactly as the Integration API documents it");
 	}
-	return officialWrite("firewall.policies", { method: "POST", relative: "firewall/policies", body: body }, options);
+	return officialWrite("firewall.policies.create", { body }, options);
 }

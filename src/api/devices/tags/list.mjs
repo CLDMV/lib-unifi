@@ -24,5 +24,5 @@ import { officialRead } from "../../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function list() {
-	return officialRead("devices", "device-tags", { topLevel: false, idOf: (item) => item?.id });
+	return officialRead("devices.tags.list", { idOf: (item) => item?.id });
 }

@@ -24,5 +24,5 @@ import { officialGet } from "../../../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function get() {
-	return officialGet("firewall.policies", "firewall/policies/ordering", {});
+	return officialGet("firewall.policies.ordering.get");
 }

@@ -29,5 +29,5 @@ export default async function get(id) {
 	if (typeof id !== "string" || id.trim() === "") {
 		throw new ValidationError("VALIDATION_ID_REQUIRED", "the resource id is required");
 	}
-	return officialGet("firewall.acl", "acl-rules/{id}", { id: id });
+	return officialGet("firewall.acl.get", { id: id });
 }

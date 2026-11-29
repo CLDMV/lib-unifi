@@ -24,5 +24,5 @@ import { officialRead } from "../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function list() {
-	return officialRead("wan", "wans", { topLevel: false, idOf: (item) => item?.id });
+	return officialRead("wan.list", { idOf: (item) => item?.id });
 }

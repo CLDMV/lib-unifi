@@ -15,8 +15,7 @@
 
 import { self } from "@cldmv/slothlet/runtime";
 import { CapabilityError, ValidationError } from "../../lib/errors.mjs";
-import { officialRequest, resolveOfficialSiteId } from "../../lib/transport/official.mjs";
-import { legacyRequest, envelopeData } from "../../lib/transport/request.mjs";
+import { officialGet, legacyRead } from "../../lib/crud.mjs";
 
 /**
  * @fileoverview `networks.get(id)` — one network's full row: the Integration
@@ -38,12 +37,10 @@ export default async function get(id) {
 	}
 	const caps = await self.capabilities();
 	if (caps.networks === "official") {
-		const siteId = caps.site ?? (await resolveOfficialSiteId());
-		return officialRequest({ method: "GET", path: `/sites/${encodeURIComponent(siteId)}/networks/${encodeURIComponent(id)}` });
+		return officialGet("networks.get", { id });
 	}
 	if (caps.networks === "legacy") {
-		const body = await legacyRequest({ endpoint: "network_config_update", method: "GET", variables: { id } });
-		const rows = Array.isArray(body) ? body : envelopeData(body);
+		const rows = await legacyRead("networks.get", { id });
 		return Array.isArray(rows) ? (rows[0] ?? null) : rows;
 	}
 	throw new CapabilityError(

@@ -39,5 +39,5 @@ export default async function action(id, request = { action: "RESTART" }, option
 			'the action request must be { action: "RESTART" } — the one action the Integration API documents'
 		);
 	}
-	return officialWrite("devices", { method: "POST", relative: "devices/{id}/actions", vars: { id }, body: request }, options);
+	return officialWrite("devices.action", { id, body: request }, options);
 }

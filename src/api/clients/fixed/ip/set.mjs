@@ -15,7 +15,7 @@
 
 import { self } from "@cldmv/slothlet/runtime";
 import { ApiError, CapabilityError, ValidationError } from "../../../../lib/errors.mjs";
-import { legacyRequest, legacyUrl, envelopeData } from "../../../../lib/transport/request.mjs";
+import { legacyRead, transports } from "../../../../lib/crud.mjs";
 import { resolveClientId, isIpv4, normalizeMac } from "../../../../lib/normalize/client.mjs";
 
 /**
@@ -67,25 +67,23 @@ export default async function set(mac, ip, options = {}) {
 	// through stat/sta.
 	let records = [];
 	try {
-		const recordsBody = await legacyRequest({ endpoint: "client_records", method: "GET" });
-		records = Array.isArray(recordsBody) ? recordsBody : envelopeData(recordsBody);
+		records = await legacyRead("clients.records");
 	} catch (err) {
 		if (err?.status !== 404) throw err;
 	}
-	const staBody = await legacyRequest({ endpoint: "client_list", method: "GET" });
-	const staRows = Array.isArray(staBody) ? staBody : envelopeData(staBody);
+	const staRows = await legacyRead("clients.list");
 	const clientId = resolveClientId(records, staRows, normalizedMac);
 	if (!clientId) {
 		throw new ApiError(404, null, `no client with MAC ${normalizedMac} is known to the controller`);
 	}
 
 	const body = { fixed_ip: ip, use_fixedip: true };
-	const url = legacyUrl("client_update", { id: clientId });
+	const plan = await transports().legacy.call("clients.fixed.ip.set", { id: clientId, data: body, dryRun: Boolean(options.dryRun) });
 	if (options.dryRun) {
-		return { dryRun: true, capability: "legacy", mac: normalizedMac, ip, id: clientId, request: { method: "PUT", url, body } };
+		return { ...plan, mac: normalizedMac, ip, id: clientId };
 	}
 
-	const response = await legacyRequest({ endpoint: "client_update", method: "PUT", data: body, variables: { id: clientId } });
+	const response = plan;
 	return {
 		ok: response?.meta?.rc === "ok",
 		mac: normalizedMac,

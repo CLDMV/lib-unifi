@@ -23,5 +23,5 @@ import { officialGet } from "../../../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function get() {
-	return officialGet("firewall.acl", "acl-rules/ordering", {});
+	return officialGet("firewall.acl.ordering.get");
 }

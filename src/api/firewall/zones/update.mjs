@@ -35,5 +35,5 @@ export default async function run(id, body, options = {}) {
 	if (typeof id !== "string" || id.trim() === "") {
 		throw new ValidationError("VALIDATION_ID_REQUIRED", "the resource id is required");
 	}
-	return officialWrite("firewall.zones", { method: "PUT", relative: "firewall/zones/{id}", vars: { id: id }, body: body }, options);
+	return officialWrite("firewall.zones.update", { id, body }, options);
 }

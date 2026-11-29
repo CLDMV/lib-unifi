@@ -24,5 +24,5 @@ import { officialRead } from "../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function list() {
-	return officialRead("countries", "countries", { topLevel: true, idOf: (item) => item?.code ?? item?.id });
+	return officialRead("countries.list", { idOf: (item) => item?.code ?? item?.id });
 }

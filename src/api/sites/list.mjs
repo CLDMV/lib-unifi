@@ -15,8 +15,7 @@
 
 import { self } from "@cldmv/slothlet/runtime";
 import { CapabilityError } from "../../lib/errors.mjs";
-import { officialList } from "../../lib/transport/official.mjs";
-import { legacyRequest, envelopeData } from "../../lib/transport/request.mjs";
+import { legacyRead, officialRead } from "../../lib/crud.mjs";
 import { requireLegacy } from "../../lib/crud.mjs";
 import { officialSiteFromRow, legacySiteFromRow } from "../../lib/normalize/site.mjs";
 
@@ -34,13 +33,13 @@ import { officialSiteFromRow, legacySiteFromRow } from "../../lib/normalize/site
 export default async function list() {
 	const caps = await self.capabilities();
 	if (caps.official) {
-		const rows = await officialList("/sites", { idOf: (site) => site?.id });
+		const rows = await officialRead("sites.list", { idOf: (site) => site?.id });
 		return rows.map((row) => officialSiteFromRow(row)).filter(Boolean);
 	}
 	if (caps.endpointVersion !== null) {
 		await requireLegacy("sites");
-		const body = await legacyRequest({ endpoint: "sites_list", method: "GET" });
-		return (Array.isArray(body) ? body : envelopeData(body)).map((row) => legacySiteFromRow(row)).filter(Boolean);
+		const rows = await legacyRead("sites.list");
+		return rows.map((row) => legacySiteFromRow(row)).filter(Boolean);
 	}
 	throw new CapabilityError(
 		"CAPABILITY_UNAVAILABLE",

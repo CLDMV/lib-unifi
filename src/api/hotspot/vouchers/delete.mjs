@@ -42,5 +42,5 @@ export default async function run(id, options = {}) {
 			"hotspot.vouchers.delete needs the voucher id — deleting every voucher is hotspot.vouchers.purge()"
 		);
 	}
-	return officialWrite("hotspot.vouchers", { method: "DELETE", relative: "hotspot/vouchers/{id}", vars: { id }, body: null }, options);
+	return officialWrite("hotspot.vouchers.delete", { id }, options);
 }
