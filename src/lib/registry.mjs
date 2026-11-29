@@ -206,7 +206,9 @@ export function bindInstance(entry, revoke = null) {
 
 	const shutdown = (data, tokenArg) => {
 		if (terminated) {
-			throw new TypeError("shutdown refused: this instance was already terminally shut down");
+			throw new TypeError(
+				"shutdown refused: this instance was already terminally shut down — the lifecycle token no longer binds anything"
+			);
 		}
 		if (token === null || tokenArg !== token) {
 			throw new TypeError("shutdown refused: the lifecycle token does not match this instance's pinned token");
