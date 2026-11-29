@@ -7,25 +7,28 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-11-29T06:50:00-08:00 (1795961400)
+ *	@Last modified time: 2026-11-29T08:45:00-08:00 (1795970700)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 import { describe, expect, test } from "vitest";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createUnifi } from "@cldmv/lib-unifi";
 import { bindInstance, transportsFor } from "#registry";
 import { mockFetch, officialRoutes, legacyRoutes, CONTROLLER } from "./helpers/routes.mjs";
 
 /**
- * @fileoverview The M-2 lifecycle tests: the registry entry's whole life is
- * wired through slothlet's CONFIG-LEVEL `lifecycle` subscribers under a
- * per-instance context handle — `init` binds the entry, `shutdown` releases it
- * — never a runtime `api.slothlet.lifecycle.on(...)`, which a reload drops
- * with the old instance's emitter, and never the runtime instanceID, which a
- * reload rebuilds (3.22.1 appends `_reload_<ts>` to the PREVIOUS id on every
- * reload and emits no event carrying the new one).
+ * @fileoverview The lifecycle tests: the registry entry's whole life is wired
+ * through slothlet's CONFIG-LEVEL `lifecycle` subscribers under a per-instance
+ * context handle — `init` binds the entry, `shutdown` releases it — never a
+ * runtime `api.slothlet.lifecycle.on(...)`, which a reload drops with the old
+ * instance's emitter, and never the runtime instanceID, which a reload
+ * rebuilds (3.22.1 appends `_reload_<ts>` to the PREVIOUS id on every reload
+ * and emits no event carrying the new one).
  *
  * Two behaviour sets are pinned here:
  *
@@ -39,11 +42,18 @@ import { mockFetch, officialRoutes, legacyRoutes, CONTROLLER } from "./helpers/r
  *     the credentials.
  *   - **SIMULATED — a slothlet that re-inits a shut-down instance** (the 4.0
  *     sequence). 3.22.1 never emits that init, so the sequence is driven
- *     through `bindInstance`'s own lifecycle handlers: shutdown → init (with
- *     the pinned token) → the entry is bound again and the leaf works, while a
- *     call without the token — a stranger driving the handlers through the
- *     context store's config copy — is refused. The handlers ignore
- *     `data.instanceID` entirely, so a 4.0-format id is just data.
+ *     through `bindInstance`'s own lifecycle handlers. The r6 ruling ((a)) is
+ *     pinned here: a NON-RESTART shutdown (`data.restart !== true`) is
+ *     TERMINAL inside the closure — no later init, with any token, re-binds
+ *     the entry; only a fresh compose does — while a restart shutdown
+ *     (`restart: true`) keeps the credentials and the restart's init re-binds.
+ *
+ * The r6 block adds the token-gated lifecycle must-fixes against the REAL
+ * instance: a held entry sends nothing after its shutdown (M-1), a stranger
+ * that drives the lifecycle before the factory's init poisons the compose,
+ * which fails closed (M-2), a non-restart shutdown is terminal — a token
+ * captured from a public lifecycle event cannot revive it (M-3, ruling (a)),
+ * and the real factory handlers are driven with the real token (S-1).
  */
 
 const BOTH_CREDS = { apiKey: "doc-api-key", legacy: { username: "op", password: "doc-password" } };
@@ -54,6 +64,38 @@ const standIn = Object.freeze({ call: async () => ({}), page: async () => ({}) }
 
 /** The instance's registry handle, read the way any consumer reads the context. */
 const handleOf = async (unifi) => (await unifi.slothlet.context.get()).unifi.handle;
+
+/**
+ * The slothlet context-async module — the context store the factory config is
+ * copied into (the outside consumer's route; the npm package ships dist/, a
+ * checkout src/ — try both).
+ */
+async function contextAsync() {
+	const sdir = new URL("./", import.meta.resolve("@cldmv/slothlet/package.json"));
+	for (const rel of ["dist/lib/handlers/context-async.mjs", "src/lib/handlers/context-async.mjs"]) {
+		try {
+			return await import(new URL(rel, sdir));
+		} catch {
+			/* try the other layout */
+		}
+	}
+	throw new Error("no context-async module in the installed slothlet");
+}
+
+const CA = await contextAsync();
+
+/** The composed instance's context store — `config.lifecycle` on it is the very handlers. */
+const storeOf = (instanceID) => CA.asyncContextManager.instances.get(instanceID);
+
+/** The credential markers the fixtures use; anything carrying one is credentialed. */
+const SECRETS = ["doc-password", "doc-api-key", "doc-token-cookie", "doc-csrf-token"];
+const credentialed = (call) =>
+	Boolean(
+		call.headers?.["X-API-KEY"] ||
+		call.headers?.Cookie ||
+		call.headers?.["X-Csrf-Token"] ||
+		SECRETS.some((secret) => String(call.body ?? "").includes(secret))
+	);
 
 describe("REAL — slothlet 3.22.1 as installed", () => {
 	test("two and three plain reloads keep the library working — one entry, the same handle", async () => {
@@ -163,6 +205,11 @@ describe("REAL — slothlet 3.22.1 as installed", () => {
 		// with it the entry — is collectable. (A dropped api that was NEVER shut
 		// down is pinned by slothlet's own context store at 3.22.1; that pin is
 		// slothlet's, not the registry's.)
+		//
+		// RECHECK AT THE SLOTHLET 4.0 BUMP (r6 S-3): both the context store's
+		// pinning and the lifecycle/token plumbing are being reworked there
+		// (slothlet#1080) — re-run this test against the new store before
+		// trusting the collection behaviour on 4.0.
 		const gc = globalThis.gc;
 		expect(gc, "the vitest workers run with --expose-gc").toBeTypeOf("function");
 		let unifi = await createUnifi({ baseUrl: CONTROLLER, fetch: fresh(), credentials: BOTH_CREDS });
@@ -186,30 +233,186 @@ describe("REAL — slothlet 3.22.1 as installed", () => {
 	});
 });
 
+describe("r6 — the token-gated lifecycle is closed over the credentials", () => {
+	test("M-1 — a held entry cannot send anything after its instance shuts down", async () => {
+		const fetch = fresh();
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
+		await unifi.capabilities();
+		const entry = transportsFor(await handleOf(unifi));
+		expect(entry, "the entry is bound while the instance is live").not.toBe(null);
+		const from = fetch.calls.length;
+		await unifi.slothlet.shutdown();
+		// The captured entry is dead: every dispatch refuses, and nothing — no
+		// login POST, no Cookie, no X-API-KEY — rides the wire afterwards.
+		await expect(entry.call("session.login", { table: "legacy" })).rejects.toMatchObject({ code: "TRANSPORT_NOT_REGISTERED" });
+		await expect(entry.call("networks.list", { table: "legacy" })).rejects.toMatchObject({ code: "TRANSPORT_NOT_REGISTERED" });
+		await expect(entry.page("clients.list", {})).rejects.toMatchObject({ code: "TRANSPORT_NOT_REGISTERED" });
+		const after = fetch.calls.slice(from);
+		expect(after, `wire calls after the shutdown: ${JSON.stringify(after.map((call) => `${call.method} ${call.pathname}`))}`).toHaveLength(
+			0
+		);
+	});
+
+	test("M-2 — a stranger that drives the lifecycle before the factory's init poisons the compose, which fails closed", async () => {
+		const fetch = fresh();
+		const before = new Set(CA.asyncContextManager.instances.keys());
+		const evil = Symbol("evil-pin");
+		let raced = null;
+		let stop = false;
+		// Probe P (r5): the store exists — config.lifecycle on it — before the
+		// genuine init emits, so a stranger polling the context manager pins its
+		// own token first. The factory counts every init invocation and refuses
+		// the composed api unless exactly its own init bound the entry.
+		const poll = () => {
+			if (stop) return;
+			for (const [id, store] of CA.asyncContextManager.instances) {
+				if (!before.has(id) && store?.config?.lifecycle?.init && raced === null) {
+					try {
+						store.config.lifecycle.init({ instanceID: "evil" }, evil);
+						raced = { id, pinned: true };
+					} catch (error) {
+						raced = { id, pinned: false, error: error?.message };
+					}
+				}
+			}
+			setImmediate(poll);
+		};
+		setImmediate(poll);
+		let composeError = null;
+		try {
+			await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
+		} catch (error) {
+			composeError = error;
+		}
+		stop = true;
+		// Fail-closed either way: whether the stranger's init pinned its own
+		// token (the probe P race) or was refused after the genuine one, the
+		// lifecycle was driven by more than the factory's one init.
+		expect(composeError, `the compose must fail closed (race: ${JSON.stringify(raced)})`).toMatchObject({ code: "CONFIG_LIFECYCLE_RACE" });
+		// No credentialed call rode the wire in the poisoned compose either way.
+		expect(fetch.calls.filter(credentialed)).toHaveLength(0);
+	});
+
+	test("M-3 — a token captured from a public lifecycle event cannot revive the instance after its shutdown", async () => {
+		const fetch = fresh();
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
+		await unifi.capabilities();
+		const handle = await handleOf(unifi);
+		const lc = storeOf(unifi.slothlet.instanceID).config.lifecycle;
+		// Slothlet hands the per-instance token to every PUBLIC lifecycle
+		// subscriber too (the r5 review's probe T3a) — a holder of the composed
+		// api can capture it at the victim's own shutdown.
+		let tok = null;
+		unifi.slothlet.lifecycle.on("shutdown", (data, token) => {
+			if (typeof token === "symbol") tok = token;
+		});
+		const from = fetch.calls.length;
+		await unifi.slothlet.shutdown();
+		expect(typeof tok, "the public subscriber received the lifecycle token").toBe("symbol");
+		expect(transportsFor(handle)).toBe(null);
+		// The revive with the captured token is refused — the non-restart
+		// shutdown was TERMINAL inside the closure (ruling (a)); a fresh compose
+		// is the only revival.
+		let revived = false;
+		try {
+			lc.init({ instanceID: unifi.slothlet.instanceID }, tok);
+			revived = true;
+		} catch {
+			/* the expected refusal */
+		}
+		expect(revived, "no init, with any token, revives a terminally shut-down instance").toBe(false);
+		expect(transportsFor(handle)).toBe(null);
+		// And no credentialed call rode the wire after the shutdown.
+		expect(fetch.calls.slice(from)).toHaveLength(0);
+	});
+
+	test("S-1 — the real factory handlers driven with the real token: a restart keeps working, a genuine shutdown is terminal", async () => {
+		const fetch = fresh();
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
+		await unifi.capabilities();
+		const handle = await handleOf(unifi);
+		const lc = storeOf(unifi.slothlet.instanceID).config.lifecycle;
+		// The token-capture route the r5 review proved: the store-holder mounts
+		// a toy api dir and the PUBLIC impl:created / impl:changed events carry
+		// the same token the config handlers get (a runtime subscription does
+		// not survive a reload or a restart — the old emitter drops it).
+		const toy = await mkdtemp(join(tmpdir(), "lu6-toy-"));
+		try {
+			await writeFile(join(toy, "ping.mjs"), "export function ping() { return 'pong'; }\n");
+			let tok = null;
+			for (const event of ["impl:created", "impl:changed", "shutdown"]) {
+				unifi.slothlet.lifecycle.on(event, (data, token) => {
+					if (typeof token === "symbol") tok = token;
+				});
+			}
+			await unifi.slothlet.api.add(["lu6toy"], toy);
+			expect(typeof tok, "the real lifecycle token is reachable from a public subscriber").toBe("symbol");
+			// The REAL handlers with the REAL token: a restart-style shutdown
+			// (restart: true) releases the binding and KEEPS the credentials, and
+			// the restart's init re-binds the same entry — the instance works on.
+			lc.shutdown({ instanceID: unifi.slothlet.instanceID, restart: true }, tok);
+			expect(transportsFor(handle), "the restart's shutdown releases the binding").toBe(null);
+			lc.init({ instanceID: unifi.slothlet.instanceID, restart: true }, tok);
+			expect(transportsFor(handle), "the restart's init re-binds the entry").not.toBe(null);
+			expect((await unifi.networks.list()).length).toBeGreaterThan(0);
+			// The genuine shutdown is TERMINAL: even the captured token cannot
+			// revive it afterwards.
+			const from = fetch.calls.length;
+			await unifi.slothlet.shutdown();
+			expect(transportsFor(handle)).toBe(null);
+			expect(() => lc.init({ instanceID: unifi.slothlet.instanceID }, tok)).toThrow();
+			expect(transportsFor(handle)).toBe(null);
+			expect(fetch.calls.slice(from), "nothing rode the wire after the shutdown").toHaveLength(0);
+		} finally {
+			await rm(toy, { recursive: true, force: true });
+		}
+	});
+});
+
 describe("SIMULATED — a slothlet that re-inits a shut-down instance (the 4.0 sequence)", () => {
-	test("shutdown → init with the pinned token re-binds the entry — and init without the token is refused", () => {
+	test("a NON-RESTART shutdown is TERMINAL — no later init, even with the pinned token, re-binds the entry", () => {
 		const { key, lifecycle } = bindInstance(standIn);
 		const token = Symbol("slothlet-lifecycle-token");
 		// Cold start: the first genuine init pins the token and binds the entry.
 		lifecycle.init({ instanceID: "slothlet_cold", restart: false }, token);
 		expect(transportsFor(key)).toBe(standIn);
-		// The 4.0 order: shutdown, then the instance loads again → init fires.
+		// The 4.0 shutdown (restart: false) is TERMINAL inside the closure
+		// (r6 ruling (a)): the binding is released, and the 4.0 order's later
+		// init — the instance loading again with the very same token — is
+		// refused. Only a fresh compose revives the instance.
 		lifecycle.shutdown({ instanceID: "slothlet_cold", restart: false }, token);
 		expect(transportsFor(key)).toBe(null);
-		// The handlers ignore data.instanceID — a 4.0-format id is just data.
-		lifecycle.init({ instanceID: "slothlet_cold_reload_1796000000000_k3x9q", restart: false }, token);
-		expect(transportsFor(key)).toBe(standIn);
-		// A stranger's init (any token but the pinned one) is refused — no
-		// second key, no revive, no interference.
+		// The handlers ignore data.instanceID — a 4.0-format id is just data,
+		// and the pinned token no longer binds anything.
+		expect(() => lifecycle.init({ instanceID: "slothlet_cold_reload_1796000000000_k3x9q", restart: false }, token)).toThrow(/token/);
+		expect(transportsFor(key)).toBe(null);
+		// A stranger's init (no token, or any token but the pinned one) is
+		// refused all the same — no second key, no revive, no interference.
 		expect(() => lifecycle.init({ instanceID: "evil-1" })).toThrow(/token/);
-		expect(transportsFor(key)).toBe(standIn);
+		expect(transportsFor(key)).toBe(null);
 		expect(() => lifecycle.init({ instanceID: "evil-1" }, Symbol("wrong"))).toThrow(/token/);
-		expect(transportsFor(key)).toBe(standIn);
-		// A stranger's shutdown is refused too — a live entry cannot be dropped.
+		expect(transportsFor(key)).toBe(null);
+		// A stranger's shutdown is refused too.
 		expect(() => lifecycle.shutdown({ instanceID: "slothlet_cold" })).toThrow(/token/);
+		expect(transportsFor(key)).toBe(null);
+	});
+
+	test("a RESTART shutdown keeps the credentials — shutdown{restart:true} then init re-binds", () => {
+		const { key, lifecycle } = bindInstance(standIn);
+		const token = Symbol("slothlet-lifecycle-token");
+		lifecycle.init({ instanceID: "slothlet_cold", restart: true }, token);
 		expect(transportsFor(key)).toBe(standIn);
-		// The instance's own shutdown still releases.
+		// The restart's shutdown releases the binding for the reload, but it is
+		// NOT terminal (data.restart is true): the credentials stay inside the
+		// closures and the restart's init re-binds the same entry.
+		lifecycle.shutdown({ instanceID: "slothlet_cold", restart: true }, token);
+		expect(transportsFor(key)).toBe(null);
+		lifecycle.init({ instanceID: "slothlet_cold", restart: true }, token);
+		expect(transportsFor(key)).toBe(standIn);
+		// The genuine shutdown at the end of the restart's life is terminal.
 		lifecycle.shutdown({ instanceID: "slothlet_cold", restart: false }, token);
+		expect(transportsFor(key)).toBe(null);
+		expect(() => lifecycle.init({ instanceID: "slothlet_cold", restart: false }, token)).toThrow(/token/);
 		expect(transportsFor(key)).toBe(null);
 	});
 
