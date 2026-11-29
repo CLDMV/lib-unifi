@@ -37,13 +37,22 @@ import { officialWrite } from "../../../lib/crud.mjs";
  */
 export default async function run(options = {}) {
 	const o = options ?? {};
-	const keys = o !== null && typeof o === "object" && !Array.isArray(o) ? Object.keys(o) : null;
-	const shapeOk = keys !== null && keys.every((key) => key === "confirm" || key === "dryRun") && (o.dryRun === true || o.confirm === true);
+	const isArgs = o !== null && typeof o === "object" && !Array.isArray(o);
+	// Own values, snapshotted ONCE (review S-2): `confirm` read through the
+	// prototype (Object.create({ confirm: true })) is not a real confirm, and a
+	// getter that flips between reads must not answer dry to the gate and real
+	// to the send.
+	const confirm = isArgs && Object.hasOwn(o, "confirm") && o.confirm === true;
+	const dryRun = isArgs && Object.hasOwn(o, "dryRun") && o.dryRun === true;
+	const keys = isArgs ? Object.keys(o) : null;
+	const shapeOk = keys !== null && keys.every((key) => key === "confirm" || key === "dryRun") && (confirm || dryRun);
 	if (!shapeOk) {
 		throw new ValidationError(
 			"VALIDATION_CONFIRM",
 			"hotspot.vouchers.purge deletes EVERY voucher on the site — it runs only on exactly { confirm: true }"
 		);
 	}
-	return officialWrite("hotspot.vouchers.purge", {}, o);
+	// The snapshot rides down as plain values — the write path re-reads nothing
+	// of the caller's object.
+	return officialWrite("hotspot.vouchers.purge", {}, { confirm, dryRun });
 }
