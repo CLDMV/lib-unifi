@@ -15,7 +15,9 @@
 
 import { describe, expect, test } from "vitest";
 import { createUnifi } from "@cldmv/lib-unifi";
+import { createOfficialTransport } from "../src/lib/auth-client.mjs";
 import {
+	OFFICIAL_ROOT,
 	officialRoutes,
 	legacyRoutes,
 	mockFetch,
@@ -190,9 +192,13 @@ describe("path safety of the {id}/{site} substitutions (review S-B)", () => {
 		// The r4 review's TOCTOU: requireId read String(value) three times and
 		// the substitution read it again — an id answering "abc" for the first
 		// N reads and ".." afterwards put DELETE /radius/ on the wire at N=6.
-		// The id is coerced once in call(); every read after that sees the same
-		// string, so for no threshold N in 0..8 does ".." or an empty id reach
-		// the wire.
+		// The id is coerced once in call() (legacy) and once in resolvePath()
+		// (official); every read after that sees the same string, so for no
+		// threshold N in 0..8 does ".." or an empty id reach the wire.
+		//
+		// radius.users.delete is the leaf that passes its id through uncoerced
+		// (the r4 review's cite); the official leaves pre-refuse non-string ids,
+		// so the official coercion is exercised on the closure itself.
 		const fetch = mockFetch([...officialRoutes(), ...legacyRoutes()]);
 		const unifi = await createUnifi({
 			baseUrl: CONTROLLER,
@@ -200,38 +206,62 @@ describe("path safety of the {id}/{site} substitutions (review S-B)", () => {
 			credentials: { apiKey: "doc-api-key", legacy: { username: "op", password: "doc-password" } }
 		});
 		await unifi.capabilities();
-		const before = fetch.calls.length;
-		const leaves = [
-			["radius.users.delete", (id, dry) => unifi.radius.users.delete(id, { dryRun: dry })],
-			["networks.update", (id, dry) => unifi.networks.update(id, { domain: "x.example" }, { dryRun: dry })],
-			["wlans.delete", (id, dry) => unifi.wlans.delete(id, { dryRun: dry })]
-		];
-		for (const [name, run] of leaves) {
-			for (let n = 0; n <= 8; n++) {
-				// ".." after N reads: refused at N=0, "abc" (the first answer) at N>=1.
-				let k = 0;
-				const dotDot = { toString: () => (k++ < n ? "abc" : "..") };
-				if (n === 0) {
-					await expect(run(dotDot, true), `${name} n=${n}`).rejects.toMatchObject({ code: "VALIDATION_ID_REQUIRED" });
-				} else {
-					const plan = await run(dotDot, true);
-					const path = new URL(plan.request.url).pathname;
-					expect(path, `${name} n=${n} -> ${path}`).not.toMatch(/\/\.\.(\/|$)/);
-					expect(path.endsWith("/abc"), `${name} n=${n} -> ${path}`).toBe(true);
-				}
-				// The real send must stay inside its one segment too.
-				let k2 = 0;
-				const dotDotReal = { toString: () => (k2++ < n ? "abc" : "..") };
-				await run(dotDotReal, false).catch(() => {});
-				// An empty id after N reads is refused at every threshold.
-				let k3 = 0;
-				const empty = { toString: () => (k3++ < n ? "" : "..") };
-				await expect(run(empty, true), `${name} empty n=${n}`).rejects.toMatchObject({ code: "VALIDATION_ID_REQUIRED" });
+		for (let n = 0; n <= 8; n++) {
+			// ".." after N reads: refused at N=0, "abc" (the first answer) at N>=1.
+			let k = 0;
+			const dotDot = { toString: () => (k++ < n ? "abc" : "..") };
+			if (n === 0) {
+				await expect(unifi.radius.users.delete(dotDot, { dryRun: true }), `legacy n=${n}`).rejects.toMatchObject({
+					code: "VALIDATION_ID_REQUIRED"
+				});
+			} else {
+				const plan = await unifi.radius.users.delete(dotDot, { dryRun: true });
+				const path = new URL(plan.request.url).pathname;
+				expect(path, `legacy n=${n} -> ${path}`).not.toMatch(/\/\.\.(\/|$)/);
+				expect(path.endsWith("/abc"), `legacy n=${n} -> ${path}`).toBe(true);
 			}
+			// The real send must stay inside its one segment too.
+			let k2 = 0;
+			const dotDotReal = { toString: () => (k2++ < n ? "abc" : "..") };
+			await unifi.radius.users.delete(dotDotReal).catch(() => {});
+			// An empty id after N reads is refused at every threshold.
+			let k3 = 0;
+			const empty = { toString: () => (k3++ < n ? "" : "..") };
+			await expect(unifi.radius.users.delete(empty, { dryRun: true }), `legacy empty n=${n}`).rejects.toMatchObject({
+				code: "VALIDATION_ID_REQUIRED"
+			});
+		}
+		// The official closure coerces in resolvePath — same thresholds.
+		const officialFetch = mockFetch(officialRoutes());
+		const official = createOfficialTransport({
+			fetch: officialFetch,
+			apiKey: "doc-api-key",
+			baseUrl: CONTROLLER,
+			officialBase: OFFICIAL_ROOT,
+			timeoutMs: 5000,
+			userAgent: "@cldmv/lib-unifi"
+		});
+		for (let n = 0; n <= 8; n++) {
+			let k = 0;
+			const dotDot = { toString: () => (k++ < n ? "abc" : "..") };
+			if (n === 0) {
+				await expect(official.call("networks.delete", { id: dotDot, dryRun: true }), `official n=${n}`).rejects.toMatchObject({
+					code: "VALIDATION_ID_REQUIRED"
+				});
+			} else {
+				const plan = await official.call("networks.delete", { id: dotDot, dryRun: true });
+				const path = new URL(plan.request.url).pathname;
+				expect(path, `official n=${n} -> ${path}`).not.toMatch(/\/\.\.(\/|$)/);
+				expect(path.endsWith("/abc"), `official n=${n} -> ${path}`).toBe(true);
+			}
+			let k3 = 0;
+			const empty = { toString: () => (k3++ < n ? "" : "..") };
+			await expect(official.call("networks.delete", { id: empty, dryRun: true }), `official empty n=${n}`).rejects.toMatchObject({
+				code: "VALIDATION_ID_REQUIRED"
+			});
 		}
 		// Nothing on the wire carries a dot segment or an empty (trailing-slash) id.
-		const bad = fetch.calls
-			.slice(before)
+		const bad = [...fetch.calls, ...officialFetch.calls]
 			.map((call) => `${call.method} ${new URL(call.url).pathname}`)
 			.filter((path) => /\/\.\.(\/|$)/.test(path) || path.endsWith("/"));
 		expect(bad).toEqual([]);

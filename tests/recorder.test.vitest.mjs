@@ -289,7 +289,7 @@ describe("the scrubber's value passes (unchanged behaviour on allowed keys)", ()
 		expect(out.data[0].ipaddr).not.toBe("2001:db8:abcd::1");
 	});
 
-	test("numbers under code/id/secret keys are scrubbed; other numbers are untouched", () => {
+	test("numbers under code/id/secret keys are scrubbed; unknown keys drop their numbers too (review M-3)", () => {
 		const out = scrub(
 			{ data: [{ code: 4861409510, _id: 12345, secret: 999, vlan: 20, portIdx: 1 }], count: 3 },
 			createScrubber(),
@@ -298,10 +298,12 @@ describe("the scrubber's value passes (unchanged behaviour on allowed keys)", ()
 		expect(out.data[0].code).not.toBe(4861409510);
 		expect(out.data[0]._id).not.toBe(12345);
 		expect(out.data[0].secret).not.toBe(999);
-		expect(out.data[0].vlan).toBe(20);
-		// `count` rides the envelope keys, `portIdx` is not a secret word.
+		// The numeric exception is gone: a number under an unknown key is
+		// dropped with the key, not kept as telemetry.
+		expect(out.data[0]).not.toHaveProperty("vlan");
+		expect(out.data[0]).not.toHaveProperty("portIdx");
+		// `count` rides the envelope keys.
 		expect(out.count).toBe(3);
-		expect(out.data[0].portIdx).toBe(1);
 	});
 
 	test("only RFC 2606 names survive the domain pass", () => {

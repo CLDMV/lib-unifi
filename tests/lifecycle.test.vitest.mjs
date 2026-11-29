@@ -148,6 +148,9 @@ describe("REAL — slothlet 3.22.1 as installed", () => {
 		// credentials. A genuine init carrying the pinned token revives it
 		// (pinned in the SIMULATED block below).
 		await unifi.slothlet.reload();
+		// The handle itself survives the revive (the context is kept by
+		// identity) — what is gone is the binding.
+		expect(await handleOf(unifi)).toBe(handle);
 		expect(transportsFor(handle)).toBe(null);
 		await expect(unifi.networks.list()).rejects.toMatchObject({ code: "TRANSPORT_NOT_REGISTERED" });
 		// Nothing rode the wire at any point — no credentialed call.
@@ -162,12 +165,19 @@ describe("REAL — slothlet 3.22.1 as installed", () => {
 		// slothlet's, not the registry's.)
 		const gc = globalThis.gc;
 		expect(gc, "the vitest workers run with --expose-gc").toBeTypeOf("function");
-		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch: fresh(), credentials: BOTH_CREDS });
+		let unifi = await createUnifi({ baseUrl: CONTROLLER, fetch: fresh(), credentials: BOTH_CREDS });
 		await unifi.capabilities();
-		const handle = await handleOf(unifi);
+		let handle = await handleOf(unifi);
 		const ref = new WeakRef(handle);
 		await unifi.slothlet.shutdown();
 		expect(transportsFor(handle)).toBe(null);
+		// Drop every strong reference — the api (its context carries the
+		// handle) and the local — then collect. (The void reads exist only so
+		// the assignments are seen as used; their point is the reference drop.)
+		unifi = null;
+		handle = null;
+		void unifi;
+		void handle;
 		for (let i = 0; i < 8; i++) {
 			gc();
 			await new Promise((resolve) => setTimeout(resolve, 20));
