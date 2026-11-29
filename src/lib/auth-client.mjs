@@ -65,14 +65,22 @@ import { resolveUrl } from "./url.mjs";
  * genuine shutdown — the factory's `revoke` calls it. It nulls the
  * credentials, clears every session and (official) the cached site id, so
  * nothing in the closure can authenticate afterwards; a subsequent login
- * attempt fails with AUTH_NO_CREDENTIALS / OFFICIAL_NO_API_KEY. The legacy
- * closure also carries a `closed` flag `close()` sets (r7 M-1, the in-flight
- * half): `login`, `send`, `call` and `setSession` check it at EVERY await
- * boundary, so a login or 401 re-login already on the wire when the shutdown
- * lands is refused at the next boundary — no `setSession` refill, no step-2
- * password POST, no re-login, no retry, no credentialed request of any kind
- * goes out after the shutdown. `shutdownRefusal()` (below) is the one error
- * every refused path answers, shared with the entry in src/index.mjs.
+ * attempt is refused with `shutdownRefusal()`. Both closures also carry a
+ * `closed` flag `close()` sets (r7 M-1 the in-flight half, r8 M-1 the
+ * mid-dispatch half): `login`, `send`, `call` and `setSession` check it at
+ * EVERY await boundary, so a login or 401 re-login already on the wire when
+ * the shutdown lands is refused at the next boundary — no `setSession`
+ * refill, no step-2 password POST, no re-login, no retry. And a dispatch
+ * whose CALLER code runs the shutdown mid-flight is refused too (r8 M-1):
+ * each `send` serializes the request body — and the official query string —
+ * into locals FIRST (`JSON.stringify` and `String(v)` are the one place
+ * caller code runs inside a send: a hostile `toJSON` or `toString`), THEN
+ * checks `closed`, and only then reads the session or API key into the
+ * headers and invokes `fetch` — no caller code in between, so nothing
+ * credentialed, and nothing at all, goes out after the shutdown even then
+ * (the tailscale r3 member-read lesson: the fetch reference itself is read
+ * only at that last point too). `shutdownRefusal()` (below) is the one
+ * error every refused path answers, shared with the entry in src/index.mjs.
  */
 
 /**
@@ -311,15 +319,16 @@ export function createLegacyAuth(auth) {
 	 * Both attempts failing throws AuthError("AUTH_LOGIN_FAILED").
 	 */
 	async function login(siteKey) {
-		// `close()` nulls the credentials — after a shutdown a login attempt is
-		// refused here, never sent (r6 M-1/M-3). The `closed` check (r7 M-1) is
-		// belt-and-braces: a login whose credentials were copied before the
-		// shutdown must still refuse at the closure level.
+		// The `closed` check (r7/r8 M-1) comes FIRST: after a shutdown a login
+		// attempt is refused with the shutdown refusal — never AUTH_NO_CREDENTIALS —
+		// because `close()` has already nulled the credentials (r6 M-1/M-3 refuses
+		// it here, never sent). Checked ahead of the credentials read so the
+		// refusal is the answer even for the closed instance's own null state.
+		if (closed) throw shutdownRefusal();
 		const { username, password } = auth.credentials ?? {};
 		if (!username || password === null || password === undefined) {
 			throw new AuthError("AUTH_NO_CREDENTIALS", "legacy login requested but no legacy username/password was given to createUnifi");
 		}
-		if (closed) throw shutdownRefusal();
 
 		const key = siteKey || auth.site;
 		const startedAt = Date.now();
@@ -477,12 +486,23 @@ export function createLegacyAuth(auth) {
 		// retry).
 		if (closed) throw shutdownRefusal();
 		const requestUrl = resolveUrl(siteDataFor(site), plan.endpoint, { id: args.id });
+		// r8 M-1 (the mid-dispatch half): the body is serialized into a local
+		// FIRST — JSON.stringify is the one place caller code runs inside a
+		// send (a hostile body `toJSON`), and it may drive the terminal
+		// shutdown. The `closed` check below then refuses before any credential
+		// (the session's Cookie and CSRF token) is read into the headers, and
+		// only internal state is read between that check and the `auth.fetch`
+		// member read — no caller code in between (the tailscale r3
+		// member-read lesson: the fetch reference itself is read at the last
+		// caller-code-free point, after the body serialization, not before it).
+		const bodyText = args.data !== null && args.data !== undefined ? JSON.stringify(args.data) : undefined;
+		if (closed) throw shutdownRefusal();
 		let res;
 		try {
 			res = await auth.fetch(requestUrl, {
 				method: plan.method,
-				headers: legacyHeaders(session(site), args.data !== null && args.data !== undefined),
-				body: args.data !== null && args.data !== undefined ? JSON.stringify(args.data) : undefined,
+				headers: legacyHeaders(session(site), bodyText !== undefined),
+				body: bodyText,
 				signal: AbortSignal.timeout(auth.timeoutMs),
 				// The cookie and CSRF token must never ride a redirect (M-A).
 				redirect: "manual"
@@ -665,13 +685,16 @@ export function createLegacyAuth(auth) {
 
 	/**
 	 * The terminal step of a genuine shutdown (r6 M-1/M-3; r7 M-1 the
-	 * in-flight half): the credentials and every session are dropped, and the
-	 * closure's `closed` flag goes up — `login`, `send`, `call` and
-	 * `setSession` refuse at every await boundary, so a login or a 401
-	 * re-login already on the wire when this runs sends nothing afterwards
-	 * (no session refill, no step-2 password POST, no re-login, no retry).
-	 * The factory's `revoke` calls it once; the entry's `closed` flag refuses
-	 * the dispatches themselves.
+	 * in-flight half, r8 M-1 the mid-dispatch half): the credentials and every
+	 * session are dropped, and the closure's `closed` flag goes up — `login`,
+	 * `send`, `call` and `setSession` refuse at every await boundary, so a
+	 * login or a 401 re-login already on the wire when this runs sends nothing
+	 * afterwards (no session refill, no step-2 password POST, no re-login, no
+	 * retry), and a dispatch whose caller code (a hostile body `toJSON`) runs
+	 * this very shutdown mid-flight is refused after the body serialization,
+	 * before the session is read into the headers. The factory's `revoke`
+	 * calls it once; the entry's `closed` flag refuses the dispatches
+	 * themselves.
 	 */
 	function close() {
 		closed = true;
@@ -699,13 +722,22 @@ export function createLegacyAuth(auth) {
  *   page: (leafName: string, args?: object) => Promise<any>,
  *   close: () => void,
  * }}
- *   `close` is the shutdown's terminal step (r6 M-1/M-3): the API key and the
- *   cached site id are dropped, so nothing here can send a credentialed
- *   request afterwards.
+ *   `close` is the shutdown's terminal step (r6 M-1/M-3; r8 M-1 the
+ *   mid-dispatch half): the API key and the cached site id are dropped and
+ *   the closure's `closed` flag goes up, so nothing here can send a
+ *   credentialed request afterwards — a dispatch whose caller code ran the
+ *   shutdown mid-flight is refused before the key is read into the headers.
  */
 export function createOfficialTransport(transport) {
 	/** The site UUID, resolved once per instance from the sites collection. */
 	let cachedSiteId = null;
+
+	// Set by `close()` (r8 M-1, the mid-dispatch half): once true, `send`
+	// refuses — a hostile query value or request body whose caller code (a
+	// `toString`, a `toJSON`) runs the terminal shutdown mid-dispatch is
+	// refused before the API key is read into the headers, and nothing goes
+	// out after the shutdown.
+	let closed = false;
 
 	/**
 	 * Validates one path-substitution slot for an official route.
@@ -778,19 +810,31 @@ export function createOfficialTransport(transport) {
 	 * @returns {Promise<any>} parsed JSON, or null for an empty body
 	 */
 	async function send(method, path, query = null, body = null) {
-		if (!transport.apiKey) {
-			throw new CapabilityError("OFFICIAL_NO_API_KEY", "the official Integration API path needs `credentials.apiKey` in createUnifi", {
-				capability: "official",
-				hint: "create an API key on the console (Settings › Control Plane › Integrations) or pass credentials.legacy for the legacy path"
-			});
-		}
 		const base = `${transport.baseUrl}${transport.officialBase}`;
+		// r8 M-1 (the mid-dispatch half): the query string and the body are
+		// serialized into locals FIRST — `String(v)` (a hostile page offset's
+		// `toString`) and `JSON.stringify` (a hostile body's `toJSON`) are the
+		// two places caller code runs inside a send, and either may drive the
+		// terminal shutdown. The `closed` check below then refuses before the
+		// API key is read into the headers, and only internal state is read
+		// between that check and the `transport.fetch` member read — no caller
+		// code in between (the tailscale r3 member-read lesson: the fetch
+		// reference itself is read at the last caller-code-free point, after
+		// the serialization, not before it).
 		const qs = query
 			? Object.entries(query)
 					.filter(([, v]) => v !== undefined && v !== null)
 					.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
 					.join("&")
 			: "";
+		const bodyText = body !== null && body !== undefined ? JSON.stringify(body) : undefined;
+		if (closed) throw shutdownRefusal();
+		if (!transport.apiKey) {
+			throw new CapabilityError("OFFICIAL_NO_API_KEY", "the official Integration API path needs `credentials.apiKey` in createUnifi", {
+				capability: "official",
+				hint: "create an API key on the console (Settings › Control Plane › Integrations) or pass credentials.legacy for the legacy path"
+			});
+		}
 		const url = qs ? `${base}${path}?${qs}` : `${base}${path}`;
 		let res;
 		try {
@@ -799,10 +843,10 @@ export function createOfficialTransport(transport) {
 				headers: {
 					"X-API-KEY": transport.apiKey,
 					"Accept": "application/json",
-					...(body !== null && body !== undefined ? { "Content-Type": "application/json" } : {}),
+					...(bodyText !== undefined ? { "Content-Type": "application/json" } : {}),
 					"User-Agent": transport.userAgent
 				},
-				body: body !== null && body !== undefined ? JSON.stringify(body) : undefined,
+				body: bodyText,
 				signal: AbortSignal.timeout(transport.timeoutMs),
 				// The API key must never ride a redirect (M-A).
 				redirect: "manual"
@@ -811,6 +855,10 @@ export function createOfficialTransport(transport) {
 			throw new TransportError("TRANSPORT_REQUEST_FAILED", `${method} ${url} failed: ${err?.message ?? err}`);
 		}
 
+		// r8 M-1, the fetch boundary: an official answer that arrives after the
+		// shutdown stops here — no page walk, site-id walk or retry continues
+		// on it (the same boundary the legacy send has had since r7).
+		if (closed) throw shutdownRefusal();
 		const text = await res.text();
 		if (!res.ok) {
 			const parsed = parseOfficialError(text);
@@ -911,13 +959,16 @@ export function createOfficialTransport(transport) {
 	}
 
 	/**
-	 * The terminal step of a genuine shutdown (r6 M-1/M-3): the API key and
-	 * the cached site id are dropped, so every send afterwards fails with
-	 * OFFICIAL_NO_API_KEY instead of carrying the key anywhere. The factory's
-	 * `revoke` calls it once; the entry's `closed` flag refuses the dispatches
-	 * themselves.
+	 * The terminal step of a genuine shutdown (r6 M-1/M-3; r8 M-1 the
+	 * mid-dispatch half): the API key and the cached site id are dropped and
+	 * the closure's `closed` flag goes up — every send afterwards answers the
+	 * shutdown refusal instead of carrying the key anywhere, including one
+	 * whose caller code (a hostile `toString` or `toJSON`) ran this very
+	 * shutdown mid-dispatch. The factory's `revoke` calls it once; the entry's
+	 * `closed` flag refuses the dispatches themselves.
 	 */
 	function close() {
+		closed = true;
 		transport.apiKey = null;
 		cachedSiteId = null;
 	}

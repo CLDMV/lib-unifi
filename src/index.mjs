@@ -223,21 +223,25 @@ export async function createUnifi(config = {}) {
 	// entry by now. The store's config.lifecycle is reachable before the
 	// genuine init emits, so a stranger could have pinned its own token first
 	// (the r5 probe P race); every init invocation is counted, refused ones
-	// included, and anything but exactly one is a fail-closed path: tear
-	// slothlet's instance down best-effort (before the release, so the
-	// registry's shutdown handler refuses nothing and no
-	// WARNING_LIFECYCLE_HANDLER_ERROR is logged — r7 nit), then release the
-	// instance unconditionally (entry closed, credentials dropped, binding
-	// gone) and rethrow.
+	// included, and anything but exactly one is a fail-closed path: revoke
+	// FIRST (r8 N-2 — the entry closes and the credentials drop before
+	// anything below awaits, so the poisoned compose never sits bound with
+	// live credentials across the shutdown), then tear slothlet's instance
+	// down best-effort (the registry's shutdown handler runs with the genuine
+	// token and refuses nothing — `revoke` is idempotent — so no
+	// WARNING_LIFECYCLE_HANDLER_ERROR is logged, r7 nit), then release the
+	// instance unconditionally and rethrow.
 	try {
 		verify();
 	} catch (error) {
-		// Tear slothlet's instance down BEFORE the release (r7 nit): with the
-		// closure not yet terminated, the registry's shutdown handler runs
-		// with the genuine token and refuses nothing, so the race path no
-		// longer logs slothlet's WARNING_LIFECYCLE_HANDLER_ERROR. `release` is
-		// then the unconditional belt-and-braces teardown — it sets
-		// `terminated`, drops the binding and runs the idempotent `revoke`.
+		// Revoke before anything awaits (r8 N-2): `revoke` closes the entry and
+		// drops the credentials and every session. slothlet's shutdown then runs
+		// the registry's shutdown handler with the genuine token — it refuses
+		// nothing (the closure is not yet `terminated`, and `revoke` is
+		// idempotent), so the race path stays quiet. `release` is the
+		// unconditional belt-and-braces teardown — it sets `terminated`, drops
+		// the binding and runs the idempotent `revoke`.
+		revoke();
 		try {
 			await composed.slothlet.shutdown();
 		} catch {
