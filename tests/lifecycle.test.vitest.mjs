@@ -147,12 +147,13 @@ const CA = await contextAsync();
  * a checkout (the `lib-unifi-dev` condition), dist/ under `npm run test:dist`
  * (LIB_UNIFI_TEST_DIST=1). Resolved relative to the tests/ folder: the
  * factory itself imports the same file, so this is the very module record
- * whose closures the composed instances carry. `@vite-ignore` keeps vite-node
- * from transforming the module — its guard pins read function names off
- * error stacks, and vite's transform of the minified dist file sourcemaps
- * those frames back to src with unreliable name mappings (a frame came back
- * named "relogin"); natively loaded, the names are the real ones in both
- * builds.
+ * whose closures the composed instances carry. `@vite-ignore` does NOT keep
+ * vite-node from transforming the module — it only silences vite's
+ * dynamic-import warning; the transform still applies, and with it the guard
+ * pins' problem: the pins read function names off error stacks, and vitest's
+ * source-map remapping of the transformed minified dist file gives those
+ * frames unreliable name mappings (a frame came back named "relogin");
+ * natively loaded, the names are the real ones in both builds.
  */
 const authClient = await import(
 	/* @vite-ignore */
@@ -171,6 +172,32 @@ const credentialed = (call) =>
 		call.headers?.["X-Csrf-Token"] ||
 		SECRETS.some((secret) => String(call.body ?? "").includes(secret))
 	);
+
+/** The auth object a unit `createLegacyAuth` takes (the r8 S-2 and follow-up unit tests). */
+const mkLegacyAuth = (fetch) => ({
+	fetch,
+	credentials: { username: "op", password: "doc-password" },
+	baseUrl: CONTROLLER,
+	site: "default",
+	timeoutMs: 5000,
+	loginTimeoutMs: 5000,
+	userAgent: "vitest"
+});
+
+/** The function name of the frame a shutdownRefusal was thrown from — the guard that fired. */
+function refusalFrame(error) {
+	const lines = String(error?.stack ?? "").split("\n");
+	const at = lines.findIndex((line) => line.includes("shutdownRefusal"));
+	if (at < 0) return null;
+	for (const line of lines.slice(at + 1)) {
+		const m = line.match(/at (?:async )?(\S+) \(/);
+		if (m && !m[1].includes("shutdownRefusal")) return m[1];
+	}
+	return null;
+}
+
+/** Strips V8's `Object.` prefix off an inferred closure name ("Object.call" → "call"). */
+const fn = (frame) => (frame ? frame.split(".").pop() : frame);
 
 describe("REAL — slothlet 3.22.1 as installed", () => {
 	test("two and three plain reloads keep the library working — one entry, the same handle", async () => {
@@ -796,32 +823,6 @@ describe("r8 M-1 — the mid-dispatch half: caller code inside a dispatch cannot
 });
 
 describe("r8 S-2 — the redundant closure guards are pinned (probe7 section G)", () => {
-	/** The auth object a unit `createLegacyAuth` takes. */
-	const mkLegacyAuth = (fetch) => ({
-		fetch,
-		credentials: { username: "op", password: "doc-password" },
-		baseUrl: CONTROLLER,
-		site: "default",
-		timeoutMs: 5000,
-		loginTimeoutMs: 5000,
-		userAgent: "vitest"
-	});
-
-	/** The function name of the frame a shutdownRefusal was thrown from — the guard that fired. */
-	function refusalFrame(error) {
-		const lines = String(error?.stack ?? "").split("\n");
-		const at = lines.findIndex((line) => line.includes("shutdownRefusal"));
-		if (at < 0) return null;
-		for (const line of lines.slice(at + 1)) {
-			const m = line.match(/at (?:async )?(\S+) \(/);
-			if (m && !m[1].includes("shutdownRefusal")) return m[1];
-		}
-		return null;
-	}
-
-	/** Strips V8's `Object.` prefix off an inferred closure name ("Object.call" → "call"). */
-	const fn = (frame) => (frame ? frame.split(".").pop() : frame);
-
 	/** How many `send` frames the refusal's stack carries: 1 = a boundary inside the original send; 2 = the retry's own send was entered. */
 	function sendFrames(error) {
 		return String(error?.stack ?? "")
@@ -880,8 +881,9 @@ describe("r8 S-2 — the redundant closure guards are pinned (probe7 section G)"
 		}
 		expect(error, "the closed login answers the shutdown refusal").toMatchObject({ code: "TRANSPORT_NOT_REGISTERED" });
 		// The guard-identity pin reads the stack — reliable against src only
-		// (under the dist suite vite-node rewrites the minified frames with
-		// unreliable names; see the fresh sweep).
+		// (under the dist suite, vitest's source-map remapping of the
+		// transformed dist module gives the frames unreliable names; see the
+		// fresh sweep).
 		if (process.env.LIB_UNIFI_TEST_DIST !== "1") {
 			expect(fn(refusalFrame(error)), "the refusal comes from login's own top check").toBe("login");
 		}
@@ -895,11 +897,11 @@ describe("r8 S-2 — the redundant closure guards are pinned (probe7 section G)"
 			`a k sent credentialed after the close: ${JSON.stringify(rows.filter((row) => row.credAfter !== 0))}`
 		).toBe(true);
 		// The guard-identity pins read the refusal's stack — reliable against
-		// src, but under the dist suite vite-node rewrites the minified
-		// module's frames through its sourcemap chain with unreliable names
-		// (one came back named "relogin"), so they run against src only. Both
-		// builds share that source — a reverted guard is caught there — and
-		// the behavioural invariant above runs in both.
+		// src, but under the dist suite vitest's source-map remapping of the
+		// transformed dist module gives the frames unreliable names (one came
+		// back named "relogin"), so they run against src only. Both builds
+		// share that source — a reverted guard is caught there — and the
+		// behavioural invariant above runs in both.
 		if (process.env.LIB_UNIFI_TEST_DIST === "1") return;
 		const frames = new Set(rows.map((row) => fn(row.frame)));
 		// k=0..1 → login's post-step-1 boundary; k=2 → call's post-login
@@ -935,6 +937,167 @@ describe("r8 S-2 — the redundant closure guards are pinned (probe7 section G)"
 		const frames = new Set(rows.map((row) => fn(row.frame)));
 		expect(frames, "the post-fetch boundary in send() fires for some k").toContain("send");
 		expect(frames, "login's post-step-1 boundary fires for some k").toContain("login");
+	});
+});
+
+describe("r8 follow-up — N-1/N-2: the guards no test pinned yet", () => {
+	/** Asserts nothing at all rode the wire after `shutAt` (the moment the shutdown landed). */
+	function nothingAfter(fetch, shutAt, label) {
+		const after = fetch.calls.slice(shutAt);
+		expect(
+			after,
+			`${label}: wire calls after the shutdown: ${JSON.stringify(after.map((call) => `${call.method} ${call.pathname}`))}`
+		).toHaveLength(0);
+	}
+
+	test("N-1 — a detect dispatch sends nothing after the close, hostile siteKey included", async () => {
+		// Mid-dispatch: the detection route builds its fixed path with
+		// `siteSegment(siteKey)`, and `String(siteKey)` is the one place caller
+		// code runs inside a detect dispatch — the hostile siteKey's toString
+		// drives the terminal close from inside the route. Pre-guard the fixed
+		// -path fetch still went out after the close (detectCheck catches
+		// everything below its guard, so the call RESOLVED null instead of
+		// refusing).
+		const mid = gatedFetch(legacyRoutes());
+		const legacy = authClient.createLegacyAuth(mkLegacyAuth(mid));
+		await legacy.call("networks.list"); // live session: the refused dispatch would have carried Cookie + X-Csrf-Token
+		const fromMid = mid.calls.length;
+		const hostile = { toString: () => (legacy.close(), "default") };
+		let error = null;
+		try {
+			await legacy.call("detect.sysinfo", { siteKey: hostile });
+		} catch (caught) {
+			error = caught;
+		}
+		expect(error, "the detect.sysinfo dispatch whose siteKey ran the close answers the shutdown refusal").toMatchObject({
+			code: "TRANSPORT_NOT_REGISTERED"
+		});
+		// The guard-identity pin reads the stack — reliable against src only
+		// (under the dist suite, vitest's source-map remapping of the
+		// transformed dist module gives the frames unreliable names; see the
+		// fresh sweep).
+		if (process.env.LIB_UNIFI_TEST_DIST !== "1") {
+			expect(fn(refusalFrame(error)), "the refusal comes from detectCheck's own top check").toBe("detectCheck");
+		}
+		nothingAfter(mid, fromMid, "N-1 detect.sysinfo");
+		// Post-close: a hostile siteKey on detect.sites answers the refusal and
+		// sends nothing either.
+		const post = gatedFetch(legacyRoutes());
+		const shut = authClient.createLegacyAuth(mkLegacyAuth(post));
+		await shut.call("networks.list");
+		const fromPost = post.calls.length;
+		shut.close();
+		await expect(shut.call("detect.sites", { siteKey: "../../attacker" })).rejects.toMatchObject({
+			code: "TRANSPORT_NOT_REGISTERED"
+		});
+		nothingAfter(post, fromPost, "N-1 detect.sites");
+	});
+
+	test("N-2 — the official post-fetch boundary: an info answer that arrives after the shutdown is refused", async () => {
+		const fetch = gatedFetch(officialRoutes());
+		const transport = authClient.createOfficialTransport({
+			fetch,
+			apiKey: "doc-api-key",
+			baseUrl: CONTROLLER,
+			officialBase: OFFICIAL_ROOT,
+			timeoutMs: 5000,
+			userAgent: "vitest"
+		});
+		const gate = fetch.gate((call) => call.pathname === `${OFFICIAL_ROOT}/info`);
+		const pending = transport.call("info");
+		await gate.hit;
+		transport.close();
+		const shutAt = fetch.calls.length;
+		gate.release();
+		// The info answer arrives after the shutdown: the send's post-fetch
+		// boundary refuses before the body is read — pre-guard the call
+		// RESOLVED with the info body (the boundary existed nowhere).
+		await expect(pending).rejects.toMatchObject({ code: "TRANSPORT_NOT_REGISTERED" });
+		nothingAfter(fetch, shutAt, "N-2 official info");
+	});
+
+	test("N-2 — in the poisoned compose the entry is already closed while slothlet.shutdown() is pending", async () => {
+		const fetch = fresh();
+		const before = new Set(CA.asyncContextManager.instances.keys());
+		const evil = Symbol("evil-pin");
+		let raced = null;
+		let stop = false;
+		let handle = null;
+		/**
+		 * The probe taken from INSIDE the pending `slothlet.shutdown()`. In the
+		 * pinned race the registry's shutdown handler is called with the genuine
+		 * token while the stranger's token is the pinned one, so the handler
+		 * throws and slothlet warns — synchronously, inside shutdown's own emit,
+		 * i.e. AFTER the factory's `revoke` (r8 N-2) and BEFORE its `release`.
+		 * The warn spy probes the entry right there: a bogus route never sends
+		 * in any state — an open entry answers VALIDATION_ROUTE, a closed one
+		 * TRANSPORT_NOT_REGISTERED (the entry's closed check runs first) — so
+		 * this is a read of the entry's state at a point where
+		 * `slothlet.shutdown()` is provably pending, not a wire call.
+		 */
+		const probePromises = [];
+		const warnings = [];
+		const spy = vi.spyOn(console, "warn").mockImplementation((...parts) => {
+			const line = parts.map(String).join(" ");
+			warnings.push(line);
+			if (line.includes("WARNING_LIFECYCLE_HANDLER_ERROR") && line.includes("event 'shutdown'") && !stop) {
+				const entry = handle ? transportsFor(handle) : null;
+				probePromises.push(
+					entry
+						? entry.call("bogus.route", { table: "legacy" }).then(
+								() => ({ bound: true, code: "resolved" }),
+								(err) => ({ bound: true, code: err?.code ?? String(err) })
+							)
+						: Promise.resolve({ bound: false })
+				);
+			}
+		});
+		// The M-2 shape: the stranger pins its own token BEFORE the factory's
+		// init, poisoning the compose. The poll only DISCOVERS the store and its
+		// handle (macrotask-yielding setImmediate, like M-2's — never a
+		// microtask loop, which would starve the composition's own I/O); the
+		// probe itself fires from the warn spy above.
+		const poll = () => {
+			if (stop) return;
+			for (const [id, store] of CA.asyncContextManager.instances) {
+				if (before.has(id) || !store?.config?.lifecycle?.init) continue;
+				if (raced === null) {
+					try {
+						store.config.lifecycle.init({ instanceID: "evil" }, evil);
+						raced = "pinned";
+					} catch (error) {
+						raced = `refused: ${error?.message}`;
+					}
+				}
+				handle ??= store.config?.context?.unifi?.handle ?? null;
+			}
+			setImmediate(poll);
+		};
+		setImmediate(poll);
+		let composeError = null;
+		try {
+			await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
+		} catch (error) {
+			composeError = error;
+		} finally {
+			stop = true;
+			spy.mockRestore();
+		}
+		const probes = await Promise.all(probePromises);
+		expect(composeError, "the poisoned compose fails closed").toMatchObject({ code: "CONFIG_LIFECYCLE_RACE" });
+		expect(raced, "the stranger must have pinned first for this test to mean anything").toBe("pinned");
+		expect(fetch.calls, "a probe never sends — nothing rode the wire at all").toHaveLength(0);
+		expect(
+			probes.length,
+			`the shutdown handler's warning must have fired inside the pending shutdown (handle found: ${Boolean(handle)}; shutdown warning seen: ${warnings.some((line) => line.includes("event 'shutdown'"))})`
+		).toBeGreaterThan(0);
+		expect(probes, `while slothlet.shutdown() was pending the entry was bound AND already closed: ${JSON.stringify(probes)}`).toEqual(
+			expect.arrayContaining([expect.objectContaining({ bound: true, code: "TRANSPORT_NOT_REGISTERED" })])
+		);
+		expect(
+			probes.filter((probe) => !probe.bound || probe.code !== "TRANSPORT_NOT_REGISTERED"),
+			`no in-window probe saw anything but the bound-and-closed entry: ${JSON.stringify(probes)}`
+		).toEqual([]);
 	});
 });
 

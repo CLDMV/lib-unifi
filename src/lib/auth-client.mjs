@@ -67,10 +67,13 @@ import { resolveUrl } from "./url.mjs";
  * nothing in the closure can authenticate afterwards; a subsequent login
  * attempt is refused with `shutdownRefusal()`. Both closures also carry a
  * `closed` flag `close()` sets (r7 M-1 the in-flight half, r8 M-1 the
- * mid-dispatch half): `login`, `send`, `call` and `setSession` check it at
- * EVERY await boundary, so a login or 401 re-login already on the wire when
+ * mid-dispatch half, r8 N-1 the detection half): `login`, `send`, `call`,
+ * `setSession` and `detectCheck` check it at EVERY await boundary (and
+ * `detectCheck` right after its fixed path is built — it has no await of its
+ * own before the fetch), so a login or 401 re-login already on the wire when
  * the shutdown lands is refused at the next boundary — no `setSession`
- * refill, no step-2 password POST, no re-login, no retry. And a dispatch
+ * refill, no step-2 password POST, no re-login, no retry, and a detect
+ * dispatch after the shutdown sends nothing. A dispatch
  * whose CALLER code runs the shutdown mid-flight is refused too (r8 M-1):
  * each `send` serializes the request body — and the official query string —
  * into locals FIRST (`JSON.stringify` and `String(v)` are the one place
@@ -622,6 +625,16 @@ export function createLegacyAuth(auth) {
 		const origin = new URL(state.hostUrl ?? auth.baseUrl).origin;
 		const prefix = state.apiPrefix ?? (state.loginType === "legacy" ? LEGACY_PREFIX : UNIFI_OS_PREFIX);
 		const target = new URL(`${origin.replace(/\/+$/, "")}${prefix.replace(/\/+$/, "")}/${fixedPath.replace(/^\/+/, "")}`);
+		// r8 N-1: the shutdown can land mid-dispatch on the way here — the
+		// detection route builds its fixed path with `siteSegment(siteKey)`, and
+		// `String(siteKey)` is caller code inside the dispatch (a hostile siteKey
+		// whose `toString` runs the terminal close). The check fires after the
+		// path is built and before anything is sent — the same boundary `send`
+		// has — so a detect dispatch after the shutdown sends nothing at all,
+		// not even uncredentialed (a post-close dispatch answers the refusal
+		// here too; `detectCheck` catches everything below, so the refusal must
+		// be thrown OUTSIDE the try, before the fetch).
+		if (closed) throw shutdownRefusal();
 		try {
 			const res = await auth.fetch(target.toString(), {
 				headers: {
