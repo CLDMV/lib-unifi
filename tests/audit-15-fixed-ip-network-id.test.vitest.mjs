@@ -58,6 +58,7 @@ describe("clients.fixed.ip.set: network_id on the legacy write (#15)", () => {
 		const { unifi, fetch } = await open([recordRoute(true), putRoute({ withNetworkId: true })]);
 		const result = await unifi.clients.fixed.ip.set(MAC, "192.0.2.71");
 		expect(result).toMatchObject({ ok: true, mac: MAC, ip: "192.0.2.71", id: RECORD_ID, payloadForm: "with-network-id" });
+		expect(result).not.toHaveProperty("rejected");
 		expect(putCalls(fetch)).toHaveLength(1);
 		expect(bodyOf(putCalls(fetch)[0])).toEqual(NEW_PAYLOAD);
 		await unifi.slothlet.shutdown();
@@ -73,9 +74,9 @@ describe("clients.fixed.ip.set: network_id on the legacy write (#15)", () => {
 	});
 
 	test.each([
-		["an error status", REJECT_400],
-		["a 2xx meta.rc error", REJECT_RC]
-	])("network_id rejected by %s: one retry with the old payload, and the result says so", async (_name, rejection) => {
+		["an error status", REJECT_400, { status: 400, controllerCode: "api.err.InvalidPayload" }],
+		["a 2xx meta.rc error", REJECT_RC, { status: 200, controllerCode: "api.err.NetworkMismatch" }]
+	])("network_id rejected by %s: one retry with the old payload, and the result says so", async (_name, rejection, rejected) => {
 		const { unifi, fetch } = await open([
 			recordRoute(true),
 			putRoute({ withNetworkId: true, ...rejection }),
@@ -83,6 +84,9 @@ describe("clients.fixed.ip.set: network_id on the legacy write (#15)", () => {
 		]);
 		const result = await unifi.clients.fixed.ip.set(MAC, "192.0.2.71");
 		expect(result).toMatchObject({ ok: true, id: RECORD_ID, payloadForm: "without-network-id" });
+		// The rejected first attempt rides along as data, so the fallback is visible in the result.
+		expect(result.rejected).toMatchObject({ form: "with-network-id", code: "API_ERROR", ...rejected });
+		expect(JSON.stringify(result.rejected)).not.toContain(NETWORK_ID);
 		const puts = putCalls(fetch);
 		expect(puts).toHaveLength(2);
 		expect(bodyOf(puts[0])).toEqual(NEW_PAYLOAD);

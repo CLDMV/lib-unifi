@@ -34,7 +34,9 @@ import { resolveClientId, resolveClientNetworkId, isIpv4, normalizeMac } from ".
  *
  * When the controller rejects the `"with-network-id"` write (an error status, or a 2xx `meta.rc`
  * error, both an ApiError), the write is retried ONCE with the old payload; the result's
- * `payloadForm` says which form the controller accepted, so the fallback is never silent. When both
+ * `payloadForm` says which form the controller accepted, and `rejected` (present only after a
+ * fallback) carries the first attempt's rejection as `{ form, code, status, controllerCode, message }`,
+ * so the fallback is never silent. When both
  * attempts are rejected it throws a FixedIpWriteError naming both. A transport error (the request
  * failed or timed out, or the answer was unreadable) is never retried, on either attempt: the write
  * state is unknown, so it is rethrown as it is.
@@ -46,7 +48,8 @@ import { resolveClientId, resolveClientNetworkId, isIpv4, normalizeMac } from ".
  * @param {string} mac the client's MAC address
  * @param {string} ip the IPv4 address to fix
  * @param {{ dryRun?: boolean }} [options]
- * @returns {Promise<object>} `{ ok: true, mac, ip, id, payloadForm, response }`, or the dry-run
+ * @returns {Promise<object>} `{ ok: true, mac, ip, id, payloadForm, response }` (plus `rejected`
+ *   when the write fell back: the `"with-network-id"` attempt's rejection as data), or the dry-run
  *   `{ dryRun: true, capability, request, mac, ip, id, payloadForm }`; `payloadForm` is
  *   `"with-network-id"` or `"without-network-id"` (the form that succeeded; on a dry run, the form
  *   it would send first)
@@ -130,7 +133,16 @@ export default async function set(mac, ip, options = {}) {
 			cause: error
 		});
 	}
-	return { ok: true, mac: normalizedMac, ip, id: clientId, payloadForm: PLAIN, response };
+	// The rejected first attempt rides along as data, so the fallback is visible in the result.
+	return {
+		ok: true,
+		mac: normalizedMac,
+		ip,
+		id: clientId,
+		payloadForm: PLAIN,
+		rejected: attemptOf(WITH_NETWORK_ID, first.error),
+		response
+	};
 }
 
 const WITH_NETWORK_ID = "with-network-id";
