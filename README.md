@@ -42,12 +42,33 @@ if (await userConfirms(baseUrl)) {
 }
 ```
 
-- **Do not use `capabilities()` to confirm the guess.** It is the credentialed probe: with an API key its first request is `GET /info` with the key, and with a legacy account its first step is the login POST with the password. A wrong guess (an ISP router, another device on the LAN) would receive them. Controllers mostly serve self-signed certificates, so a caller's `fetch` often does not verify the host either. Confirm the address with the user, or out of band, before any credential goes to it, or hand `createUnifi` a `fetch` that pins the controller's SPKI. A credential-free confirmation is planned in [#17](https://github.com/CLDMV/lib-unifi/issues/17); until it lands there is none.
+- **Do not use `capabilities()` to confirm the guess.** It is the credentialed probe: with an API key its first request is `GET /info` with the key, and with a legacy account its first step is the login POST with the password. A wrong guess (an ISP router, another device on the LAN) would receive them. Controllers mostly serve self-signed certificates, so a caller's `fetch` often does not verify the host either. Confirm the address with the user, or out of band, before any credential goes to it, or hand `createUnifi` a `fetch` that pins the controller's SPKI. For a check that sends no credential at all, use `identifyController` (next section).
 - `source: "gateway"` (the default) uses the host's default IPv4 gateway. `source: "interface"` uses the `.1` of the first non-internal IPv4 interface ("first" is the order `os.networkInterfaces()` reports). Loopback, link-local (`169.254/16`), multicast and broadcast addresses are never returned, from either variant.
 - `.1` is the first three octets plus 1, whatever the netmask: it is a /24 convention, not computed from the network. A host that is itself `x.y.z.1` gets its own address back.
 - `port` defaults to 443 and takes an integer from 1 to 65535; the port is left out of `baseUrl` when it is 443.
 - Failure is a typed `DetectError` (`DETECT_NO_GATEWAY`, `DETECT_GATEWAY_INVALID`, `DETECT_NO_INTERFACE`, `DETECT_READ_FAILED`, `DETECT_UNSUPPORTED_PLATFORM`), and a bad option is a `ValidationError` (`DETECT_PORT_INVALID`, `DETECT_SOURCE_INVALID`, `DETECT_READER_INVALID`). It never falls back to a loopback address, never exits the process and never logs.
 - The built-in gateway reader reads Linux's `/proc/net/route`, in the host's byte order. On any other platform pass your own reader: `detectController({ gateway: async () => "192.0.2.1" })`. `networkInterfaces` is injectable the same way (the `os.networkInterfaces()` shape), which is also how the tests run without touching the real host.
+
+## Confirming an address before any credential goes to it
+
+`identifyController` is the credential-free check: it tells you whether an address looks like a UniFi controller, and which kind, without sending a cookie, an API key, a password or a CSRF token. Like `detectController` it is a named export of the entry, not an api leaf, because it runs before `createUnifi`.
+
+```js
+import { createUnifi, detectController, identifyController } from "@cldmv/lib-unifi";
+const { baseUrl } = await detectController();
+const found = await identifyController({ baseUrl, fetch: pinnedFetch, timeoutMs: 5000 });
+// { kind: "unifi-os", evidence: [{ signal: "root-ok", path: "/", status: 200, matched: true, verified: true }, ...], unverified: ["proxy-network-api"] }
+if (found.kind === "unifi-os" || found.kind === "standalone") {
+	const unifi = await createUnifi({ baseUrl, fetch: pinnedFetch, credentials });
+}
+```
+
+- `kind` is `"unifi-os"` (a UniFi OS console), `"standalone"` (a standalone Network application), `"not-unifi"` (the address answered over HTTP and nothing looked like UniFi) or `"unknown"` (the answers were inconclusive: the address was unreachable or timed out, a server error, a 401/403 on the console paths, or a redirect to `/manage` that `/status` did not confirm). A network failure is `kind: "unknown"`, not a throw. `"not-unifi"` is a judgement from absence, so treat it as "do not send credentials here" rather than proof. A console whose proxy answers `/proxy/network/api` and `/proxy/protect/api` with a login wall (401/403) reads as `unknown`, and that is expected: only the console's own 404 for an unknown path matches.
+- **A matching `kind` only shows that the address looks like UniFi, not that it is your controller.** Every signal is public, so any host can answer like one. Only a `fetch` that pins the controller's SPKI, or the user's own confirmation of the address, proves which host it is.
+- Every request is a `GET` with `redirect: "manual"`, a timeout (`timeoutMs`, default 10000) and no credential. Each body is read through a 64 KiB limit, and both the wait for the response and every body read are tied to the timeout, so a host that never answers, or sends headers and then stalls or trickles, ends as `unknown` even when your `fetch` does not honour the signal. Releasing a body is never waited for. A response object that has no body stream (a fetch-like that only offers `text()`) is read through `text()` and cut to 64 KiB after it has been loaded whole, so the limit does not cap what such a fetch buffers. A response flagged `redirected`, or an opaque redirect, means the `fetch` followed a redirect anyway: that answer is `unknown` (`error: "Redirected"`). At most three requests are made, in this order: `GET /`, then either `GET /proxy/network/api` and `GET /proxy/protect/api` (a 200 root without the `/manage/` base href) or `GET /status` (any other root answer). A standalone starting page that names `/manage/` ends the check after one request.
+- `evidence` lists each request in order as `{ signal, path, status, matched, verified }` (plus `error`, the failure class, when no answer came). No body or header value is returned.
+- **Verified and unverified signals.** `root-ok`, `root-manage-page`, `root-redirect-manage` and `status-meta` follow community clients (Kane610/aiounifi, unpoller/unifi, Art-of-WiFi/UniFi-API-client). The console's `Cannot GET /api` answer on `/proxy/network/api` and `/proxy/protect/api` is taken from unifi-cli's own detection only (it matches a 404 whose body is exactly `Cannot GET /api`, or Express's error page holding it in a `<pre>`; a 200, or a page that only mentions the text, does not match): no community client or Ubiquiti document states it, so those signals carry `verified: false` and are listed in `unverified`. A `"unifi-os"` result always rests on one of them. A 200 on those paths does not match, because any catch-all site answers 200.
+- A caller that pins the controller's SPKI passes that same `fetch` here, so a wrong host is refused before it can answer. Bad input (`baseUrl` missing, with a path, query, userinfo or plain http; `fetch` missing) is a `ConfigError` thrown before anything is sent. Any other option, such as a `credentials` object copied from a `createUnifi` config, is ignored and never sent.
 
 ## Device classification and naming rules
 
@@ -105,7 +126,7 @@ Requests time out: `timeoutMs` (default 10 s) bounds every read and write, `logi
 Node.js `>=24.15.0` at runtime (`engines`) and for the dev toolchain (`devEngines`) — the same floor the CJS shim's `require(esm)` entry needs. From CommonJS:
 
 ```js
-const { createUnifi, detectController } = require("@cldmv/lib-unifi"); // the entry has two exports, so require() gives the namespace (`.default` is createUnifi)
+const { createUnifi, detectController, identifyController } = require("@cldmv/lib-unifi"); // the entry has three exports, so require() gives the namespace (`.default` is createUnifi)
 ```
 
 ## In a checkout
