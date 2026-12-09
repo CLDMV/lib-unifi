@@ -28,9 +28,10 @@ import { ValidationError } from "../../../lib/errors.mjs";
  * @param {string} id the row id (`list()` rows carry it)
  * @param {object|object[]} data the change, in the legacy controller's own field names
  * @param {{ dryRun?: boolean }} [options]
- * @returns {Promise<object>} `{ ok, capability: "legacy", response }`, or the dry-run
+ * @returns {Promise<object>} `{ ok: true, capability: "legacy", response }`, or the dry-run
  *   description `{ dryRun: true, capability: "legacy", request: { method, url, body } }`
- * @throws {ValidationError} on a bad argument, or a row whose `_id` differs from `id`
+ * @throws {ValidationError} on a bad argument, or (where the path carries `{id}`, i.e. not on
+ *   `unifi_os_v2`) a row whose `_id` differs from `id`
  * @throws {CapabilityError} when the legacy path is unavailable
  */
 export default async function run(id, data, options = {}) {
@@ -42,7 +43,9 @@ export default async function run(id, data, options = {}) {
 	}
 	const caps = await requireLegacy("radius.users");
 	const body = radiusUserBody(data, caps.endpointVersion);
-	for (const row of Array.isArray(body) ? body : [body]) {
+	// Only where the path carries {id}: the unifi_os_v2 batch_update path does not, so a
+	// multi-row batch with distinct _ids goes out as given.
+	for (const row of caps.endpointVersion === "unifi_os_v2" ? [] : Array.isArray(body) ? body : [body]) {
 		if (row._id !== undefined && row._id !== id) {
 			throw new ValidationError(
 				"VALIDATION_BODY",
