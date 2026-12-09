@@ -25,8 +25,9 @@ import { BatchError } from "../../../lib/errors.mjs";
  * there). The standalone `legacy` surface's `rest/account` takes ONE object per
  * request, so a batch there is sent as one single-object POST per row, in order:
  * the answer lists a result per row, a failure partway throws a `BatchError`
- * naming the rows created before it and the row that failed (the rest are not
- * sent), and a dry run answers every request it would send and sends nothing.
+ * naming the rows created before it (`{ index, name, _id }`, no raw answers) and
+ * the row that failed (the rest are not sent; when its `cause` is a
+ * `TransportError` the failed row's state is unknown, so re-list before retrying), and a dry run answers every request it would send and sends nothing.
  * Legacy-only. Note: the RADIUS user's password is part of the change being
  * made, so a dry-run answer carries it — it is payload data, not a library
  * credential.
@@ -57,12 +58,18 @@ export default async function run(data, options = {}) {
 	for (let index = 0; index < bodies.length; index++) {
 		try {
 			const sent = await legacyWrite("radius.users.create", { data: bodies[index] }, { dryRun: false });
-			results.push({ index, name: bodies[index].name ?? null, response: sent.response });
+			results.push({ index, name: bodies[index].name ?? null, _id: sent.response?.data?.[0]?._id ?? null, response: sent.response });
 		} catch (err) {
 			if (index === 0) throw err;
 			throw new BatchError(
 				`RADIUS create stopped at row ${index + 1} of ${bodies.length} (${err?.message ?? err}); created before it: ${results.map((entry) => entry.name ?? `#${entry.index + 1}`).join(", ")}`,
-				{ created: results, failedIndex: index, total: bodies.length, cause: err }
+				{
+					// No raw answers on the error: a created row's answer echoes its x_password.
+					created: results.map(({ index: at, name, _id }) => ({ index: at, name, _id })),
+					failedIndex: index,
+					total: bodies.length,
+					cause: err
+				}
 			);
 		}
 	}

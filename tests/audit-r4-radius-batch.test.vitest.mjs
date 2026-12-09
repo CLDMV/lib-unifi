@@ -67,13 +67,16 @@ describe("radius.users.create on the standalone legacy surface sends one POST pe
 		const fetch = mockFetch([failing, ...legacyRoutes(STANDALONE)]);
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
 		await unifi.capabilities();
-		await expect(unifi.radius.users.create(ROWS)).rejects.toMatchObject({
+		const err = await unifi.radius.users.create(ROWS).catch((caught) => caught);
+		expect(err).toMatchObject({
 			code: "BATCH_PARTIAL",
 			failedIndex: 1,
 			total: 3,
-			created: [expect.objectContaining({ index: 0, name: "device-auth-1" })],
+			// Index, name and the controller's _id only: the created-row answers echo x_password.
+			created: [{ index: 0, name: "device-auth-1", _id: "r1a2b3c4d5e6f7a8b9c0d1e2" }],
 			cause: expect.objectContaining({ code: "API_ERROR", status: 400 })
 		});
+		expect(JSON.stringify(err)).not.toContain("doc-radius-pass-");
 		expect(accountPosts(fetch).map((call) => JSON.parse(call.body).name)).toEqual(["device-auth-1", "device-auth-2"]);
 		await unifi.slothlet.shutdown();
 	});
@@ -88,6 +91,7 @@ describe("radius.users.create on the standalone legacy surface sends one POST pe
 		const fetch = mockFetch([failing, ...legacyRoutes(STANDALONE)]);
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
 		await expect(unifi.radius.users.create(ROWS)).rejects.toMatchObject({ code: "API_ERROR" });
+		expect(accountPosts(fetch)).toHaveLength(1);
 		await unifi.slothlet.shutdown();
 	});
 

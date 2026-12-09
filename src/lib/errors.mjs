@@ -80,8 +80,10 @@ export class ValidationError extends UnifiError {}
 
 /**
  * A multi-request batch stopped partway: some rows were sent and accepted, one failed, and the
- * rest were not sent. `created` lists the accepted rows (`{ index, name, response }`),
- * `failedIndex` the row that failed (its error is the `cause`), `total` the batch size.
+ * rest were not sent. `created` lists the accepted rows as `{ index, name, _id }` (never the
+ * controller's answers, which can echo secrets such as `x_password`), `failedIndex` the row that
+ * failed (its error is the `cause`), `total` the batch size. When `cause` is a `TransportError`
+ * the failed row's state is unknown (the controller may have accepted it): re-list before retrying.
  */
 export class BatchError extends UnifiError {
 	/**
