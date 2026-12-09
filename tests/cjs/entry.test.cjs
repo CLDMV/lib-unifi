@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:56:07-08:00 (1795870567)
+ *	@Last modified time: 2026-12-09T13:31:17-08:00 (1796851877)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -118,7 +118,8 @@ const required = [
 	"api/wlans/get.mjs",
 	"api/wlans/list.mjs",
 	"api/wlans/update.mjs",
-	"lib/registry.mjs"
+	"lib/registry.mjs",
+	"lib/detect.mjs"
 ];
 for (const file of required) {
 	const p = path.join(dist, file);
@@ -129,10 +130,14 @@ assert.ok(
 	"dist/api/ must keep the directory namespaces"
 );
 
-// The shim returns the factory itself: the ESM namespace carries exactly one
-// distinct value (createUnifi, default and named).
-const createUnifi = require(path.join(dist, "index.cjs"));
-assert.strictEqual(typeof createUnifi, "function", "require(dist) must yield the createUnifi factory");
+// The ESM namespace carries two distinct values (createUnifi, default and named,
+// and detectController), so the shim returns the namespace object: both are
+// reached by name, and `default` is the factory.
+const lib = require(path.join(dist, "index.cjs"));
+const { createUnifi, detectController } = lib;
+assert.strictEqual(typeof createUnifi, "function", "require(dist).createUnifi must be the factory");
+assert.strictEqual(lib.default, createUnifi, "require(dist).default must be the factory");
+assert.strictEqual(typeof detectController, "function", "require(dist).detectController must be exported");
 
 const CONTROLLER = "https://192.0.2.1";
 let called = 0;
@@ -169,6 +174,9 @@ const fetch = async (url, _) => {
 	assert.deepStrictEqual(networks, []);
 	assert.ok(called >= 5, `expected the official reads to go through the injected fetch, got ${called} calls`);
 	await unifi.slothlet.shutdown();
+	// The detection helper through the built package, with a stubbed reader (nothing reads the host).
+	const found = await detectController({ gateway: async () => "192.0.2.1" });
+	assert.deepStrictEqual(found, { baseUrl: "https://192.0.2.1", source: "gateway" });
 	console.log("test:cjs: dist/ composes and serves the api");
 })().catch((err) => {
 	console.error(err);

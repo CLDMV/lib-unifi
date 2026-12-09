@@ -6,8 +6,8 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-11-28T03:44:11-08:00 (1795866251)
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-09T13:31:15-08:00 (1796851875)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -79,6 +79,15 @@ export class CapabilityError extends UnifiError {
 export class ValidationError extends UnifiError {}
 
 /**
+ * Controller address detection (`detectController`) found nothing usable on this host: no default
+ * gateway, no qualifying interface, a gateway that is not a plain IPv4 address, a reader that failed
+ * (the reader's own error is the `cause`) or a platform with no built-in gateway reader. Codes:
+ * DETECT_NO_GATEWAY, DETECT_GATEWAY_INVALID, DETECT_NO_INTERFACE, DETECT_READ_FAILED,
+ * DETECT_UNSUPPORTED_PLATFORM. Bad options (port, source, reader) are a `ValidationError` instead.
+ */
+export class DetectError extends UnifiError {}
+
+/**
  * A multi-request batch stopped partway: some rows were sent and accepted, one failed, and the
  * rest were not sent. `created` lists the accepted rows as `{ index, name, _id }` (never the
  * controller's answers, which can echo secrets such as `x_password`), `failedIndex` the row that
@@ -125,7 +134,8 @@ const UNIFI_ERROR_NAMES = new Set([
 	"CapabilityError",
 	"ValidationError",
 	"BatchError",
-	"FixedIpWriteError"
+	"FixedIpWriteError",
+	"DetectError"
 ]);
 
 /**
