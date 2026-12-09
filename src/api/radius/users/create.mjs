@@ -28,7 +28,7 @@ import { radiusUserBody } from "../../../lib/normalize/radius.mjs";
  *
  * @param {object|object[]} data the change, in the legacy controller's own field names
  * @param {{ dryRun?: boolean }} [options]
- * @returns {Promise<object>} `{ ok, capability: "legacy", response }`, or the dry-run
+ * @returns {Promise<object>} `{ ok: true, capability: "legacy", response }`, or the dry-run
  *   description `{ dryRun: true, capability: "legacy", request: { method, url, body } }`
  * @throws {ValidationError} on no rows, a row that is not an object, or (pre-v2) more than one row
  * @throws {CapabilityError} when the legacy path is unavailable

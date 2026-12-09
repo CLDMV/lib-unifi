@@ -34,7 +34,7 @@ import { resolveClientId, isIpv4, normalizeMac } from "../../../../lib/normalize
  * @param {string} mac the client's MAC address
  * @param {string} ip the IPv4 address to fix
  * @param {{ dryRun?: boolean }} [options]
- * @returns {Promise<object>} `{ ok, mac, ip, id }`, or the dry-run request
+ * @returns {Promise<object>} `{ ok: true, mac, ip, id }`, or the dry-run request
  *   description
  * @throws {CapabilityError} when the legacy path is unavailable
  * @throws {ValidationError} on a bad MAC or IP

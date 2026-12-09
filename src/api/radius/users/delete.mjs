@@ -21,7 +21,7 @@ import { legacyWrite } from "../../../lib/crud.mjs";
  *
  * @param {string} id the row id (`list()` rows carry it)
  * @param {{ dryRun?: boolean }} [options]
- * @returns {Promise<object>} `{ ok, capability: "legacy", response }`, or the dry-run
+ * @returns {Promise<object>} `{ ok: true, capability: "legacy", response }`, or the dry-run
  *   description `{ dryRun: true, capability: "legacy", request: { method, url, body } }`
  * @throws {ValidationError} on a bad argument
  * @throws {CapabilityError} when the legacy path is unavailable

@@ -33,7 +33,7 @@ import { officialForwardPolicyBody, legacyForwardBody, isDomainName, isIpLiteral
  *
  * @param {{ domain: string, target: string, enabled?: boolean }} forward
  * @param {{ dryRun?: boolean }} [options]
- * @returns {Promise<object>} `{ ok, capability, domain, target, id, created }`,
+ * @returns {Promise<object>} `{ ok: true, capability, domain, target, id, created }`,
  *   or the dry-run request description
  * @throws {CapabilityError} when the probed `dns.forward` capability is "none"
  * @throws {ValidationError} on a bad domain or target
