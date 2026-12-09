@@ -552,7 +552,7 @@ export function createLegacyAuth(auth) {
 		}
 		// The v2 API reports some failures as a 2xx body carrying an errorCode
 		// (the Art-of-WiFi client treats a /v2/api/ body with errorCode as a failure).
-		if (requestUrl.includes("/v2/api/") && body && typeof body === "object" && !Array.isArray(body) && body.errorCode) {
+		if (requestUrl.includes("/v2/api/") && body && typeof body === "object" && !Array.isArray(body) && body.errorCode != null) {
 			throw new ApiError(
 				res.status,
 				String(body.errorCode),
