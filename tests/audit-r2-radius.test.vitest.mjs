@@ -50,8 +50,8 @@ describe("radius.users.create validates its rows", () => {
 });
 
 describe("radius.users.update checks the row _id against the id argument", () => {
-	test("a row whose _id differs is refused before anything is sent", async () => {
-		const fetch = mockFetch(legacyRoutes());
+	test("a row whose _id differs is refused before anything is sent (unifi_os_v1, where the path carries {id})", async () => {
+		const fetch = mockFetch(legacyRoutes({ sysinfo: "sysinfo-7.3" }));
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
 		await unifi.capabilities();
 		const before = fetch.calls.length;
