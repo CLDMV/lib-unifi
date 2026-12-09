@@ -85,8 +85,8 @@ export default async function update(id, patch = {}, options = {}) {
 		if (dryRun) {
 			return response;
 		}
-		const ok = response?.meta?.rc === "ok";
-		return { ok, capability: "legacy", id, changed, response };
+		// A failed write threw in the transport, so a returned one succeeded.
+		return { ok: true, capability: "legacy", id, changed, response };
 	}
 	throw new CapabilityError(
 		"CAPABILITY_UNAVAILABLE",

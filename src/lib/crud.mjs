@@ -271,13 +271,14 @@ export async function legacyRead(leafName, vars = {}) {
  * @param {{ id?: string, data?: object|any[]|null, siteKey?: string, relogin?: boolean }} [vars]
  * @param {{ dryRun?: boolean }} [options]
  * @returns {Promise<object|any>} the dry-run plan, or
- *   `{ ok, capability: "legacy", response }` (`ok` reads the legacy `meta.rc`)
+ *   `{ ok: true, capability: "legacy", response }` — a write that returns
+ *   succeeded: a non-2xx answer, or a 2xx whose `meta.rc` is `"error"`, throws
+ *   an ApiError instead, so `ok` is always true on a returned write
  */
 export async function legacyWrite(leafName, vars = {}, options = {}) {
 	await requireLegacy(leafName.split(".").slice(0, -1).join(".") || leafName);
 	const dryRun = options?.dryRun === true;
 	const response = await transports().call(leafName, { ...vars, table: "legacy", dryRun });
 	if (dryRun) return response;
-	const ok = response?.meta?.rc ? response.meta.rc === "ok" : true;
-	return { ok, capability: "legacy", response };
+	return { ok: true, capability: "legacy", response };
 }

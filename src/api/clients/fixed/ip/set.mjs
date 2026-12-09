@@ -25,8 +25,8 @@ import { resolveClientId, isIpv4, normalizeMac } from "../../../../lib/normalize
  * The write is a legacy-API capability: it PUTs `{ fixed_ip, use_fixedip:
  * true }` to `api/s/{site}/rest/user/{id}` (unifi-cli's `client_update` row),
  * after resolving the MAC to the controller's `_id` — the `rest/user` record
- * id first, then the `stat/sta` row id. The `{ meta: { rc } }` response is
- * normalized to `{ ok }`.
+ * id first, then the `stat/sta` row's `user_id` (its `_id` when it has none). A failed write (non-2xx, or a 2xx
+ * `meta.rc: "error"`) throws an ApiError; a returned write answers `{ ok: true }`.
  *
  * Every write takes `{ dryRun: true }` and answers the change it would make;
  * dry-run answers never carry credentials.
@@ -87,7 +87,8 @@ export default async function set(mac, ip, options = {}) {
 
 	const response = plan;
 	return {
-		ok: response?.meta?.rc === "ok",
+		// A failed write threw in the transport, so a returned one succeeded.
+		ok: true,
 		mac: normalizedMac,
 		ip,
 		id: clientId,

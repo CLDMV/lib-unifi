@@ -42,12 +42,17 @@ export class AuthError extends UnifiError {
 	}
 }
 
-/** A controller answered with a non-2xx status or an unusable body. */
+/**
+ * A controller answered with a non-2xx status or an unusable body. Two legacy
+ * failures arrive inside a 2xx answer — a `meta.rc: "error"` envelope, and a
+ * `/v2/api/` body carrying an `errorCode` — so `status` can be a 2xx value:
+ * branch on the error's `code`/`controllerCode`, not on `status >= 400`.
+ */
 export class ApiError extends UnifiError {
 	/**
 	 * @param {number|null} status HTTP status, null when the request never got one
 	 * @param {string|null} controllerCode the controller's own error code
-	 *   (Integration API `code`, legacy `meta.msg`, or null)
+	 *   (Integration API `code`, legacy `meta.msg`, a v2 `errorCode`, or null)
 	 */
 	constructor(status, controllerCode, message, options = {}) {
 		super("API_ERROR", message, options);

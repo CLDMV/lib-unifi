@@ -93,8 +93,7 @@ export default async function set(forward, options = {}) {
 	if (dryRun) {
 		return { ...response, existing: existing?._id ?? null };
 	}
-	// The transport already threw on a non-2xx status, so only an explicit
-	// `meta.rc` error in the envelope marks the write failed.
-	const ok = response?.meta?.rc ? response.meta.rc === "ok" : true;
-	return { ok, capability: "legacy", domain, target, id: existing?._id ?? response?._id ?? null, created: !existing, response };
+	// The transport threw on any failure (non-2xx, or a 2xx meta.rc error), so a
+	// returned write succeeded.
+	return { ok: true, capability: "legacy", domain, target, id: existing?._id ?? response?._id ?? null, created: !existing, response };
 }
