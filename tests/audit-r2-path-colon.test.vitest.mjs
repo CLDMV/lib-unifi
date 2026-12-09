@@ -33,9 +33,7 @@ describe("path ids keep ':' unencoded", () => {
 
 	test("traversal is still refused", () => {
 		expect(() => resolveEndpoint("network", "legacy", "client_detail", { site: "default", id: ".." })).toThrow(/refuses/);
-		expect(resolveEndpoint("network", "legacy", "client_detail", { site: "default", id: "..:/x" })).toBe(
-			"api/s/default/stat/user/..:%2Fx"
-		);
+		expect(resolveEndpoint("network", "legacy", "client_detail", { site: "default", id: "..:/x" })).toBe("api/s/default/stat/user/..:%2Fx");
 	});
 
 	test("clients.get sends the MAC with raw colons", async () => {

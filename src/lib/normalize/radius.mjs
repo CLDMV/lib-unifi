@@ -34,7 +34,10 @@ import { ValidationError } from "../errors.mjs";
 export function radiusUserBody(data, endpointVersion) {
 	const rows = Array.isArray(data) ? data : [data];
 	if (rows.length === 0 || rows.some((row) => row === null || typeof row !== "object" || Array.isArray(row))) {
-		throw new ValidationError("VALIDATION_BODY", "RADIUS users are one row object or a non-empty array of row objects, in the controller's own field names");
+		throw new ValidationError(
+			"VALIDATION_BODY",
+			"RADIUS users are one row object or a non-empty array of row objects, in the controller's own field names"
+		);
 	}
 	if (endpointVersion === "unifi_os_v2") return rows;
 	if (rows.length !== 1) {

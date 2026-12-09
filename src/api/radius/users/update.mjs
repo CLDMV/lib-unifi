@@ -43,7 +43,10 @@ export default async function run(id, data, options = {}) {
 	const body = radiusUserBody(data, caps.endpointVersion);
 	for (const row of Array.isArray(body) ? body : [body]) {
 		if (row._id !== undefined && row._id !== id) {
-			throw new ValidationError("VALIDATION_BODY", `a row's _id (${JSON.stringify(row._id)}) differs from the id argument (${JSON.stringify(id)})`);
+			throw new ValidationError(
+				"VALIDATION_BODY",
+				`a row's _id (${JSON.stringify(row._id)}) differs from the id argument (${JSON.stringify(id)})`
+			);
 		}
 	}
 	return legacyWrite("radius.users.update", { id, data: body }, options);

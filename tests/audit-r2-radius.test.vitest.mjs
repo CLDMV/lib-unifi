@@ -53,9 +53,11 @@ describe("radius.users.update checks the row _id against the id argument", () =>
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
 		await unifi.capabilities();
 		const before = fetch.calls.length;
-		await expect(unifi.radius.users.update("r1a2b3c4d5e6f7a8b9c0d1e2", [{ ...ROW, _id: "r9999999999999999999999" }])).rejects.toMatchObject({
-			code: "VALIDATION_BODY"
-		});
+		await expect(unifi.radius.users.update("r1a2b3c4d5e6f7a8b9c0d1e2", [{ ...ROW, _id: "r9999999999999999999999" }])).rejects.toMatchObject(
+			{
+				code: "VALIDATION_BODY"
+			}
+		);
 		expect(fetch.calls.length).toBe(before);
 		await unifi.slothlet.shutdown();
 	});

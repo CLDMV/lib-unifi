@@ -54,7 +54,10 @@ export default async function update(id, patch = {}, options = {}) {
 	}
 	if (Array.isArray(dns)) {
 		if (dns.length > 4) {
-			throw new ValidationError("VALIDATION_DNS_LIST", `patch.dns takes at most 4 servers (the controller has four DHCP DNS slots), got ${dns.length}`);
+			throw new ValidationError(
+				"VALIDATION_DNS_LIST",
+				`patch.dns takes at most 4 servers (the controller has four DHCP DNS slots), got ${dns.length}`
+			);
 		}
 		for (const server of dns) {
 			if (typeof server !== "string" || !isIpv4(server)) {
