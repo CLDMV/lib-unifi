@@ -536,6 +536,20 @@ export function createLegacyAuth(auth) {
 				url: requestUrl
 			});
 		}
+		// A 2xx answer whose envelope says `meta.rc: "error"` is still a failure
+		// (the controller reports some rejected writes and reads this way).
+		if (body?.meta?.rc === "error") {
+			const message = body.meta.msg ?? "meta.rc error";
+			throw new ApiError(
+				res.status,
+				body.meta.msg ?? null,
+				`${plan.method} ${requestUrl} answered ${res.status} with meta.rc error: ${message}`,
+				{
+					method: plan.method,
+					url: requestUrl
+				}
+			);
+		}
 		return body;
 	}
 
