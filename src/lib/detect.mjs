@@ -29,8 +29,8 @@
  * `.1` address of the first non-internal IPv4 interface (`source: "interface"`).
  * Both are guesses: the gateway may be an ISP router, and `.1` assumes a /24.
  * `.1` is also the host's own address when the host is itself x.y.z.1. The caller must confirm
- * the answer out of band before any credential goes to it: `capabilities()` is not a safe
- * confirmation, it sends the API key or the login first (a credential-free probe is lib-unifi#17).
+ * the answer before any credential goes to it (`identifyController` checks without one): `capabilities()` is not a safe
+ * confirmation, it sends the API key or the login first.
  *
  * The OS readers are injectable (`options.gateway`, `options.networkInterfaces`)
  * so tests never read the real host. The default gateway reader is built in and
@@ -178,7 +178,7 @@ function firstInterfaceGateway(table) {
  * Guesses the controller's address on the local network. Opt-in and pure of
  * side effects beyond reading the host's routing table or interface list: it
  * sends no request and `createUnifi` never calls it. The answer is a guess: confirm it out of
- * band before any credential goes to it (`capabilities()` sends credentials; see lib-unifi#17).
+ * band before any credential goes to it (`capabilities()` sends credentials; `identifyController` does not).
  *
  * @param {{
  *   source?: "gateway" | "interface",

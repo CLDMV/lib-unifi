@@ -1,0 +1,391 @@
+/**
+ *
+ *	@Project: @cldmv/lib-unifi
+ *	@Filename: src/lib/identify.mjs
+ *	@Date: 2026-12-09T13:56:12-08:00 (1796853372)
+ *	@Author: Shinrai <CLDMV>
+ *	@Email: <git+npm@cldmv.net>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-09T13:56:47-08:00 (1796853407)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview A credential-free check that an address looks like a UniFi controller, and which
+ * kind. It runs before `createUnifi` (which sends the API key or the login on its first request),
+ * so a caller can confirm a guess from `detectController`, or an address a user typed, before any
+ * credential goes to it. Like `detectController` it is a named export of the entry, not an api leaf.
+ *
+ * Every request is a bare `GET` with `redirect: "manual"`, a timeout and no credential: no cookie,
+ * no `X-API-KEY`, no `Authorization`, no CSRF token. Response bodies are read through a size limit,
+ * and the wait for the response and each body read are tied to the timeout. The fetch is injected; the library opens no sockets itself.
+ *
+ * Request order, fewest requests first:
+ *
+ * 1. `GET /`. A UniFi OS console answers 200 with its single-page app; a standalone Network
+ *    application answers a redirect to `/manage` (and, while it starts, a 200 status page whose
+ *    `<base href="/manage/">` names it). A 200 with that base href ends the check: standalone.
+ * 2. A 200 root without it could be anything (an ISP router answers 200 too), so the console's own
+ *    proxy paths decide: `GET /proxy/network/api`, then `GET /proxy/protect/api` only if the first
+ *    did not match. A 404 whose body is `Cannot GET /api` (or Express's error page holding it in a
+ *    `<pre>`) is a match: unifi-os.
+ * 3. Any other root answer (a redirect, a 404, a 4xx) gets `GET /status`, the status document a
+ *    standalone Network application serves without a login: `{ "meta": { "up": ... } }`.
+ *
+ * Signals and sources. The root and `/status` signals are what community clients rely on:
+ * Kane610/aiounifi `connectivity.py` (`check_unifi_os`, `STANDALONE_PAGE_MARKER`),
+ * unpoller/unifi `unifi.go` (`checkNewStyleAPI`: 200 for UniFi OS, 302 to /manage otherwise) and
+ * `types.go` (`APIStatusPath`, `ServerStatus`: `meta.up`, `meta.server_version`, `meta.uuid`),
+ * Art-of-WiFi/UniFi-API-client `Client.php` (`login`: a 200 at `/` means UniFi OS; `stat_status`:
+ * `/status` needs no login on a standalone controller). The `Cannot GET /api` answer of the proxy
+ * paths comes only from unifi-cli's own detection (`detectDeviceType`, the requests `capabilities()`
+ * also makes after its login); no community client or Ubiquiti document was found that states it, so
+ * those signals are reported as `verified: false` and listed in the result's `unverified`.
+ * unifi-cli accepts any JSON body, or the text, at any status; without a login that would match any
+ * catch-all site, so here only a 404 with the console's own text matches. A console whose proxy
+ * answers these paths with a login wall (401/403) therefore reads as "unknown".
+ *
+ * Result kinds: "unifi-os" (a UniFi OS console), "standalone" (a standalone Network application),
+ * "not-unifi" (the address answered over HTTP and nothing looked like UniFi), "unknown" (the answer
+ * was inconclusive: a network failure or timeout, a server error, a 401/403 on the proxy paths, a
+ * redirect to /manage that /status did not confirm, a fetch that followed a redirect anyway). A network failure is `kind: "unknown"`, never
+ * a throw; the only throws are typed configuration errors for bad input, before anything is sent.
+ * "not-unifi" is a judgement from absence: a console that is mid-restart answers 5xx and lands on
+ * "unknown", not "not-unifi", but a console that hides these paths would read as not-unifi.
+ */
+
+import { normalizeConfig } from "./config.mjs";
+
+/** The most bytes read from any one response body. */
+const MAX_BODY_BYTES = 65536;
+/** The page a standalone Network application serves: its pages live below /manage/. */
+const MANAGE_BASE = /<base\s+href=["']\/manage\/["']/i;
+/** The text the console's proxy answers for an unknown path below its own prefix. */
+const CANNOT_GET_API = "Cannot GET /api";
+/** The same text inside the `<pre>` element of Express's own HTML 404 page. */
+const CANNOT_GET_API_PAGE = `<pre>${CANNOT_GET_API}</pre>`;
+/** A failure name is echoed only when it is plain letters (it comes from the injected fetch, not the server). */
+const SAFE_NAME = /^[A-Za-z]{1,64}$/;
+
+/**
+ * The failure class to report: the error's `name` when it is 1-64 plain letters, otherwise "Error".
+ * @param {unknown} err
+ * @returns {string}
+ */
+function failureName(err) {
+	const name = err?.name;
+	return typeof name === "string" && SAFE_NAME.test(name) ? name : "Error";
+}
+
+/**
+ * True when a response is the console's own 404 for an unknown path below its proxy prefix: status 404
+ * (Express's not-found handler) and a body that is exactly the text, or that holds it in the `<pre>` of
+ * Express's error page. A 200 page, or a longer page that merely mentions the text, is not a match.
+ * @param {number} status
+ * @param {string} text the body, read through the size limit
+ * @returns {boolean}
+ */
+function isProxyNotFound(status, text) {
+	return status === 404 && (text.trim() === CANNOT_GET_API || text.includes(CANNOT_GET_API_PAGE));
+}
+
+/**
+ * Releases a response body without waiting for it: the cancel is started in a microtask and any failure
+ * (a locked stream, a cancel that throws, one that never settles) is dropped, so cleanup can neither
+ * hang the probe nor replace a finished answer.
+ * @param {{ cancel?: () => unknown } | null | undefined} target a stream or a reader
+ */
+function release(target) {
+	Promise.resolve()
+		.then(() => target?.cancel?.())
+		.catch(() => {});
+}
+
+/**
+ * A promise that rejects with the abort reason when the signal fires (at once if it already has).
+ * Racing a pending fetch or read against it ends the wait at the timeout even when the injected fetch
+ * does not tie the signal to the request or the body. `dispose` removes the listener.
+ * @param {AbortSignal} signal
+ * @returns {{ promise: Promise<never>, dispose: () => void }}
+ */
+function deadlineFor(signal) {
+	let onAbort;
+	const promise = new Promise((_resolve, reject) => {
+		if (signal.aborted) return reject(signal.reason);
+		onAbort = () => reject(signal.reason);
+		signal.addEventListener("abort", onAbort, { once: true });
+	});
+	// The race loses on abort; this keeps the loser from becoming an unhandled rejection.
+	promise.catch(() => {});
+	return {
+		promise,
+		dispose() {
+			if (onAbort) signal.removeEventListener("abort", onAbort);
+		}
+	};
+}
+
+/**
+ * Reads a response body as text, at most `MAX_BODY_BYTES`: past the limit the stream is released. Each
+ * `read()` is raced against the request's deadline, so a body that stalls, or trickles, after the
+ * headers ends at the timeout even when the injected fetch does not tie the signal to the body; on abort
+ * the reader is released and the abort reason is thrown. The release is never awaited. A response with
+ * no body stream (a fetch-like that only offers `text()`) is read through `text()` and cut to the same
+ * limit after it has been loaded whole: the limit cannot bound what such a fetch buffers. A response
+ * with no body reads as an empty string.
+ * @param {Response} response
+ * @param {Promise<never>} deadline rejects when the request's timeout fires
+ * @returns {Promise<string>}
+ */
+async function readBounded(response, deadline) {
+	const body = response.body;
+	if (body && typeof body.getReader === "function") {
+		const reader = body.getReader();
+		const decoder = new TextDecoder();
+		let text = "";
+		let size = 0;
+		try {
+			while (size < MAX_BODY_BYTES) {
+				const { done, value } = await Promise.race([reader.read(), deadline]);
+				if (done) break;
+				const room = MAX_BODY_BYTES - size;
+				const chunk = value.byteLength > room ? value.subarray(0, room) : value;
+				size += chunk.byteLength;
+				text += decoder.decode(chunk, { stream: true });
+			}
+			text += decoder.decode();
+		} finally {
+			release(reader);
+		}
+		return text;
+	}
+	// A response with no body (a redirect, a 204) has nothing to read.
+	if (body === null) return "";
+	return typeof response.text === "function"
+		? String((await Promise.race([response.text(), deadline])) ?? "").slice(0, MAX_BODY_BYTES)
+		: "";
+}
+
+/**
+ * Sends one credential-free GET. Never throws: a failure is reported as `{ error }`. The wait for the
+ * response headers is raced against the timeout too, so a fetch that ignores the signal and never
+ * answers ends as a `TimeoutError`; a response that arrives after that is released.
+ * @param {Function} fetchFn
+ * @param {string} origin
+ * @param {string} path
+ * @param {number} timeoutMs
+ * @returns {Promise<{ status: number, response: Response, deadline: { promise: Promise<never>, dispose: () => void } } | { error: string }>}
+ */
+async function send(fetchFn, origin, path, timeoutMs) {
+	const signal = AbortSignal.timeout(timeoutMs);
+	const deadline = deadlineFor(signal);
+	let pending;
+	try {
+		pending = fetchFn(`${origin}${path}`, {
+			method: "GET",
+			// No cookie, no X-API-KEY, no Authorization, no CSRF token: the headers name only what is accepted.
+			headers: { Accept: "text/html,application/json;q=0.9,*/*;q=0.8" },
+			// A redirect is an answer to read, not one to follow off the address being checked.
+			redirect: "manual",
+			credentials: "omit",
+			signal
+		});
+		const response = await Promise.race([pending, deadline.promise]);
+		if (!response || typeof response.status !== "number") {
+			release(response?.body);
+			deadline.dispose();
+			return { error: "InvalidResponse" };
+		}
+		// A fetch that followed the redirect anyway answers for another address (or, in a browser, hides
+		// the redirect entirely), so what it returned says nothing about the one being checked.
+		if (response.redirected === true || response.type === "opaqueredirect") {
+			release(response.body);
+			deadline.dispose();
+			return { error: "Redirected" };
+		}
+		return { status: response.status, response, deadline };
+	} catch (err) {
+		deadline.dispose();
+		// An answer that arrives after the timeout is not wanted: let its connection go.
+		Promise.resolve(pending).then(
+			(late) => release(late?.body),
+			() => {}
+		);
+		return { error: failureName(err) };
+	}
+}
+
+/**
+ * Reads the body of a sent request through the size limit; a read failure is reported as `{ error }`.
+ * @param {{ status: number, response: Response, deadline: { promise: Promise<never>, dispose: () => void } }} sent
+ * @returns {Promise<{ text: string } | { error: string }>}
+ */
+async function readText(sent) {
+	try {
+		return { text: await readBounded(sent.response, sent.deadline.promise) };
+	} catch (err) {
+		return { error: failureName(err) };
+	} finally {
+		sent.deadline.dispose();
+	}
+}
+
+/**
+ * True when a redirect response's Location points at /manage on the same origin.
+ * @param {Response} response
+ * @param {string} origin
+ * @returns {boolean}
+ */
+function redirectsToManage(response, origin) {
+	const location = response.headers?.get?.("location");
+	if (typeof location !== "string" || location === "") return false;
+	try {
+		const target = new URL(location, origin);
+		return target.origin === origin && (target.pathname === "/manage" || target.pathname.startsWith("/manage/"));
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * True when a parsed /status body has the status shape: a `meta` object with `up` (a boolean, as
+ * unpoller's `FlexBool` also takes the strings "true"/"false").
+ * @param {unknown} parsed
+ * @returns {boolean}
+ */
+function isStatusShape(parsed) {
+	const up = parsed?.meta?.up;
+	return typeof up === "boolean" || up === "true" || up === "false";
+}
+
+/**
+ * Checks, without sending any credential, whether an address looks like a UniFi controller and
+ * which kind. See the file header for the request order and the evidence behind each signal.
+ *
+ * @param {{
+ *   baseUrl: string,
+ *   fetch: typeof fetch,
+ *   timeoutMs?: number,
+ * }} options
+ *   `baseUrl` — the address to check, validated like `createUnifi`'s (an https origin, no path, query
+ *   or userinfo; a bare host gets https). `fetch` — the injected fetch, used for every request; a caller
+ *   that pins the controller's SPKI hands in its pinning fetch here too. `timeoutMs` — per request, default 10000.
+ *   Any other key (a `credentials` object a caller copied from its `createUnifi` config, say) is ignored and never sent.
+ * @returns {Promise<{
+ *   kind: "unifi-os" | "standalone" | "not-unifi" | "unknown",
+ *   evidence: Array<{ signal: string, path: string, status: number | null, matched: boolean, verified: boolean, error?: string }>,
+ *   unverified: string[],
+ * }>} `evidence` lists every request made, in order, with the signal it tests, the HTTP status (null when
+ *   no answer came; `error` then names the failure class), whether the signal matched, and whether the
+ *   signal is backed by a community client (`verified`). `unverified` lists the matched signals that are
+ *   not: a result that rests on one is only as good as unifi-cli's behaviour. No body or header value is returned.
+ * @throws {ConfigError} CONFIG_BASE_URL_REQUIRED, CONFIG_FETCH_REQUIRED, CONFIG_BASE_URL_INVALID,
+ *   CONFIG_BASE_URL_USERINFO, CONFIG_BASE_URL_QUERY, CONFIG_BASE_URL_FRAGMENT, CONFIG_BASE_URL_SCHEME,
+ *   CONFIG_BASE_URL_PATH; thrown before any request is sent
+ *
+ * @example
+ * // Confirm a guess before any credential goes to it.
+ * const { baseUrl } = await detectController();
+ * const found = await identifyController({ baseUrl, fetch: pinnedFetch });
+ * if (found.kind === "unifi-os" || found.kind === "standalone") {
+ *   const unifi = await createUnifi({ baseUrl, fetch: pinnedFetch, credentials });
+ * }
+ */
+export async function identifyController(options = {}) {
+	const { origin, fetch: fetchFn, timeoutMs } = normalizeConfig(options ?? {});
+	const evidence = [];
+
+	/**
+	 * Sends one request and records its evidence entry; `test(text, status)` decides `matched` from the body text and the status.
+	 * Returns the outcome for the caller's classification.
+	 */
+	async function check(signal, path, verified, test) {
+		const sent = await send(fetchFn, origin, path, timeoutMs);
+		if ("error" in sent) {
+			evidence.push({ signal, path, status: null, matched: false, verified, error: sent.error });
+			return { failed: true };
+		}
+		const read = await readText(sent);
+		if ("error" in read) {
+			evidence.push({ signal, path, status: sent.status, matched: false, verified, error: read.error });
+			return { failed: true, status: sent.status };
+		}
+		const matched = test(read.text, sent.status);
+		evidence.push({ signal, path, status: sent.status, matched, verified });
+		return { failed: false, matched, status: sent.status };
+	}
+
+	const finish = (kind) => ({
+		kind,
+		evidence,
+		unverified: [...new Set(evidence.filter((entry) => entry.matched && !entry.verified).map((entry) => entry.signal))]
+	});
+
+	// 1. The root.
+	const rootPath = "/";
+	const first = await send(fetchFn, origin, rootPath, timeoutMs);
+	if ("error" in first) {
+		evidence.push({ signal: "root-ok", path: rootPath, status: null, matched: false, verified: true, error: first.error });
+		return finish("unknown");
+	}
+	const rootStatus = first.status;
+	let rootIsManageRedirect = false;
+	let rootIsOk = false;
+	if (rootStatus === 200) {
+		const read = await readText(first);
+		if ("error" in read) {
+			evidence.push({ signal: "root-ok", path: rootPath, status: rootStatus, matched: false, verified: true, error: read.error });
+			return finish("unknown");
+		}
+		if (MANAGE_BASE.test(read.text)) {
+			evidence.push({ signal: "root-manage-page", path: rootPath, status: rootStatus, matched: true, verified: true });
+			return finish("standalone");
+		}
+		rootIsOk = true;
+		evidence.push({ signal: "root-ok", path: rootPath, status: rootStatus, matched: true, verified: true });
+	} else {
+		// The body is not needed: let it go without waiting for it.
+		release(first.response.body);
+		first.deadline.dispose();
+		const redirected = rootStatus >= 300 && rootStatus <= 399;
+		rootIsManageRedirect = redirected && redirectsToManage(first.response, origin);
+		evidence.push({
+			signal: redirected ? "root-redirect-manage" : "root-ok",
+			path: rootPath,
+			status: rootStatus,
+			matched: rootIsManageRedirect,
+			verified: true
+		});
+	}
+
+	// 2. A 200 root: the console's own proxy paths decide.
+	if (rootIsOk) {
+		let inconclusive = false;
+		for (const [signal, path] of [
+			["proxy-network-api", "/proxy/network/api"],
+			["proxy-protect-api", "/proxy/protect/api"]
+		]) {
+			const outcome = await check(signal, path, false, (text, status) => isProxyNotFound(status, text));
+			if (outcome.matched) return finish("unifi-os");
+			// A failure, a server error, or a login wall says nothing either way.
+			if (outcome.failed || outcome.status >= 500 || outcome.status === 401 || outcome.status === 403) inconclusive = true;
+		}
+		return finish(inconclusive ? "unknown" : "not-unifi");
+	}
+
+	// 3. Any other root answer: the status document a standalone Network application serves without a login.
+	const status = await check("status-meta", "/status", true, (text) => {
+		try {
+			return isStatusShape(JSON.parse(text));
+		} catch {
+			return false;
+		}
+	});
+	if (status.matched) return finish("standalone");
+	if (status.failed || status.status >= 500 || rootStatus >= 500) return finish("unknown");
+	// A redirect to /manage that /status did not confirm is a half signal, not a verdict.
+	return finish(rootIsManageRedirect ? "unknown" : "not-unifi");
+}

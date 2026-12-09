@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T13:31:15-08:00 (1796851875)
+ *	@Last modified time: 2026-12-09T13:56:47-08:00 (1796853407)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -23,6 +23,9 @@ import { bindInstance } from "#registry";
 // The opt-in controller address detection: it runs BEFORE `createUnifi` (which
 // needs a baseUrl), so it is a named export of the entry, not a leaf on the api.
 export { detectController } from "./lib/detect.mjs";
+// The credential-free check that an address is a UniFi controller: it too runs BEFORE `createUnifi`
+// (whose first request sends the API key or the login), so it is a named export of the entry.
+export { identifyController } from "./lib/identify.mjs";
 
 /**
  * @fileoverview The library entry: `createUnifi` composes the library's own
@@ -61,10 +64,13 @@ export { detectController } from "./lib/detect.mjs";
  * Callers that embed the library (the Digby drivers) call the factory from
  * their own leaves.
  *
- * `detectController` is the one other export: an opt-in guess at the controller's
- * address (the default gateway, or the `.1` of the first non-internal IPv4
- * interface) for a caller that has no `baseUrl`. `createUnifi` never calls it;
- * an explicit `baseUrl` always wins.
+ * `detectController` and `identifyController` are the other exports. `detectController`
+ * is an opt-in guess at the controller's address (the default gateway, or the `.1` of
+ * the first non-internal IPv4 interface) for a caller that has no `baseUrl`.
+ * `createUnifi` never calls it; an explicit `baseUrl` always wins. `identifyController`
+ * sends no credential and reports whether an address looks like a UniFi OS console, a standalone
+ * Network application, not UniFi, or unknown, so a guess can be confirmed before
+ * `createUnifi` is given any credential.
  *
  * Composition is asynchronous (slothlet's module load is), so the factory is
  * async: `const unifi = await createUnifi({ ... })`.
