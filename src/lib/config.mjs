@@ -63,6 +63,30 @@ function normalizeOfficialBase(value) {
 	return text.replace(/\/+$/, "");
 }
 
+/** The largest delay AbortSignal.timeout turns into a real timer: above it the timer fires after 1 ms (2^32 and above throw a RangeError). */
+export const MAX_TIMEOUT_MS = 2147483647;
+
+/**
+ * Resolves a duration option. Anything that is not a finite number above 0
+ * (NaN, Infinity, zero, a negative, a string, null) falls back to the default,
+ * the contract tests/internals.test.vitest.mjs pins. A finite number above 0
+ * that AbortSignal.timeout cannot use correctly (CLDMV/lib-unifi#19) is
+ * refused: a non-integer, or above MAX_TIMEOUT_MS.
+ *
+ * @param {string} name option name, for the message
+ * @param {unknown} value
+ * @param {number} fallback
+ * @returns {number} an integer from 1 to MAX_TIMEOUT_MS
+ * @throws {ConfigError} CONFIG_TIMEOUT_INVALID
+ */
+function normalizeTimeout(name, value, fallback) {
+	if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return fallback;
+	if (!Number.isInteger(value) || value > MAX_TIMEOUT_MS) {
+		throw new ConfigError("CONFIG_TIMEOUT_INVALID", `${name} must be an integer from 1 to ${MAX_TIMEOUT_MS} (milliseconds): got ${value}`);
+	}
+	return value;
+}
+
 /**
  * Normalizes and validates the factory's non-secret settings. Throws
  * ConfigError on anything the library cannot build requests from.
@@ -155,8 +179,8 @@ export function normalizeConfig(raw = {}) {
 		// that pinning was asked for. The pin VALUES are not stored anywhere.
 		tls: { spkiPins: Array.isArray(raw.tls?.spkiPins) ? raw.tls.spkiPins.length : null },
 		officialBase,
-		timeoutMs: Number.isFinite(raw.timeoutMs) && raw.timeoutMs > 0 ? raw.timeoutMs : 10000,
-		loginTimeoutMs: Number.isFinite(raw.loginTimeoutMs) && raw.loginTimeoutMs > 0 ? raw.loginTimeoutMs : 8000,
+		timeoutMs: normalizeTimeout("timeoutMs", raw.timeoutMs, 10000),
+		loginTimeoutMs: normalizeTimeout("loginTimeoutMs", raw.loginTimeoutMs, 8000),
 		userAgent: "@cldmv/lib-unifi"
 	};
 }
