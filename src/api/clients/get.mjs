@@ -16,6 +16,7 @@
 import { self } from "@cldmv/slothlet/runtime";
 import { CapabilityError, ValidationError } from "../../lib/errors.mjs";
 import { officialGet, legacyRead } from "../../lib/crud.mjs";
+import { normalizeMac } from "../../lib/normalize/client.mjs";
 
 /**
  * @fileoverview `clients.get(id)` — one client's full row: the Integration
@@ -47,7 +48,7 @@ export default async function get(id) {
 	if (caps.endpointVersion !== null) {
 		// The legacy detail answers the { meta, data } envelope — the leaf
 		// returns the row.
-		const rows = await legacyRead("clients.get", { id });
+		const rows = await legacyRead("clients.get", { id: normalizeMac(id) ?? id.trim() });
 		return Array.isArray(rows) ? (rows[0] ?? null) : rows;
 	}
 	throw new CapabilityError(
