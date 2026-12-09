@@ -79,7 +79,12 @@ describe("radius.users.create on the standalone legacy surface sends one POST pe
 	});
 
 	test("a failure on the first row rethrows the plain error (nothing was created)", async () => {
-		const failing = { method: "POST", path: /\/rest\/account$/, status: 400, body: { meta: { rc: "error", msg: "api.err.Invalid" }, data: [] } };
+		const failing = {
+			method: "POST",
+			path: /\/rest\/account$/,
+			status: 400,
+			body: { meta: { rc: "error", msg: "api.err.Invalid" }, data: [] }
+		};
 		const fetch = mockFetch([failing, ...legacyRoutes(STANDALONE)]);
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
 		await expect(unifi.radius.users.create(ROWS)).rejects.toMatchObject({ code: "API_ERROR" });
