@@ -14,26 +14,57 @@
  */
 
 import { legacyWrite, requireLegacy } from "../../../lib/crud.mjs";
-import { radiusUserBody } from "../../../lib/normalize/radius.mjs";
+import { radiusUserCreateBodies } from "../../../lib/normalize/radius.mjs";
+import { BatchError } from "../../../lib/errors.mjs";
 
 /**
  * @fileoverview `radius.users.create(users, options)` — add RADIUS user accounts. The
  * legacy batch shape unifi-cli's radius-sync sends: an ARRAY of
  * `{ name, x_password, tunnel_type, tunnel_medium_type, vlan? }` rows (`batch_add`
- * on the UniFi OS surfaces, unifi-cli's lane). The standalone `legacy`
- * surface's `rest/account` takes ONE object per request, so a one-row batch is
- * unwrapped there and a longer one is refused (VALIDATION_BODY). A single object is accepted on every surface. Legacy-only. Note: the RADIUS user's
- * password is part of the change being made, so a dry-run answer carries it —
- * it is payload data, not a library credential.
+ * on the UniFi OS surfaces, unifi-cli's lane; a single object is wrapped as `[obj]`
+ * there). The standalone `legacy` surface's `rest/account` takes ONE object per
+ * request, so a batch there is sent as one single-object POST per row, in order:
+ * the answer lists a result per row, a failure partway throws a `BatchError`
+ * naming the rows created before it and the row that failed (the rest are not
+ * sent), and a dry run answers every request it would send and sends nothing.
+ * Legacy-only. Note: the RADIUS user's password is part of the change being
+ * made, so a dry-run answer carries it — it is payload data, not a library
+ * credential.
  *
  * @param {object|object[]} data the change, in the legacy controller's own field names
  * @param {{ dryRun?: boolean }} [options]
- * @returns {Promise<object>} `{ ok: true, capability: "legacy", response }`, or the dry-run
- *   description `{ dryRun: true, capability: "legacy", request: { method, url, body } }`
- * @throws {ValidationError} on no rows, a row that is not an object, or (pre-v2) more than one row
+ * @returns {Promise<object>} `{ ok: true, capability: "legacy", response }`; on the
+ *   standalone surface with several rows `{ ok: true, capability: "legacy", results:
+ *   [{ index, response }] }`. Dry run: `{ dryRun: true, capability: "legacy", request:
+ *   { method, url, body } }`, or `requests: [{ method, url, body }]` for several rows
+ * @throws {ValidationError} on no rows or a row that is not an object
+ * @throws {BatchError} when a row after the first fails on the standalone surface
  * @throws {CapabilityError} when the legacy path is unavailable
  */
 export default async function run(data, options = {}) {
 	const caps = await requireLegacy("radius.users");
-	return legacyWrite("radius.users.create", { data: radiusUserBody(data, caps.endpointVersion) }, options);
+	const bodies = radiusUserCreateBodies(data, caps.endpointVersion);
+	if (bodies.length === 1) return legacyWrite("radius.users.create", { data: bodies[0] }, options);
+
+	// dryRun is snapshotted once (same getter-flip class as the other writes).
+	const dryRun = options?.dryRun === true;
+	if (dryRun) {
+		const requests = [];
+		for (const body of bodies) requests.push((await legacyWrite("radius.users.create", { data: body }, { dryRun: true })).request);
+		return { dryRun: true, capability: "legacy", requests };
+	}
+	const results = [];
+	for (let index = 0; index < bodies.length; index++) {
+		try {
+			const sent = await legacyWrite("radius.users.create", { data: bodies[index] }, { dryRun: false });
+			results.push({ index, name: bodies[index].name ?? null, response: sent.response });
+		} catch (err) {
+			if (index === 0) throw err;
+			throw new BatchError(
+				`RADIUS create stopped at row ${index + 1} of ${bodies.length} (${err?.message ?? err}); created before it: ${results.map((entry) => entry.name ?? `#${entry.index + 1}`).join(", ")}`,
+				{ created: results, failedIndex: index, total: bodies.length, cause: err }
+			);
+		}
+	}
+	return { ok: true, capability: "legacy", results: results.map(({ index, response }) => ({ index, response })) };
 }

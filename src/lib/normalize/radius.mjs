@@ -16,15 +16,33 @@
 import { ValidationError } from "../errors.mjs";
 
 /**
- * @fileoverview The RADIUS user write body per endpoint version. The UniFi OS
+ * @fileoverview The RADIUS user write bodies per endpoint version. The UniFi OS
  * surfaces (`unifi_os_v2`, `unifi_os_v1`) take unifi-cli's batch shape (an
- * ARRAY of rows); the standalone `legacy` surface's `rest/account` collection
- * takes ONE object per request (Art-of-WiFi UniFi API client:
- * create_radius_account and set_radius_account_base send a single payload
- * object). unifi-cli sent the array to every surface. The array body on
- * `unifi_os_v1` (and its `rest/radiususer` path) is UNVERIFIED — no public
- * source documents it — and stays as unifi-cli's working lane.
+ * ARRAY of rows, a single object wrapped as `[obj]`); the standalone `legacy`
+ * surface's `rest/account` collection takes ONE object per request
+ * (Art-of-WiFi UniFi API client: create_radius_account and
+ * set_radius_account_base send a single payload object), so a batch there is
+ * sent one request per row. unifi-cli sent the array to every surface. The
+ * array body on `unifi_os_v1` (and its `rest/radiususer` path) is UNVERIFIED —
+ * no public source documents it — and stays as unifi-cli's working lane.
  */
+
+/**
+ * Validates the caller's rows.
+ * @param {object|object[]} data one row or an array of rows
+ * @returns {object[]}
+ * @throws {ValidationError} on no rows or a row that is not an object
+ */
+function rowsOf(data) {
+	const rows = Array.isArray(data) ? data : [data];
+	if (rows.length === 0 || rows.some((row) => row === null || typeof row !== "object" || Array.isArray(row))) {
+		throw new ValidationError(
+			"VALIDATION_BODY",
+			"RADIUS users are one row object or a non-empty array of row objects, in the controller's own field names"
+		);
+	}
+	return rows;
+}
 
 /**
  * Shapes a RADIUS write body for the serving surface.
@@ -34,19 +52,26 @@ import { ValidationError } from "../errors.mjs";
  * @throws {ValidationError} on no rows, a row that is not an object, or more than one row for the one-object surface
  */
 export function radiusUserBody(data, endpointVersion) {
-	const rows = Array.isArray(data) ? data : [data];
-	if (rows.length === 0 || rows.some((row) => row === null || typeof row !== "object" || Array.isArray(row))) {
-		throw new ValidationError(
-			"VALIDATION_BODY",
-			"RADIUS users are one row object or a non-empty array of row objects, in the controller's own field names"
-		);
-	}
+	const rows = rowsOf(data);
 	if (endpointVersion !== "legacy") return rows;
 	if (rows.length !== 1) {
 		throw new ValidationError(
 			"VALIDATION_BODY",
-			`this controller's RADIUS collection takes one row per request; ${rows.length} rows were given — send them one call each`
+			`this controller's RADIUS collection takes one row per request; ${rows.length} rows were given`
 		);
 	}
 	return rows[0];
+}
+
+/**
+ * The request bodies a RADIUS create sends: one array body on the UniFi OS surfaces, one
+ * single-object body per row on the standalone `legacy` surface, in order.
+ * @param {object|object[]} data one row or an array of rows
+ * @param {string|null} endpointVersion the probed endpoint version
+ * @returns {Array<object|object[]>}
+ * @throws {ValidationError} on no rows or a row that is not an object
+ */
+export function radiusUserCreateBodies(data, endpointVersion) {
+	const rows = rowsOf(data);
+	return endpointVersion === "legacy" ? rows : [rows];
 }

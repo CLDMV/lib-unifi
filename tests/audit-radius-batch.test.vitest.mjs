@@ -38,18 +38,6 @@ describe("radius.users on the standalone legacy surface take one object, not the
 		await unifi.slothlet.shutdown();
 	});
 
-	test("create refuses a multi-row batch there instead of sending an array", async () => {
-		const fetch = mockFetch(legacyRoutes({ sysinfo: null, sites: false }));
-		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
-		await unifi.capabilities();
-		const before = fetch.calls.length;
-		await expect(unifi.radius.users.create([ROW, { ...ROW, name: "device-auth-3" }])).rejects.toMatchObject({
-			code: "VALIDATION_BODY"
-		});
-		expect(fetch.calls.length).toBe(before);
-		await unifi.slothlet.shutdown();
-	});
-
 	test("update PUTs the object to rest/account/{id}", async () => {
 		const fetch = mockFetch(legacyRoutes({ sysinfo: null, sites: false }));
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });

@@ -78,6 +78,24 @@ export class CapabilityError extends UnifiError {
 /** A caller passed something the library cannot build a request from. */
 export class ValidationError extends UnifiError {}
 
+/**
+ * A multi-request batch stopped partway: some rows were sent and accepted, one failed, and the
+ * rest were not sent. `created` lists the accepted rows (`{ index, name, response }`),
+ * `failedIndex` the row that failed (its error is the `cause`), `total` the batch size.
+ */
+export class BatchError extends UnifiError {
+	/**
+	 * @param {string} message
+	 * @param {{ created: object[], failedIndex: number, total: number, cause?: unknown }} options
+	 */
+	constructor(message, options) {
+		super("BATCH_PARTIAL", message, { cause: options.cause });
+		this.created = options.created;
+		this.failedIndex = options.failedIndex;
+		this.total = options.total;
+	}
+}
+
 /** The class names the type guard recognizes across instance boundaries. */
 const UNIFI_ERROR_NAMES = new Set([
 	"UnifiError",
@@ -86,7 +104,8 @@ const UNIFI_ERROR_NAMES = new Set([
 	"ApiError",
 	"TransportError",
 	"CapabilityError",
-	"ValidationError"
+	"ValidationError",
+	"BatchError"
 ]);
 
 /**
