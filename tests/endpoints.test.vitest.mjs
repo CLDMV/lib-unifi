@@ -71,7 +71,7 @@ describe("endpoint table", () => {
 		expect(endpoints.network.unifi_os_v1.site_info).toBe("api/s/{site}/stat/sysinfo");
 	});
 
-	test("the RADIUS and admin rows carry all three versions as written", () => {
+	test("the RADIUS and admin rows carry all three versions (unifi_os_v1 uses rest/account, not unifi-cli's rest/radiususer)", () => {
 		expect(endpoints.network.unifi_os_v2).toMatchObject({
 			radius_list: "v2/api/site/{site}/radius/users",
 			radius_add: "v2/api/site/{site}/radius/users/batch_add",
@@ -81,10 +81,10 @@ describe("endpoint table", () => {
 			admin_detail: "v2/api/site/{site}/user/{id}"
 		});
 		expect(endpoints.network.unifi_os_v1).toMatchObject({
-			radius_list: "api/s/{site}/rest/radiususer",
-			radius_add: "api/s/{site}/rest/radiususer",
-			radius_update: "api/s/{site}/rest/radiususer/{id}",
-			radius_delete: "api/s/{site}/rest/radiususer/{id}"
+			radius_list: "api/s/{site}/rest/account",
+			radius_add: "api/s/{site}/rest/account",
+			radius_update: "api/s/{site}/rest/account/{id}",
+			radius_delete: "api/s/{site}/rest/account/{id}"
 		});
 	});
 });

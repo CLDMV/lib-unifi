@@ -18,8 +18,8 @@ import { legacyRead } from "../../../lib/crud.mjs";
 /**
  * @fileoverview `radius.users.list()` — the site's RADIUS user accounts, the legacy
  * controller path unifi-cli's radius-sync drives (`v2/api/site/{site}/radius/users`
- * on UniFi OS, `api/s/{site}/rest/radiususer` on older UniFi OS, `rest/account`
- * on a standalone legacy controller). Legacy-only — the official Integration
+ * on UniFi OS, `api/s/{site}/rest/account` on older UniFi OS and on a
+ * standalone legacy controller). Legacy-only — the official Integration
  * API carries profiles, not user accounts.
  *
  * @returns {Promise<object[]>} the rows as the legacy controller answers them

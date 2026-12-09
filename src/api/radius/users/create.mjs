@@ -13,14 +13,16 @@
  *
  */
 
-import { legacyWrite } from "../../../lib/crud.mjs";
+import { legacyWrite, requireLegacy } from "../../../lib/crud.mjs";
+import { radiusUserBody } from "../../../lib/normalize/radius.mjs";
 
 /**
  * @fileoverview `radius.users.create(users, options)` — add RADIUS user accounts. The
  * legacy batch shape unifi-cli's radius-sync sends: an ARRAY of
  * `{ name, x_password, tunnel_type, tunnel_medium_type, vlan? }` rows (`batch_add`
- * on UniFi OS v2, a POST to the collection on the older surfaces). A single
- * object is accepted and wrapped. Legacy-only. Note: the RADIUS user's
+ * on UniFi OS v2). The older `rest/account` surfaces take ONE object per
+ * request, so a one-row batch is unwrapped there and a longer one is refused
+ * (VALIDATION_BODY). A single object is accepted on every surface. Legacy-only. Note: the RADIUS user's
  * password is part of the change being made, so a dry-run answer carries it —
  * it is payload data, not a library credential.
  *
@@ -32,7 +34,6 @@ import { legacyWrite } from "../../../lib/crud.mjs";
  * @throws {CapabilityError} when the legacy path is unavailable
  */
 export default async function run(data, options = {}) {
-	// The legacy batch shape: an ARRAY of rows; a single object is wrapped.
-	const batch = Array.isArray(data) ? data : [data];
-	return legacyWrite("radius.users.create", { data: batch }, options);
+	const caps = await requireLegacy("radius.users");
+	return legacyWrite("radius.users.create", { data: radiusUserBody(data, caps.endpointVersion) }, options);
 }

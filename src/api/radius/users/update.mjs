@@ -13,13 +13,15 @@
  *
  */
 
-import { legacyWrite } from "../../../lib/crud.mjs";
+import { legacyWrite, requireLegacy } from "../../../lib/crud.mjs";
+import { radiusUserBody } from "../../../lib/normalize/radius.mjs";
 import { ValidationError } from "../../../lib/errors.mjs";
 
 /**
  * @fileoverview `radius.users.update(id, users, options)` — update RADIUS user accounts
  * (the legacy batch shape: an ARRAY of the full rows incl. `_id`, sent to
- * `batch_update` on UniFi OS v2 / PUT to the row on the older surfaces).
+ * `batch_update` on UniFi OS v2; the older `rest/account/{id}` surfaces take
+ * the one row as an object, so a one-row array is unwrapped there).
  * Legacy-only.
  *
  * @param {string} id the row id (`list()` rows carry it)
@@ -37,5 +39,6 @@ export default async function run(id, data, options = {}) {
 	if (data === null || (typeof data !== "object" && !Array.isArray(data))) {
 		throw new ValidationError("VALIDATION_BODY", "the change must be an object or an array of rows, in the controller's own field names");
 	}
-	return legacyWrite("radius.users.update", { id, data }, options);
+	const caps = await requireLegacy("radius.users");
+	return legacyWrite("radius.users.update", { id, data: radiusUserBody(data, caps.endpointVersion) }, options);
 }

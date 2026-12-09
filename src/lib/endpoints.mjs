@@ -68,11 +68,13 @@ export const endpoints = {
 			static_dns_delete: "v2/api/site/{site}/static-dns/{id}"
 		},
 		unifi_os_v1: {
-			// RADIUS users on the pre-v2 UniFi OS surface.
-			radius_list: "api/s/{site}/rest/radiususer",
-			radius_add: "api/s/{site}/rest/radiususer",
-			radius_update: "api/s/{site}/rest/radiususer/{id}",
-			radius_delete: "api/s/{site}/rest/radiususer/{id}",
+			// RADIUS users on the pre-v2 UniFi OS surface. unifi-cli's `rest/radiususer`
+			// is not a documented collection; the documented one is `rest/account`
+			// (Art-of-WiFi UniFi API client: list/create/set/delete_radius_account).
+			radius_list: "api/s/{site}/rest/account",
+			radius_add: "api/s/{site}/rest/account",
+			radius_update: "api/s/{site}/rest/account/{id}",
+			radius_delete: "api/s/{site}/rest/account/{id}",
 			// The version detection row — unifi_os_v1's, not legacy's.
 			site_info: "api/s/{site}/stat/sysinfo",
 			// The pre-v2 static-DNS collection.
