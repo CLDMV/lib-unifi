@@ -40,6 +40,7 @@
 import { readFile as fsReadFile } from "node:fs/promises";
 import { endianness as osEndianness, networkInterfaces as osNetworkInterfaces } from "node:os";
 import { DetectError, ValidationError } from "./errors.mjs";
+import { redactUserinfo } from "./redact.mjs";
 
 const DEFAULT_PORT = 443;
 const SOURCES = new Set(["gateway", "interface"]);
@@ -232,7 +233,7 @@ export async function detectController(options = {}) {
 		if (!isIPv4(address) || isReserved(address)) {
 			throw new DetectError(
 				"DETECT_GATEWAY_INVALID",
-				`the default gateway is not a usable IPv4 address: ${JSON.stringify(String(address))}`
+				`the default gateway is not a usable IPv4 address: ${JSON.stringify(redactUserinfo(address))}`
 			);
 		}
 		return { baseUrl: originFor(address, normalizedPort), source };

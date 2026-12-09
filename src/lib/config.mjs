@@ -14,6 +14,7 @@
  */
 
 import { ConfigError } from "./errors.mjs";
+import { redactUserinfo } from "./redact.mjs";
 
 /**
  * @fileoverview The factory config model, ported from unifi-cli's
@@ -76,8 +77,13 @@ export function normalizeConfig(raw = {}) {
 	try {
 		parsed = new URL(baseUrl);
 	} catch {
-		throw new ConfigError("CONFIG_BASE_URL_INVALID", `baseUrl is not a usable URL: ${JSON.stringify(raw.baseUrl)}`);
+		throw new ConfigError("CONFIG_BASE_URL_INVALID", "baseUrl is not a usable URL (the value is not echoed: it may carry credentials)");
 	}
+	// Every echo below goes through the redaction (CLDMV/lib-unifi#18): userinfo
+	// is refused above all else, but a value that hides it somewhere the parser
+	// does not read as userinfo (a backslash form, an `@` in a query) must not
+	// carry it into a message either.
+	const shown = JSON.stringify(redactUserinfo(raw.baseUrl));
 	// S-A2: a baseUrl that carries anything but an origin is refused. Userinfo
 	// would put a credential-looking value in every URL the library builds and
 	// leak it to logs; a query or a fragment has nothing to attach to; plain
@@ -85,35 +91,26 @@ export function normalizeConfig(raw = {}) {
 	if (parsed.username !== "" || parsed.password !== "") {
 		throw new ConfigError(
 			"CONFIG_BASE_URL_USERINFO",
-			`baseUrl must not carry userinfo (op:password@host) — pass credentials to createUnifi instead: ${JSON.stringify(raw.baseUrl)}`
+			"baseUrl must not carry userinfo (op:password@host) — pass credentials to createUnifi instead (the value is not echoed)"
 		);
 	}
 	if (parsed.search !== "") {
-		throw new ConfigError(
-			"CONFIG_BASE_URL_QUERY",
-			`baseUrl must be the console origin only — a query is not supported: ${JSON.stringify(raw.baseUrl)}`
-		);
+		throw new ConfigError("CONFIG_BASE_URL_QUERY", `baseUrl must be the console origin only — a query is not supported: ${shown}`);
 	}
 	if (parsed.hash !== "") {
-		throw new ConfigError(
-			"CONFIG_BASE_URL_FRAGMENT",
-			`baseUrl must be the console origin only — a fragment is not supported: ${JSON.stringify(raw.baseUrl)}`
-		);
+		throw new ConfigError("CONFIG_BASE_URL_FRAGMENT", `baseUrl must be the console origin only — a fragment is not supported: ${shown}`);
 	}
 	if (parsed.protocol !== "https:") {
 		throw new ConfigError(
 			"CONFIG_BASE_URL_SCHEME",
-			`baseUrl must be https — the API key and the login body must not cross plain http: ${JSON.stringify(raw.baseUrl)}`
+			`baseUrl must be https — the API key and the login body must not cross plain http: ${shown}`
 		);
 	}
 	// The origin only: the API prefixes are the library's own, so a baseUrl
 	// carrying a path has nothing to attach them to (review S-A) — an empty
 	// segment ("https://h//") is a path too (r6 nit).
 	if (parsed.pathname !== "" && parsed.pathname !== "/") {
-		throw new ConfigError(
-			"CONFIG_BASE_URL_PATH",
-			`baseUrl must name the console origin only — a path is not supported: ${JSON.stringify(raw.baseUrl)}`
-		);
+		throw new ConfigError("CONFIG_BASE_URL_PATH", `baseUrl must name the console origin only — a path is not supported: ${shown}`);
 	}
 	const origin = parsed.origin;
 
