@@ -37,6 +37,32 @@ export const LEGACY_PREFIX = "/";
 /** Where the official Integration API is served on a UniFi OS console. */
 export const OFFICIAL_BASE_PATH = "/proxy/network/integration/v1";
 
+/** A path: one leading "/", then only URL path characters (no @ ? # \\, no whitespace or control characters). */
+const OFFICIAL_BASE_PATH_SHAPE = /^\/(?!\/)[A-Za-z0-9._~%!$&'()*+,;=:/-]*$|^\/$/;
+
+/**
+ * Validates `officialBase`: it is joined to the origin as text, so anything but
+ * a path could change the authority and send the API key to another host
+ * (CLDMV/lib-unifi#20). Absent, null or blank gives the default.
+ *
+ * @param {unknown} value
+ * @returns {string} a path with no trailing slash
+ * @throws {ConfigError} CONFIG_OFFICIAL_BASE_INVALID
+ */
+function normalizeOfficialBase(value) {
+	if (value === undefined || value === null) return OFFICIAL_BASE_PATH;
+	const text = typeof value === "string" ? value.trim() : null;
+	if (text === "") return OFFICIAL_BASE_PATH;
+	if (text === null || !OFFICIAL_BASE_PATH_SHAPE.test(text)) {
+		const shown = typeof value === "string" ? JSON.stringify(redactUserinfo(value)) : `a ${typeof value}`;
+		throw new ConfigError(
+			"CONFIG_OFFICIAL_BASE_INVALID",
+			`officialBase must be a path that starts with a single "/" and holds no @, ?, #, backslash or whitespace: ${shown}`
+		);
+	}
+	return text.replace(/\/+$/, "");
+}
+
 /**
  * Normalizes and validates the factory's non-secret settings. Throws
  * ConfigError on anything the library cannot build requests from.
@@ -113,6 +139,7 @@ export function normalizeConfig(raw = {}) {
 		throw new ConfigError("CONFIG_BASE_URL_PATH", `baseUrl must name the console origin only — a path is not supported: ${shown}`);
 	}
 	const origin = parsed.origin;
+	const officialBase = normalizeOfficialBase(raw.officialBase);
 
 	return {
 		// The ORIGIN only (review S-1): a bare `?` or `#` parses to an empty
@@ -127,8 +154,7 @@ export function normalizeConfig(raw = {}) {
 		// library only counts the configured pins so capabilities() can report
 		// that pinning was asked for. The pin VALUES are not stored anywhere.
 		tls: { spkiPins: Array.isArray(raw.tls?.spkiPins) ? raw.tls.spkiPins.length : null },
-		officialBase:
-			typeof raw.officialBase === "string" && raw.officialBase.trim() !== "" ? raw.officialBase.replace(/\/+$/, "") : OFFICIAL_BASE_PATH,
+		officialBase,
 		timeoutMs: Number.isFinite(raw.timeoutMs) && raw.timeoutMs > 0 ? raw.timeoutMs : 10000,
 		loginTimeoutMs: Number.isFinite(raw.loginTimeoutMs) && raw.loginTimeoutMs > 0 ? raw.loginTimeoutMs : 8000,
 		userAgent: "@cldmv/lib-unifi"
