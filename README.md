@@ -20,6 +20,7 @@ await unifi.clients.fixed.ip.set("00:00:5e:00:53:01", "192.0.2.10"); // resolves
 await unifi.dns.records.list();
 await unifi.dns.forward.set({ domain, target }); // the Forward Domain rules
 await unifi.devices.list(); // APs, switches, gateways (legacy stat/device or the Integration API)
+await unifi.devices.classify(row); // { kind: "ap" | "switch" | "gateway" | "camera" | "nvr" | "other" | "unknown", source, product, … } — pure, no request
 await unifi.firewall.policies.list(); // the Integration API's firewall surface (zones, ACL rules, traffic matching lists)
 await unifi.radius.users.list(); // RADIUS user accounts (legacy surface; profiles on the official one)
 await unifi.admins.list(); // controller login accounts (legacy surface)
@@ -27,6 +28,39 @@ await unifi.sites.list(); // every site, normalized
 ```
 
 Every write takes `{ dryRun: true }` and answers the change it would make — `{ dryRun: true, capability, request: { method, url, body } }` — without sending anything, and never carries credentials in the answer.
+
+## Device classification and naming rules
+
+`devices.classify(row)` says what kind of device a row is, for a row from either lane (a legacy `stat/device` row or an Integration API device row), and sends nothing to the controller: `{ kind, source, id, product, model, lane, mac, ip, name }` (`id` is the row's own id, the official UUID or the legacy `_id`, which an uplink reference names). `kind` is `ap`, `switch`, `gateway`, `camera`, `nvr`, `other` (a recognised product outside those, such as a Cloud Key) or `unknown`; camera and NVR classification is read-side only (the Protect actions stay deferred). `source` names the rule that answered, in this order: the legacy `type` (`uap`, `usw`, `ugw`, `udm`, `uxg`, `ucg`; the controller's own answer; `ubb`, a building-to-building bridge, is `other` because it is a point-to-point link that serves no clients, so AP naming rules never re-address it), a Protect row's `modelKey`, the model table, a name-prefix pattern on the model, then the official `features` (`gateway`, then `switching` alone, then `accessPoint` alone). The features come last because a gateway with LAN ports that is not in the table yet advertises `switching`; the `gateway` feature key is unverified (the Integration API reference documents `switching` and `accessPoint` only, the repo's hand-written gateway fixture carries `gateway`). The legacy lane supplies `mac`, `ip`, `name`, the `model` short code and `type`; the official lane supplies `macAddress`, `ipAddress`, `name`, the `model` product name and `features`, and no `type`. `devices.model.lookup("U7PG2")` reads one entry of the model table (generic Ubiquiti catalogue data: product names and, where known, the short codes a legacy controller reports; the codes were cross-checked against a community model list and only the three seen in a published client library's fixtures are marked `verified`). The lookup is by lane because a legacy code can be a newer product's name (`U7LR` is the UAP-AC-LR code, `U7-LR` a WiFi 7 AP): a legacy row's `model` is looked up as a code and then as a name, an official row's as a name and then as a code, and `devices.model.lookup(model, { lane: "legacy" | "official" })` does the same. Which spelling each lane really carries (a short code or a product name; whether a legacy row's ucore block holds names) is unverified, which is why each lane falls back to the other map; the lane's own map wins, so `U7LR` stays the AC-LR on a legacy row and `U7-LR` the WiFi 7 AP on an official one.
+
+A site's device naming convention and the target-IP calculation are site specific, so they are input. The library ships no default rules. A rules object lists section patterns and how a match becomes an address:
+
+```js
+const rules = {
+	sections: [
+		{
+			id: "camera", // unique; names the rule in results
+			pattern: "\\bPOD(?<pod>\\d{1,3})\\.(?<slot>\\d{1,2})\\b", // a JS regular expression source
+			flags: "i", // optional: i m s u
+			first: "pod", // optional: the capture (a name or a 1-based index) read as the first number, 0-255
+			second: "slot", // optional: the capture read as the second number
+			aliases: { X: 100 }, // optional: a capture string that stands for a number
+			appliesTo: ["camera", "ap"], // optional: only for these device kinds
+			ip: { third: "first", fourth: "second", fourthOffset: 40 } // optional: "first" | "second" | a literal 0-255
+		}
+	],
+	ip: { prefix: "from-current" } // optional: "from-current" (the first two octets of the device's own address; the default) or "a.b"
+};
+await unifi.devices.rules.validate(rules); // { ok: true, rules: 1 }, or a VALIDATION_RULES_INVALID error naming the path
+await unifi.devices.section.parse("POD100.07 Lobby", rules, { kind: "camera" }); // { rule: "camera", first: 100, second: 7, groups: { pod: "100", slot: "07" }, rest: "Lobby", … } or null
+await unifi.devices.ip.target(row, rules, { offsets: { camera: 40 } }); // { ip: "198.51.100.47", rule: "camera", section, reason: null }
+```
+
+Rules are tried in order and the first match wins. A capture that is not a number 0-255 (and not an alias) skips the rule rather than yielding NaN. `devices.ip.target` answers `ip: null` with a `reason` (`no-name`, `name-too-long`, `no-section`, `pattern-timeout`, `rule-has-no-ip`, `no-current-ip`, `out-of-range`) when no valid address can be derived: the host octet must land on 1-254 (a /24 host octet is assumed), and `options.offsets` overrides a rule's `fourthOffset` by rule id. The patterns are compiled from data the caller passes, so they run under two guards. A scanner checks them when the rules are validated, and it checks exactly this: the pattern is at most 200 characters, the flags are `i`, `m`, `s` or `u` (no `g`/`y`), the pattern compiles, and it has no risky repeated group. A repeated group is a group followed by `*`, `+`, `{n,}`, `{n,m}` with m above 1, or `{n}` with n above 1; a group followed by `?`, `{0,1}` or `{1}` runs at most once and is not a repeat. A repeated group is risky, and rejected, when its body contains a quantifier (`*`, `+`, `?`, `{n,}` or `{n,m}`), a nested group or a `|`; the one exception is a fixed `{n}` with n up to 5 over a body that has only bounded quantifiers (no `*`, `+` or `{n,}`, no group, no `|`). So `(\w+\s?)+$` and `(a|aa)+$` are refused, while `(\d{2})+X`, `^(\d{1,3}|X)-Z`, `CAM(?:-\d+)?` and `(\d{1,3}\.){3}\d{1,3}` pass. Characters in a character class and escaped characters are text; `\p{..}`, `\u{..}` and `\k<..>` count as one token only with the `u` flag (`\k<..>` also when the pattern declares a named group). The scanner does not catch the rest, such as a chain of optional atoms (`.?.?.?`), large ranged quantifiers or several unbounded quantifiers in an unanchored pattern; those are slow, not rejected.
+
+The time limit is what bounds them. The matching of one name against the applicable rules runs in a single call into a reused `node:vm` context with a timeout, so `options.timeoutMs` (default 50, an integer from 10 to 1000, on `devices.section.parse` and `devices.ip.target`) is the budget for the whole name, not for each rule. If it runs out, the answer is unknown: the search stops at the rule at which it stopped (the one running, or the next one if the budget ran out between rules) and no later rule is tried; a match that finishes after the budget ran out is also reported as a timeout (a later, looser rule answering would make the result depend on how loaded the machine is). Nothing is thrown. `devices.ip.target` answers `ip: null` with `reason: "pattern-timeout"` and names the rule in `rule` and `skipped`; `devices.section.parse` returns null, and `{ detail: true }` returns `{ section, skipped }`. The worst case for a pass over many devices is `timeoutMs` times the number of devices (500 devices at 50 ms is 25 s of blocked event loop if every name hits the limit), in blocks of at most `timeoutMs`. A row name over 256 characters is `reason: "name-too-long"` from `devices.ip.target` (so one odd device does not abort a batch); `devices.section.parse` throws `VALIDATION_NAME_TOO_LONG`. Rules belong to the operator, not to an untrusted party.
+
+Errors are `ValidationError`s with these codes: `VALIDATION_RULES_INVALID` (a bad rules object, naming the path), `VALIDATION_ROW_REQUIRED` (not a device row), `VALIDATION_NAME_REQUIRED` and `VALIDATION_NAME_TOO_LONG` (the name), and `VALIDATION_OFFSET_INVALID` (an offset that is not an integer, or `options.offsets` that is not an object) and `VALIDATION_TIMEOUT_INVALID` (`options.timeoutMs` outside 10 to 1000). What the controller returns for a device (`type` values beyond those listed, `features` keys beyond `switching` and `accessPoint`, whether a UDM-class gateway's row carries `switch_caps` or radio fields) is not settled by the public documentation; the mapping is built from the Integration API reference, the community clients' enums and fixtures, and unifi-cli's source, and an unrecognised value is `unknown`, never guessed.
 
 ## The two API paths
 

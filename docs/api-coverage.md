@@ -2,7 +2,7 @@
 
 Every UniFi **Network** endpoint this library covers — the official Integration API surface (the published reference, developer.ui.com, network **v11.0.97**, 73 operations) and the legacy controller endpoints: the rows unifi-cli carries (`lib/api/map/map.mjs` and the older `lib/endpointMap.mjs`, merged into `src/lib/endpoints.mjs`) plus three rows unifi-cli does not have (`static_dns_*`, `network_config_update`, `client_records`), whose sources are named on their rows. One row per endpoint: the area, the official path, the lib-unifi leaf, and the status.
 
-Scope decisions (the full-scope direction): the whole Network application is in — sites, networks, WLANs, clients, devices (APs, switches, gateways), firewall, DNS, RADIUS, admins, VPN, WAN, switching, hotspot, DPI. **Protect cameras and NVRs are out of scope** for this version (their legacy rows stay in the endpoint table so a later version lifts them). Anything in neither unifi-cli nor the official API is skipped and listed below.
+Scope decisions (the full-scope direction): the whole Network application is in — sites, networks, WLANs, clients, devices (APs, switches, gateways), firewall, DNS, RADIUS, admins, VPN, WAN, switching, hotspot, DPI. **Protect cameras and NVRs are out of scope** for this version (their legacy rows stay in the endpoint table so a later version lifts them; `devices.classify` only recognises them, read-side). Anything in neither unifi-cli nor the official API is skipped and listed below.
 
 Fallback rule: a leaf prefers the official Integration API and falls back to the legacy controller API where unifi-cli covers the row; every dual-path leaf has official-absent / 401 / collection-404 → legacy tests (`tests/fallback.test.vitest.mjs`), and every write takes `{ dryRun: true }` (`tests/dryrun.test.vitest.mjs`).
 
@@ -56,6 +56,18 @@ Numbers: **73 official operations — 72 implemented, 1 skipped** (the reasons a
 | `GET /v1/sites/{siteId}/devices/{deviceId}/statistics/latest`                   | `devices.statistics.latest` | done                                                                                               |
 | `GET /v1/sites/{siteId}/device-tags`                                            | `devices.tags.list`         | done                                                                                               |
 | `GET /v1/pending-devices`                                                       | `devices.pending.list`      | done                                                                                               |
+
+### Local device leaves (no controller endpoint)
+
+Ported from unifi-cli's device layer (`lib/api/device/detect.mjs`, `calc.mjs`, `lib/api/util/extract.mjs`, `lib/manifests/*`); they read a row you already have and send nothing, so they work on rows from either lane.
+
+| source in unifi-cli                                         | lib-unifi leaf                                    | status                                                                                                                                        |
+| ----------------------------------------------------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `detect.mjs` `detectDeviceType` / `detectProtectDeviceType` | `devices.classify`                                | done — ap / switch / gateway / camera / nvr / other / unknown; camera and NVR are read-side only (Protect actions stay deferred)              |
+| `manifests/deviceManifest.json` and the model stub lists    | `devices.model.lookup`                            | done — a generic catalogue rewritten as data (`src/lib/devices/models.mjs`); the mixed or unverifiable manifest entries were not carried over |
+| `extract.mjs` `section` / `NVRSection` / `parseDeviceName`  | `devices.section.parse`, `devices.rules.validate` | done — as caller-supplied rules; no default convention ships                                                                                  |
+| `calc.mjs` `targetIP` / `targetNVRIP`                       | `devices.ip.target`                               | done — as a rule's `ip` block; the result is range-checked                                                                                    |
+| `detect.mjs` `dataDetect`, `map.mjs`                        | `—`                                               | not ported — `dataDetect` is folded into the row reader; `map.mjs` is a CLI-side cache with debug output                                      |
 
 ## Firewall
 
