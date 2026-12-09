@@ -143,6 +143,23 @@ describe("clients.fixed.ip.set: network_id on the legacy write (#15)", () => {
 		await unifi.slothlet.shutdown();
 	});
 
+	test("a transport error on the fallback write is rethrown as it is, not folded into the typed error", async () => {
+		const failFallbackPut =
+			(fetch) =>
+			async (url, init = {}) => {
+				if ((init.method ?? "GET").toUpperCase() === "PUT" && !("network_id" in JSON.parse(init.body))) {
+					fetch.calls.push({ method: "PUT", url: String(url), body: init.body });
+					throw new Error("socket hang up");
+				}
+				return fetch(url, init);
+			};
+		const { unifi, fetch } = await open([recordRoute(true), putRoute({ withNetworkId: true, ...REJECT_400 })], failFallbackPut);
+		const err = await unifi.clients.fixed.ip.set(MAC, "192.0.2.71").catch((e) => e);
+		expect(err).toMatchObject({ name: "TransportError", code: "TRANSPORT_REQUEST_FAILED" });
+		expect(putCalls(fetch)).toHaveLength(2);
+		await unifi.slothlet.shutdown();
+	});
+
 	test("dryRun returns the payload it would send first, and sends nothing", async () => {
 		const { unifi, fetch } = await open([recordRoute(true)]);
 		const plan = await unifi.clients.fixed.ip.set(MAC, "192.0.2.71", { dryRun: true });
