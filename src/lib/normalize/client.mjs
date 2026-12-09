@@ -120,7 +120,8 @@ export function officialClientFromRow(row) {
 /**
  * Finds the controller `_id` for a MAC across the legacy client records
  * (`rest/user`) and the connected clients (`stat/sta`) — the fixed-IP write
- * targets `rest/user/{id}`, so the record id is preferred.
+ * targets `rest/user/{id}`, so the record id is preferred; a connected-client
+ * row names its record by `user_id`, falling back to its own `_id`.
  *
  * @param {object[]} records `rest/user` rows
  * @param {object[]} staRows `stat/sta` rows
@@ -133,5 +134,6 @@ export function resolveClientId(records, staRows, mac) {
 	const inRecords = records.find((row) => normalizeMac(row?.mac) === wanted);
 	if (inRecords?._id) return inRecords._id;
 	const inSta = staRows.find((row) => normalizeMac(row?.mac) === wanted);
-	return inSta?._id ?? null;
+	// A stat/sta row's `user_id` names its rest/user record (unifi-cli maps `c.user_id || c._id`).
+	return inSta?.user_id ?? inSta?._id ?? null;
 }
