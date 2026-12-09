@@ -272,7 +272,7 @@ function isStatusShape(parsed) {
  * }} options
  *   `baseUrl` — the address to check, validated like `createUnifi`'s (an https origin, no path, query
  *   or userinfo; a bare host gets https). `fetch` — the injected fetch, used for every request; a caller
- *   that pins the controller's SPKI hands in its pinning fetch here too. `timeoutMs` — per request, default 10000.
+ *   that pins the controller's SPKI hands in its pinning fetch here too. `timeoutMs` — per request: an integer from 1 to 2147483647 (milliseconds), default 10000; a non-number or a value <= 0 falls back to the default.
  *   Any other key (a `credentials` object a caller copied from its `createUnifi` config, say) is ignored and never sent.
  * @returns {Promise<{
  *   kind: "unifi-os" | "standalone" | "not-unifi" | "unknown",
@@ -284,7 +284,7 @@ function isStatusShape(parsed) {
  *   not: a result that rests on one is only as good as unifi-cli's behaviour. No body or header value is returned.
  * @throws {ConfigError} CONFIG_BASE_URL_REQUIRED, CONFIG_FETCH_REQUIRED, CONFIG_BASE_URL_INVALID,
  *   CONFIG_BASE_URL_USERINFO, CONFIG_BASE_URL_QUERY, CONFIG_BASE_URL_FRAGMENT, CONFIG_BASE_URL_SCHEME,
- *   CONFIG_BASE_URL_PATH; thrown before any request is sent
+ *   CONFIG_BASE_URL_PATH, CONFIG_TIMEOUT_INVALID (a non-integer `timeoutMs`, or one above 2147483647); thrown before any request is sent
  *
  * @example
  * // Confirm a guess before any credential goes to it.

@@ -107,7 +107,7 @@ export { identifyController } from "./lib/identify.mjs";
  * @returns {Promise<object>} the composed slothlet api — the library's leaves:
  *   `capabilities()`, `networks.list()/.update()`, `clients.list()/
  *   clients.fixed.ip.set()`, `dns.records.list()`, `dns.forward.list()/.set()`.
- * @throws {ConfigError} on a missing baseUrl or a non-function fetch
+ * @throws {ConfigError} on a missing baseUrl or a non-function fetch, or CONFIG_TIMEOUT_INVALID for a non-integer or above-2147483647 `timeoutMs` / `loginTimeoutMs`
  *
  * @example
  * import { createUnifi } from "@cldmv/lib-unifi";
