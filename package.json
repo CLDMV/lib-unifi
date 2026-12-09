@@ -82,7 +82,7 @@
 		"build:ci": "npm run lint && npm run format:check && npm run build",
 		"test": "node tests/run-vitest.mjs",
 		"test:watch": "vitest --config .configs/vitest.config.mjs",
-		"test:cjs": "node tests/cjs/entry.test.cjs",
+		"test:cjs": "node tests/cjs/entry.test.cjs && node tests/cjs/identify.test.cjs",
 		"test:dist": "LIB_UNIFI_TEST_DIST=1 node tests/run-vitest.mjs",
 		"coverage": "node tests/run-vitest.mjs --coverage-quiet",
 		"ci:coverage": "npm run coverage",
