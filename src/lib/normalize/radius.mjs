@@ -29,10 +29,13 @@ import { ValidationError } from "../errors.mjs";
  * @param {object|object[]} data the caller's change: one row or an array of rows
  * @param {string|null} endpointVersion the probed endpoint version
  * @returns {object|object[]} an array of rows on `unifi_os_v2`, one object elsewhere
- * @throws {ValidationError} when more than one row is given for a one-object surface
+ * @throws {ValidationError} on no rows, a row that is not an object, or more than one row for a one-object surface
  */
 export function radiusUserBody(data, endpointVersion) {
 	const rows = Array.isArray(data) ? data : [data];
+	if (rows.length === 0 || rows.some((row) => row === null || typeof row !== "object" || Array.isArray(row))) {
+		throw new ValidationError("VALIDATION_BODY", "RADIUS users are one row object or a non-empty array of row objects, in the controller's own field names");
+	}
 	if (endpointVersion === "unifi_os_v2") return rows;
 	if (rows.length !== 1) {
 		throw new ValidationError(

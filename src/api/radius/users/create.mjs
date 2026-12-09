@@ -30,7 +30,7 @@ import { radiusUserBody } from "../../../lib/normalize/radius.mjs";
  * @param {{ dryRun?: boolean }} [options]
  * @returns {Promise<object>} `{ ok, capability: "legacy", response }`, or the dry-run
  *   description `{ dryRun: true, capability: "legacy", request: { method, url, body } }`
- * @throws {ValidationError} on a bad argument
+ * @throws {ValidationError} on no rows, a row that is not an object, or (pre-v2) more than one row
  * @throws {CapabilityError} when the legacy path is unavailable
  */
 export default async function run(data, options = {}) {

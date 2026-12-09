@@ -29,7 +29,7 @@ import { ValidationError } from "../../../lib/errors.mjs";
  * @param {{ dryRun?: boolean }} [options]
  * @returns {Promise<object>} `{ ok, capability: "legacy", response }`, or the dry-run
  *   description `{ dryRun: true, capability: "legacy", request: { method, url, body } }`
- * @throws {ValidationError} on a bad argument
+ * @throws {ValidationError} on a bad argument, or a row whose `_id` differs from `id`
  * @throws {CapabilityError} when the legacy path is unavailable
  */
 export default async function run(id, data, options = {}) {
@@ -40,5 +40,11 @@ export default async function run(id, data, options = {}) {
 		throw new ValidationError("VALIDATION_BODY", "the change must be an object or an array of rows, in the controller's own field names");
 	}
 	const caps = await requireLegacy("radius.users");
-	return legacyWrite("radius.users.update", { id, data: radiusUserBody(data, caps.endpointVersion) }, options);
+	const body = radiusUserBody(data, caps.endpointVersion);
+	for (const row of Array.isArray(body) ? body : [body]) {
+		if (row._id !== undefined && row._id !== id) {
+			throw new ValidationError("VALIDATION_BODY", `a row's _id (${JSON.stringify(row._id)}) differs from the id argument (${JSON.stringify(id)})`);
+		}
+	}
+	return legacyWrite("radius.users.update", { id, data: body }, options);
 }
