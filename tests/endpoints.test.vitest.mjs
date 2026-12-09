@@ -131,8 +131,8 @@ describe("normalizers", () => {
 	});
 
 	test("normalizeMac canonicalizes separators and case", () => {
-		expect(normalizeMac("00-00-5E-00-53-01")).toBe("00:00:5e:00:53:01");
-		expect(normalizeMac("00:00:5E:00:53:01")).toBe("00:00:5e:00:53:01");
+		expect(normalizeMac("00-00-5E-00-53-AB")).toBe("00:00:5e:00:53:ab");
+		expect(normalizeMac("00:00:5E:00:53:AB")).toBe("00:00:5e:00:53:ab");
 		expect(normalizeMac("nope")).toBe(null);
 	});
 

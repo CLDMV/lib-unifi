@@ -26,8 +26,9 @@ import { createScrubber, isIpv6, scrub } from "./helpers/scrub.mjs";
  * only its scrubber is tested here.
  */
 
-// Scrubber inputs below are generic private-range values (10.0.0.x) and documentation-range MACs on purpose: the scrubber has to replace private
-// addresses, and its stand-ins come from 192.0.2.0/24, 198.51.100.0/24 and 203.0.113.0/24 and 00:00:5e:00:53:00-63, so inputs outside those pools cannot collide with an output.
+// Scrubber inputs below are generic private-range values (10.0.0.x), generic ULA IPv6 (fd00::/8) and documentation-range MACs on purpose: the scrubber has to
+// replace private addresses, and it replaces documentation MACs too. Its stand-ins come from 192.0.2.0/24, 198.51.100.0/24 and 203.0.113.0/24, 2001:db8::/32 and
+// 00:00:5e:00:53:00-63, so inputs outside those pools (the ULA, 10.0.0.x, MACs f0 and up) cannot collide with an output.
 describe("the recorder's scrubber allow-list", () => {
 	test("allowed keys keep their shape and are scrubbed; unknown keys are dropped", () => {
 		const out = scrub(
@@ -192,6 +193,8 @@ describe("the recorder's scrubber allow-list", () => {
 		expect(out.data[0]).not.toHaveProperty("router.example.com");
 		// The allowed row keys survived.
 		expect(out.data[0].mac).toMatch(/^00:00:5e:00:53:/);
+		// A documentation MAC is replaced too, not merely normalised.
+		expect(out.data[0].mac).not.toBe("00:00:5e:00:53:f1");
 	});
 
 	test("a __proto__ key is dropped and cannot pollute the output", () => {
@@ -249,6 +252,9 @@ describe("the scrubber's value passes (unchanged behaviour on allowed keys)", ()
 		expect(out.data[0].mac).toMatch(/^00:00:5e:00:53:[0-9a-f]{2}$/);
 		expect(out.data[2].mac).toMatch(/^00:00:5e:00:53:[0-9a-f]{2}$/);
 		expect(out.data[0].mac).not.toBe(out.data[2].mac);
+		// Documentation inputs are replaced, not merely normalised.
+		expect(out.data[0].mac).not.toBe("00:00:5e:00:53:f0");
+		expect(out.data[2].mac).not.toBe("00:00:5e:00:53:f1");
 	});
 
 	test("IPs land in the RFC 5737 documentation blocks", () => {
@@ -278,7 +284,7 @@ describe("the scrubber's value passes (unchanged behaviour on allowed keys)", ()
 	});
 
 	test("IPv6 addresses map into 2001:db8::/32", () => {
-		const out = scrub({ data: [{ ipaddr: "2001:db8:abcd::1" }, { ipaddr: "2600:1700:aaaa::5" }] }, createScrubber(), "legacy-networkconf");
+		const out = scrub({ data: [{ ipaddr: "2001:db8:abcd::1" }, { ipaddr: "fd00::5" }] }, createScrubber(), "legacy-networkconf");
 		for (const ip of [out.data[0].ipaddr, out.data[1].ipaddr]) {
 			expect(ip).toMatch(/^2001:db8:/);
 		}

@@ -26,7 +26,7 @@ import { officialNetworkFromDetail, legacyNetworkFromRow } from "../../lib/norma
  * The official Integration API path is preferred; the legacy
  * `rest/networkconf` path fills in what it cannot do. The official path reads
  * the networks overview page and then each network's details (the DHCP DNS
- * override lives only in the details), so a lan's handful of networks cost
+ * override lives only in the details), so a small network's handful of networks cost
  * one request each beyond the list.
  *
  * @returns {Promise<object[]>}
