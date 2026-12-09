@@ -26,7 +26,8 @@ import { isIpv4 } from "../../lib/normalize/client.mjs";
  *
  * `patch` is `{ dns?: string[]|null, domain?: string|null }`. An empty or null
  * `dns` stops the custom servers (the gateway hands out itself); a null
- * `domain` clears the search domain.
+ * `domain` clears the search domain. At most four servers (the four DHCP DNS
+ * slots); more is refused.
  *
  * Every write takes `{ dryRun: true }` and answers the change it would make:
  * `{ dryRun: true, capability, request: { method, url, body } }`. Dry-run
@@ -52,6 +53,9 @@ export default async function update(id, patch = {}, options = {}) {
 		);
 	}
 	if (Array.isArray(dns)) {
+		if (dns.length > 4) {
+			throw new ValidationError("VALIDATION_DNS_LIST", `patch.dns takes at most 4 servers (the controller has four DHCP DNS slots), got ${dns.length}`);
+		}
 		for (const server of dns) {
 			if (typeof server !== "string" || !isIpv4(server)) {
 				throw new ValidationError("VALIDATION_DNS_SERVER", `patch.dns entries must be IPv4 addresses, got ${JSON.stringify(server)}`);
