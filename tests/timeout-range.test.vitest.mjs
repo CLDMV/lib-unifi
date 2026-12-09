@@ -15,7 +15,7 @@
 
 import { describe, expect, test, vi } from "vitest";
 import { createUnifi, identifyController } from "@cldmv/lib-unifi";
-import { normalizeConfig } from "../src/lib/config.mjs";
+import { MAX_TIMEOUT_MS, normalizeConfig } from "../src/lib/config.mjs";
 
 // CLDMV/lib-unifi#19: AbortSignal.timeout throws a RangeError at 2^32 and above, and turns anything
 // above 2^31-1 into a 1 ms timer. A finite number above 0 that it cannot use correctly (a
@@ -24,7 +24,7 @@ import { normalizeConfig } from "../src/lib/config.mjs";
 // tests/internals.test.vitest.mjs). Addresses are RFC 5737 documentation addresses.
 
 const BASE = "https://192.0.2.1";
-const MAX = 2147483647;
+const MAX = MAX_TIMEOUT_MS;
 const OPTIONS = ["timeoutMs", "loginTimeoutMs"];
 const DEFAULTS = { timeoutMs: 10000, loginTimeoutMs: 8000 };
 const config = (extra) => ({ baseUrl: BASE, fetch: () => {}, ...extra });
