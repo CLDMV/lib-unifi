@@ -25,12 +25,12 @@ const ROW = { name: "device-auth-2", x_password: "doc-radius-pass-2", tunnel_typ
 // meta.rc is "error" is a failure whatever the HTTP status; stat/user takes the
 // lowercased MAC).
 
-describe("radius.users on the pre-v2 surfaces take one object, not the v2 batch array", () => {
+describe("radius.users on the standalone legacy surface take one object, not the batch array", () => {
 	test("create unwraps a single-row batch to the object rest/account takes", async () => {
-		const fetch = mockFetch(legacyRoutes({ sysinfo: "sysinfo-7.3" }));
+		const fetch = mockFetch(legacyRoutes({ sysinfo: null, sites: false }));
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
 		const caps = await unifi.capabilities();
-		expect(caps.endpointVersion).toBe("unifi_os_v1");
+		expect(caps.endpointVersion).toBe("legacy");
 		await unifi.radius.users.create([ROW]);
 		const post = fetch.calls.find((call) => call.method === "POST" && call.pathname.includes("/rest/"));
 		expect(post.pathname).toBe("/proxy/network/api/s/default/rest/account");
@@ -39,7 +39,7 @@ describe("radius.users on the pre-v2 surfaces take one object, not the v2 batch 
 	});
 
 	test("create refuses a multi-row batch there instead of sending an array", async () => {
-		const fetch = mockFetch(legacyRoutes({ sysinfo: "sysinfo-7.3" }));
+		const fetch = mockFetch(legacyRoutes({ sysinfo: null, sites: false }));
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
 		await unifi.capabilities();
 		const before = fetch.calls.length;
@@ -51,7 +51,7 @@ describe("radius.users on the pre-v2 surfaces take one object, not the v2 batch 
 	});
 
 	test("update PUTs the object to rest/account/{id}", async () => {
-		const fetch = mockFetch(legacyRoutes({ sysinfo: "sysinfo-7.3" }));
+		const fetch = mockFetch(legacyRoutes({ sysinfo: null, sites: false }));
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
 		await unifi.capabilities();
 		await unifi.radius.users.update("r1a2b3c4d5e6f7a8b9c0d1e2", [{ _id: "r1a2b3c4d5e6f7a8b9c0d1e2", ...ROW }]);
@@ -62,7 +62,7 @@ describe("radius.users on the pre-v2 surfaces take one object, not the v2 batch 
 	});
 
 	test("the dry-run plan shows the object, and sends nothing", async () => {
-		const fetch = mockFetch(legacyRoutes({ sysinfo: "sysinfo-7.3" }));
+		const fetch = mockFetch(legacyRoutes({ sysinfo: null, sites: false }));
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
 		await unifi.capabilities();
 		const before = fetch.calls.length;
@@ -79,6 +79,43 @@ describe("radius.users on the pre-v2 surfaces take one object, not the v2 batch 
 		await unifi.radius.users.create([ROW]);
 		const post = fetch.calls.find((call) => call.method === "POST" && call.pathname.endsWith("batch_add"));
 		expect(JSON.parse(post.body)).toEqual([ROW]);
+		await unifi.slothlet.shutdown();
+	});
+});
+
+// The unifi_os_v1 rest/radiususer path and its array body are UNVERIFIED (no public source) and
+// stay as unifi-cli's working lane.
+describe("radius.users on unifi_os_v1 keep unifi-cli's rest/radiususer path and array body", () => {
+	test("create sends the array to rest/radiususer", async () => {
+		const fetch = mockFetch(legacyRoutes({ sysinfo: "sysinfo-7.3" }));
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
+		const caps = await unifi.capabilities();
+		expect(caps.endpointVersion).toBe("unifi_os_v1");
+		await unifi.radius.users.create([ROW]);
+		const post = fetch.calls.find((call) => call.method === "POST" && call.pathname.includes("/rest/"));
+		expect(post.pathname).toBe("/proxy/network/api/s/default/rest/radiususer");
+		expect(JSON.parse(post.body)).toEqual([ROW]);
+		await unifi.slothlet.shutdown();
+	});
+
+	test("update PUTs the array to rest/radiususer/{id}", async () => {
+		const fetch = mockFetch(legacyRoutes({ sysinfo: "sysinfo-7.3" }));
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
+		await unifi.capabilities();
+		await unifi.radius.users.update("r1a2b3c4d5e6f7a8b9c0d1e2", [{ _id: "r1a2b3c4d5e6f7a8b9c0d1e2", ...ROW }]);
+		const put = fetch.calls.find((call) => call.method === "PUT" && call.pathname.includes("/rest/"));
+		expect(put.pathname).toBe("/proxy/network/api/s/default/rest/radiususer/r1a2b3c4d5e6f7a8b9c0d1e2");
+		expect(JSON.parse(put.body)).toEqual([{ _id: "r1a2b3c4d5e6f7a8b9c0d1e2", ...ROW }]);
+		await unifi.slothlet.shutdown();
+	});
+
+	test("a multi-row batch goes through as unifi-cli sends it", async () => {
+		const fetch = mockFetch(legacyRoutes({ sysinfo: "sysinfo-7.3" }));
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
+		await unifi.capabilities();
+		await unifi.radius.users.create([ROW, { ...ROW, name: "device-auth-3" }]);
+		const post = fetch.calls.find((call) => call.method === "POST" && call.pathname.includes("/rest/"));
+		expect(JSON.parse(post.body)).toHaveLength(2);
 		await unifi.slothlet.shutdown();
 	});
 });

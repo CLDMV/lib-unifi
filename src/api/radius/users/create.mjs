@@ -20,9 +20,9 @@ import { radiusUserBody } from "../../../lib/normalize/radius.mjs";
  * @fileoverview `radius.users.create(users, options)` — add RADIUS user accounts. The
  * legacy batch shape unifi-cli's radius-sync sends: an ARRAY of
  * `{ name, x_password, tunnel_type, tunnel_medium_type, vlan? }` rows (`batch_add`
- * on UniFi OS v2). The older `rest/account` surfaces take ONE object per
- * request, so a one-row batch is unwrapped there and a longer one is refused
- * (VALIDATION_BODY). A single object is accepted on every surface. Legacy-only. Note: the RADIUS user's
+ * on the UniFi OS surfaces, unifi-cli's lane). The standalone `legacy`
+ * surface's `rest/account` takes ONE object per request, so a one-row batch is
+ * unwrapped there and a longer one is refused (VALIDATION_BODY). A single object is accepted on every surface. Legacy-only. Note: the RADIUS user's
  * password is part of the change being made, so a dry-run answer carries it —
  * it is payload data, not a library credential.
  *

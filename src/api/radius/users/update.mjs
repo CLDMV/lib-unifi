@@ -20,8 +20,9 @@ import { ValidationError } from "../../../lib/errors.mjs";
 /**
  * @fileoverview `radius.users.update(id, users, options)` — update RADIUS user accounts
  * (the legacy batch shape: an ARRAY of the full rows incl. `_id`, sent to
- * `batch_update` on UniFi OS v2; the older `rest/account/{id}` surfaces take
- * the one row as an object, so a one-row array is unwrapped there).
+ * `batch_update` on UniFi OS v2, the row path on unifi_os_v1; the standalone
+ * `legacy` surface's `rest/account/{id}` takes the one row as an object, so a
+ * one-row array is unwrapped there).
  * Legacy-only.
  *
  * @param {string} id the row id (`list()` rows carry it)

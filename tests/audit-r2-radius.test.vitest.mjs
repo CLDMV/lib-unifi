@@ -24,14 +24,16 @@ const ROW = { name: "device-auth-2", x_password: "doc-radius-pass-2" };
 
 // N-6
 describe("radiusUserBody", () => {
-	test("the legacy endpointVersion takes one object like unifi_os_v1", () => {
+	test("the standalone legacy endpointVersion takes one object", () => {
 		expect(radiusUserBody([ROW], "legacy")).toEqual(ROW);
 		expect(radiusUserBody(ROW, "legacy")).toEqual(ROW);
 		expect(() => radiusUserBody([ROW, ROW], "legacy")).toThrow(/one row per request/);
 	});
 
-	test("unifi_os_v2 keeps a batch array", () => {
+	test("the UniFi OS surfaces keep a batch array", () => {
 		expect(radiusUserBody(ROW, "unifi_os_v2")).toEqual([ROW]);
+		expect(radiusUserBody([ROW], "unifi_os_v1")).toEqual([ROW]);
+		expect(radiusUserBody([ROW, ROW], "unifi_os_v1")).toHaveLength(2);
 	});
 });
 
