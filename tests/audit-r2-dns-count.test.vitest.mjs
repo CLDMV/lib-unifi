@@ -20,11 +20,12 @@ import { legacyRoutes, officialRoutes, mockFetch, CONTROLLER } from "./helpers/r
 const LEGACY_CREDS = { legacy: { username: "digby", password: "doc-password" } };
 const API_KEY = { apiKey: "doc-api-key" };
 
-// N-7: the legacy body has four DHCP DNS slots and the official body four servers; a fifth was
-// dropped silently while `changed.dns` reported all of them.
+// N-7: the legacy body has four dhcpd_dns_N slots; a fifth was dropped silently while
+// `changed.dns` reported all of them. The official body copies the whole array, so the official
+// lane keeps origin/dev behaviour (round 3, S-1).
 const FIVE = ["192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4", "192.0.2.5"];
 
-describe("networks.update refuses more than four DNS servers", () => {
+describe("networks.update refuses more than four DNS servers on the legacy lane only", () => {
 	test("legacy", async () => {
 		const fetch = mockFetch(legacyRoutes());
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
@@ -34,12 +35,11 @@ describe("networks.update refuses more than four DNS servers", () => {
 		await unifi.slothlet.shutdown();
 	});
 
-	test("official", async () => {
+	test("official: five servers go out as given", async () => {
 		const fetch = mockFetch(officialRoutes());
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: API_KEY });
-		await expect(unifi.networks.update("11111111-2222-4333-8444-555555555555", { dns: FIVE }, { dryRun: true })).rejects.toMatchObject({
-			code: "VALIDATION_DNS_LIST"
-		});
+		const plan = await unifi.networks.update("11111111-2222-4333-8444-555555555555", { dns: FIVE }, { dryRun: true });
+		expect(plan.request.body.ipv4Configuration.dhcpConfiguration.dnsServerIpAddressesOverride).toEqual(FIVE);
 		await unifi.slothlet.shutdown();
 	});
 

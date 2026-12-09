@@ -26,8 +26,8 @@ import { isIpv4 } from "../../lib/normalize/client.mjs";
  *
  * `patch` is `{ dns?: string[]|null, domain?: string|null }`. An empty or null
  * `dns` stops the custom servers (the gateway hands out itself); a null
- * `domain` clears the search domain. At most four servers (the four DHCP DNS
- * slots); more is refused.
+ * `domain` clears the search domain. The legacy API has four DHCP DNS slots, so
+ * it refuses more than four servers; the official API takes the whole list.
  *
  * Every write takes `{ dryRun: true }` and answers the change it would make:
  * `{ dryRun: true, capability, request: { method, url, body } }`. Dry-run
@@ -36,7 +36,7 @@ import { isIpv4 } from "../../lib/normalize/client.mjs";
  * @param {string} id the network id (`network.id` from `networks.list()`)
  * @param {{ dns?: string[]|null, domain?: string|null }} patch
  * @param {{ dryRun?: boolean }} [options]
- * @returns {Promise<object>} `{ ok, capability, id, changed }`, or the dry-run
+ * @returns {Promise<object>} `{ ok: true, capability, id, changed }`, or the dry-run
  *   request description
  * @throws {CapabilityError} when neither path can serve the write
  * @throws {ValidationError} on a bad id or patch
@@ -53,12 +53,6 @@ export default async function update(id, patch = {}, options = {}) {
 		);
 	}
 	if (Array.isArray(dns)) {
-		if (dns.length > 4) {
-			throw new ValidationError(
-				"VALIDATION_DNS_LIST",
-				`patch.dns takes at most 4 servers (the controller has four DHCP DNS slots), got ${dns.length}`
-			);
-		}
 		for (const server of dns) {
 			if (typeof server !== "string" || !isIpv4(server)) {
 				throw new ValidationError("VALIDATION_DNS_SERVER", `patch.dns entries must be IPv4 addresses, got ${JSON.stringify(server)}`);
@@ -87,6 +81,14 @@ export default async function update(id, patch = {}, options = {}) {
 		return { ok: true, capability: "official", id, changed };
 	}
 	if (caps.networks === "legacy") {
+		// The legacy body has four dhcpd_dns_N slots; a fifth server would be dropped
+		// silently. (The official body carries the whole array, so it is not capped.)
+		if (Array.isArray(dns) && dns.length > 4) {
+			throw new ValidationError(
+				"VALIDATION_DNS_LIST",
+				`patch.dns takes at most 4 servers on the legacy API (four dhcpd_dns slots), got ${dns.length}`
+			);
+		}
 		const body = legacyNetworkUpdateBody({ dns, domain });
 		const response = await transports().call("networks.update", { id, data: body, table: "legacy", dryRun });
 		if (dryRun) {
