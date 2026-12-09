@@ -6,8 +6,8 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-11-28T03:44:11-08:00 (1795866251)
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-09T08:59:42-08:00 (1796835582)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -140,7 +140,7 @@ export function legacyForwardBody(forward) {
 
 /**
  * True when a domain string is a plain domain name (no scheme, no slash, at
- * least one dot-separated label). Reverse zones like `1.0.10.in-addr.arpa` are
+ * least one dot-separated label). Reverse zones like `2.0.192.in-addr.arpa` are
  * domains like any other and pass.
  * @param {string} domain
  * @returns {boolean}

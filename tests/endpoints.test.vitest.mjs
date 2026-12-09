@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:56:08-08:00 (1795870568)
+ *	@Last modified time: 2026-12-09T08:59:43-08:00 (1796835583)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -131,7 +131,7 @@ describe("normalizers", () => {
 	});
 
 	test("normalizeMac canonicalizes separators and case", () => {
-		expect(normalizeMac("AA-BB-CC-DD-EE-FF")).toBe("aa:bb:cc:dd:ee:ff");
+		expect(normalizeMac("00-00-5E-00-53-01")).toBe("00:00:5e:00:53:01");
 		expect(normalizeMac("00:00:5E:00:53:01")).toBe("00:00:5e:00:53:01");
 		expect(normalizeMac("nope")).toBe(null);
 	});
@@ -144,8 +144,8 @@ describe("normalizers", () => {
 
 	test("resolveClientId prefers the rest/user record, falls back to stat/sta", () => {
 		const records = [{ _id: "rec", mac: "00:00:5e:00:53:01" }];
-		const staRows = [{ _id: "sta", mac: "AA:BB:CC:DD:EE:FF" }];
-		expect(resolveClientId(records, staRows, "AA-BB-CC-DD-EE-FF")).toBe("sta");
+		const staRows = [{ _id: "sta", mac: "00:00:5E:00:53:02" }];
+		expect(resolveClientId(records, staRows, "00-00-5E-00-53-02")).toBe("sta");
 		expect(resolveClientId(records, staRows, "00:00:5e:00:53:01")).toBe("rec");
 		expect(resolveClientId(records, staRows, "00:00:5e:00:53:ff")).toBe(null);
 	});
@@ -159,7 +159,7 @@ describe("normalizers", () => {
 			ipv4Configuration: {
 				hostIpAddress: "192.0.2.1",
 				prefixLength: 24,
-				dhcpConfiguration: { mode: "SERVER", domainName: "old", dnsServerIpAddressesOverride: ["10.9.9.9"] }
+				dhcpConfiguration: { mode: "SERVER", domainName: "old", dnsServerIpAddressesOverride: ["192.0.2.53"] }
 			}
 		};
 		const body = officialNetworkUpdateBody(detail, { dns: ["192.0.2.166"], domain: "new" });
@@ -224,11 +224,11 @@ describe("normalizers", () => {
 
 	test("domain and IP-literal validation", () => {
 		expect(isDomainName("homelab.example.com")).toBe(true);
-		expect(isDomainName("1.0.10.in-addr.arpa")).toBe(true);
+		expect(isDomainName("2.0.192.in-addr.arpa")).toBe(true);
 		expect(isDomainName("https://homelab.example.com")).toBe(false);
 		expect(isDomainName("no-slashes-or-spaces allowed")).toBe(false);
 		expect(isIpLiteral("192.0.2.166")).toBe(true);
-		expect(isIpLiteral("100.64.178.0")).toBe(true);
+		expect(isIpLiteral("203.0.113.7")).toBe(true);
 		expect(isIpLiteral("2001:db8::1")).toBe(true);
 		expect(isIpLiteral("homelab.example.com")).toBe(false);
 	});

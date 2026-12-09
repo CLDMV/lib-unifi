@@ -6,8 +6,8 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-11-29T11:30:00-08:00 (1795980600)
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-09T08:59:41-08:00 (1796835581)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -79,7 +79,7 @@ import { bindInstance } from "#registry";
  *   timeoutMs?: number,
  *   loginTimeoutMs?: number,
  * }} config
- *   `baseUrl` — the controller, e.g. "https://10.0.0.1" (https is assumed
+ *   `baseUrl` — the controller, e.g. "https://192.0.2.1" (https is assumed
  *   without a scheme). `fetch` — the fetch the library uses for every request;
  *   the library never opens sockets itself, so a caller that needs TLS pinning
  *   or a LAN-bound route hands in a fetch that does it (`tls.spkiPins` is
@@ -97,7 +97,7 @@ import { bindInstance } from "#registry";
  * @example
  * import { createUnifi } from "@cldmv/lib-unifi";
  * const unifi = await createUnifi({
- *   baseUrl: "https://10.0.0.1",
+ *   baseUrl: "https://192.0.2.1",
  *   fetch,
  *   credentials: { apiKey: "...", legacy: { username: "digby", password: "..." } },
  * });

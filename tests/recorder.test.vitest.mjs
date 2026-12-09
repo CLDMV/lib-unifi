@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T10:40:00-08:00 (1795896000)
+ *	@Last modified time: 2026-12-09T08:59:44-08:00 (1796835584)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,6 +26,8 @@ import { createScrubber, isIpv6, scrub } from "./helpers/scrub.mjs";
  * only its scrubber is tested here.
  */
 
+// Scrubber inputs below are generic private-range values (10.0.0.x) and documentation-range MACs on purpose: the scrubber has to replace private
+// addresses, and its stand-ins come from 192.0.2.0/24, 198.51.100.0/24 and 203.0.113.0/24 and 00:00:5e:00:53:00-63, so inputs outside those pools cannot collide with an output.
 describe("the recorder's scrubber allow-list", () => {
 	test("allowed keys keep their shape and are scrubbed; unknown keys are dropped", () => {
 		const out = scrub(
@@ -35,13 +37,13 @@ describe("the recorder's scrubber allow-list", () => {
 					{
 						_id: "a1b2c3d4e5f6a7b8c9d0e1f2",
 						name: "Office AP 1st floor",
-						hostname: "udm-pro.homelab.example.internal",
-						mac: "aa:bb:cc:dd:ee:ff",
-						fixed_ip: "10.0.14.200",
+						hostname: "gateway.home.arpa",
+						mac: "00:00:5e:00:53:f0",
+						fixed_ip: "10.0.0.1",
 						use_fixedip: true,
 						// Not part of the endpoint's documented shape:
-						serial: "F09FC2ABCDEF",
-						last_ip: "10.0.14.201",
+						serial: "SERIAL-EXAMPLE-1",
+						last_ip: "10.0.0.2",
 						attackerNote: "exfil-note"
 					}
 				]
@@ -52,12 +54,12 @@ describe("the recorder's scrubber allow-list", () => {
 		const rendered = JSON.stringify(out);
 		for (const secret of [
 			"Office AP 1st floor",
-			"udm-pro.homelab.example.internal",
-			"aa:bb:cc:dd:ee:ff",
-			"10.0.14.200",
+			"gateway.home.arpa",
+			"00:00:5e:00:53:f0",
+			"10.0.0.1",
 			"a1b2c3d4e5f6a7b8c9d0e1f2",
-			"F09FC2ABCDEF",
-			"10.0.14.201",
+			"SERIAL-EXAMPLE-1",
+			"10.0.0.2",
 			"exfil-note"
 		]) {
 			expect(rendered.includes(secret), secret).toBe(false);
@@ -155,9 +157,9 @@ describe("the recorder's scrubber allow-list", () => {
 
 	test("bare 12-hex MACs are scrubbed like separated ones", () => {
 		const scrubber = createScrubber();
-		const out = scrub({ data: [{ mac: "a1b2c3d4e5f6", hostname: "ap.example.test" }] }, scrubber, "legacy-clients");
+		const out = scrub({ data: [{ mac: "00005e0053f9", hostname: "ap.example.test" }] }, scrubber, "legacy-clients");
 		expect(out.data[0].mac).toMatch(/^00:00:5e:00:53:[0-9a-f]{2}$/);
-		expect(out.data[0].mac).not.toBe("a1b2c3d4e5f6");
+		expect(out.data[0].mac).not.toBe("00005e0053f9");
 	});
 
 	test("a 4-group IPv6 prefix is read as an IPv6 and scrubbed", () => {
@@ -174,9 +176,9 @@ describe("the recorder's scrubber allow-list", () => {
 			{
 				data: [
 					{
-						mac: "aa:bb:cc:dd:ee:01",
-						"aa:bb:cc:dd:ee:ff": { ip: "10.0.14.22" },
-						"router.example.com": { ip: "10.0.14.23" }
+						mac: "00:00:5e:00:53:f1",
+						"00:00:5e:00:53:f0": { ip: "10.0.0.3" },
+						"router.example.com": { ip: "10.0.0.4" }
 					}
 				]
 			},
@@ -184,9 +186,9 @@ describe("the recorder's scrubber allow-list", () => {
 			"legacy-clients"
 		);
 		const rendered = JSON.stringify(out);
-		expect(rendered.includes("aa:bb:cc:dd:ee:ff")).toBe(false);
+		expect(rendered.includes("00:00:5e:00:53:f0")).toBe(false);
 		expect(rendered.includes("router.example.com")).toBe(false);
-		expect(out.data[0]).not.toHaveProperty("aa:bb:cc:dd:ee:ff");
+		expect(out.data[0]).not.toHaveProperty("00:00:5e:00:53:f0");
 		expect(out.data[0]).not.toHaveProperty("router.example.com");
 		// The allowed row keys survived.
 		expect(out.data[0].mac).toMatch(/^00:00:5e:00:53:/);
@@ -219,11 +221,11 @@ describe("the scrubber's value passes (unchanged behaviour on allowed keys)", ()
 			{
 				_id: "a1b2c3d4e5f6a7b8c9d0e1f2",
 				name: "Front desk printer",
-				hostname: "printer.example-corp.net",
-				mac: "aa:bb:cc:dd:ee:ff",
-				fixed_ip: "10.0.14.200",
+				hostname: "printer.home.arpa",
+				mac: "00:00:5e:00:53:f0",
+				fixed_ip: "10.0.0.1",
 				use_fixedip: true,
-				local_dns_record: "printer.example-corp.net"
+				local_dns_record: "printer.home.arpa"
 			}
 		]
 	};
@@ -231,13 +233,7 @@ describe("the scrubber's value passes (unchanged behaviour on allowed keys)", ()
 	test("names, MACs, IPs and ids are all replaced", () => {
 		const out = scrub(SYNTHETIC, createScrubber(), "legacy-user-records");
 		const rendered = JSON.stringify(out);
-		for (const secret of [
-			"Front desk printer",
-			"printer.example-corp.net",
-			"aa:bb:cc:dd:ee:ff",
-			"10.0.14.200",
-			"a1b2c3d4e5f6a7b8c9d0e1f2"
-		]) {
+		for (const secret of ["Front desk printer", "printer.home.arpa", "00:00:5e:00:53:f0", "10.0.0.1", "a1b2c3d4e5f6a7b8c9d0e1f2"]) {
 			expect(rendered.includes(secret), secret).toBe(false);
 		}
 	});
@@ -245,7 +241,7 @@ describe("the scrubber's value passes (unchanged behaviour on allowed keys)", ()
 	test("MACs map into the documentation range consistently", () => {
 		const scrubber = createScrubber();
 		const out = scrub(
-			{ data: [{ mac: "aa:bb:cc:dd:ee:ff" }, { mac: "aa:bb:cc:dd:ee:ff" }, { mac: "AA-BB-CC-DD-EE-01" }] },
+			{ data: [{ mac: "00:00:5e:00:53:f0" }, { mac: "00:00:5e:00:53:f0" }, { mac: "00-00-5E-00-53-F1" }] },
 			scrubber,
 			"legacy-clients"
 		);
@@ -256,7 +252,7 @@ describe("the scrubber's value passes (unchanged behaviour on allowed keys)", ()
 	});
 
 	test("IPs land in the RFC 5737 documentation blocks", () => {
-		const out = scrub({ data: [{ fixed_ip: "10.0.14.22" }, { fixed_ip: "10.0.14.200" }] }, createScrubber(), "legacy-clients");
+		const out = scrub({ data: [{ fixed_ip: "10.0.0.3" }, { fixed_ip: "10.0.0.1" }] }, createScrubber(), "legacy-clients");
 		for (const ip of [out.data[0].fixed_ip, out.data[1].fixed_ip]) {
 			expect(ip).toMatch(/^(192\.0\.2|198\.51\.100|203\.0\.113)\.\d{1,3}$/);
 		}
@@ -276,8 +272,8 @@ describe("the scrubber's value passes (unchanged behaviour on allowed keys)", ()
 
 	test("a shared scrubber maps the same source value to the same stand-in across calls", () => {
 		const scrubber = createScrubber();
-		const first = scrub({ data: [{ mac: "aa:bb:cc:dd:ee:ff", fixed_ip: "10.0.14.22" }] }, scrubber, "legacy-clients");
-		const second = scrub({ data: [{ mac: "aa:bb:cc:dd:ee:ff", fixed_ip: "10.0.14.22" }] }, scrubber, "legacy-clients");
+		const first = scrub({ data: [{ mac: "00:00:5e:00:53:f0", fixed_ip: "10.0.0.3" }] }, scrubber, "legacy-clients");
+		const second = scrub({ data: [{ mac: "00:00:5e:00:53:f0", fixed_ip: "10.0.0.3" }] }, scrubber, "legacy-clients");
 		expect(second).toEqual(first);
 	});
 
@@ -309,11 +305,11 @@ describe("the scrubber's value passes (unchanged behaviour on allowed keys)", ()
 
 	test("only RFC 2606 names survive the domain pass", () => {
 		const out = scrub(
-			{ data: [{ local_dns_record: "nas.acme.com", name: "keep-docs.example.com" }] },
+			{ data: [{ local_dns_record: "nas.home.arpa", name: "keep-docs.example.com" }] },
 			createScrubber(),
 			"legacy-user-records"
 		);
-		expect(out.data[0].local_dns_record).not.toContain("acme.com");
+		expect(out.data[0].local_dns_record).not.toContain("home.arpa");
 		expect(out.data[0].name).toBe("name-example");
 	});
 });

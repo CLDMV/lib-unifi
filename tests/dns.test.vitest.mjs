@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:56:08-08:00 (1795870568)
+ *	@Last modified time: 2026-12-09T08:59:43-08:00 (1796835583)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -147,11 +147,11 @@ describe("dns.forward.set", () => {
 			fetch,
 			credentials: { legacy: { username: "digby", password: "doc-password" } }
 		});
-		const plan = await unifi.dns.forward.set({ domain: "example.ts.net", target: "198.51.100.53" }, { dryRun: true });
+		const plan = await unifi.dns.forward.set({ domain: "host.example.net", target: "198.51.100.53" }, { dryRun: true });
 		expect(plan.dryRun).toBe(true);
 		expect(plan.capability).toBe("legacy");
 		expect(plan.request.method).toBe("POST");
-		expect(plan.request.body).toEqual({ enabled: true, key: "example.ts.net", record_type: "forward", value: "198.51.100.53" });
+		expect(plan.request.body).toEqual({ enabled: true, key: "host.example.net", record_type: "forward", value: "198.51.100.53" });
 		expect(fetch.calls.filter((call) => call.method === "POST" && !call.pathname.includes("login"))).toHaveLength(0);
 		await unifi.slothlet.shutdown();
 	});
@@ -183,11 +183,11 @@ describe("dns.forward.set", () => {
 			fetch,
 			credentials: { legacy: { username: "digby", password: "doc-password" } }
 		});
-		const result = await unifi.dns.forward.set({ domain: "0.0.10.in-addr.arpa", target: "192.0.2.166" });
+		const result = await unifi.dns.forward.set({ domain: "2.0.192.in-addr.arpa", target: "192.0.2.166" });
 		expect(result).toMatchObject({ ok: true, created: true });
 		const post = fetch.calls.find((call) => call.method === "POST" && call.pathname.includes("static-dns"));
 		expect(post).toBeTruthy();
-		expect(JSON.parse(post.body)).toEqual({ enabled: true, key: "0.0.10.in-addr.arpa", record_type: "forward", value: "192.0.2.166" });
+		expect(JSON.parse(post.body)).toEqual({ enabled: true, key: "2.0.192.in-addr.arpa", record_type: "forward", value: "192.0.2.166" });
 		await unifi.slothlet.shutdown();
 	});
 

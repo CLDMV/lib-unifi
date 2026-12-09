@@ -6,8 +6,8 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-11-29T09:35:00-08:00 (1795973700)
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-09T08:59:41-08:00 (1796835581)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -59,7 +59,7 @@ export const OFFICIAL_BASE_PATH = "/proxy/network/integration/v1";
  */
 export function normalizeConfig(raw = {}) {
 	if (typeof raw?.baseUrl !== "string" || raw.baseUrl.trim() === "") {
-		throw new ConfigError("CONFIG_BASE_URL_REQUIRED", 'createUnifi requires a `baseUrl`, e.g. "https://10.0.0.1"');
+		throw new ConfigError("CONFIG_BASE_URL_REQUIRED", 'createUnifi requires a `baseUrl`, e.g. "https://192.0.2.1"');
 	}
 	if (typeof raw.fetch !== "function") {
 		throw new ConfigError("CONFIG_FETCH_REQUIRED", "createUnifi requires an injected `fetch` — the library never opens sockets itself");

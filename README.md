@@ -7,14 +7,14 @@ It covers the whole UniFi **Network** application (Protect cameras and NVRs are 
 ```js
 import { createUnifi } from "@cldmv/lib-unifi";
 const unifi = await createUnifi({
-	baseUrl: "https://10.0.0.1",
+	baseUrl: "https://192.0.2.1",
 	fetch, // the fetch the library uses; it never opens sockets itself
 	credentials: { apiKey, legacy: { username, password } }, // plain values — or a getter/promise, resolved once at compose time
 	tls: { spkiPins } // counted on the capabilities report; pinning itself is the injected fetch's business
 });
 await unifi.capabilities(); // { networks, clients, fixedIp, dns: { records, forward }, official, officialError, tls, version, … }
 await unifi.networks.list(); // every network/VLAN: id, name, vlan, cidr, gateway, dhcp { range, leaseSec }, dns { servers, domain }, kind
-await unifi.networks.update(id, { dns: ["10.0.1.166"], domain: "homelab.example.com" });
+await unifi.networks.update(id, { dns: ["192.0.2.53"], domain: "homelab.example.com" });
 await unifi.clients.list({ active: true }); // mac, ip, hostname, network, fixed — the official list is enriched from the legacy records when both paths serve
 await unifi.clients.fixed.ip.set("00:00:5e:00:53:01", "192.0.2.10"); // resolves the MAC to the controller _id first; answers { ok, payloadForm, … }
 await unifi.dns.records.list();
