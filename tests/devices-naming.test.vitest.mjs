@@ -474,7 +474,7 @@ describe("the match time limit", () => {
 			skipped: [{ rule: "slow", reason: "pattern-timeout" }]
 		});
 		// The same rules answer from the later rule when the name lets the slow rule finish.
-		expect(await unifi.devices.ip.target(camera("POD100.07"), rules)).toMatchObject({
+		expect(await unifi.devices.ip.target(camera("POD100.07"), rules, { timeoutMs: 1000 })).toMatchObject({
 			ip: "198.51.100.47",
 			rule: "camera",
 			reason: null,
