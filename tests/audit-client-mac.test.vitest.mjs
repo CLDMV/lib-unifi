@@ -30,7 +30,7 @@ describe("clients.get on the legacy path addresses stat/user by the lowercased M
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
 		await unifi.clients.get(" 00:00:5E:00:53:0B ");
 		const call = fetch.calls.find((entry) => entry.pathname.includes("/stat/user/"));
-		expect(call.pathname.endsWith("/stat/user/00%3A00%3A5e%3A00%3A53%3A0b")).toBe(true);
+		expect(call.pathname.endsWith("/stat/user/00:00:5e:00:53:0b")).toBe(true);
 		await unifi.slothlet.shutdown();
 	});
 });

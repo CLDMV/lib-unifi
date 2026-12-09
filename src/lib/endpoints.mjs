@@ -19,21 +19,24 @@ import { ValidationError } from "./errors.mjs";
  * @fileoverview The legacy endpoint template table, merged from unifi-cli's
  * two copies (`lib/api/map/map.mjs` and the older standalone
  * `lib/endpointMap.mjs`) — lib-unifi keeps one. Every row unifi-cli carries
- * stays as written: the device/client rows, `networkconf`, `stat/sites`,
- * `portconf`, the RADIUS user rows (all three versions) and the admin rows,
- * plus the Protect `camera_*` rows — the leaves the full-scope build exposes
- * lift them (Protect itself stays out of scope; its rows stay in the table so
- * a later version lifts them without re-porting, per PLAN §6.2).
+ * stays as written, apart from the two corrections below: the device/client
+ * rows, `networkconf`, `stat/sites`, `portconf`, the RADIUS user rows (all
+ * three versions) and the admin rows, plus the Protect `camera_*` rows — the
+ * leaves the full-scope build exposes lift them (Protect itself stays out of
+ * scope; its rows stay in the table so a later version lifts them without
+ * re-porting, per PLAN §6.2).
  *
- * One correction against the merge: `stat/sysinfo` (`site_info`) belongs to
- * the `unifi_os_v1` table, not `legacy` — the plan's port table says so
- * explicitly, and the probe reads it from the version table it classified.
+ * Two corrections against unifi-cli's tables. First, `stat/sysinfo`
+ * (`site_info`) belongs to the `unifi_os_v1` table, not `legacy` — the plan's
+ * port table says so explicitly, and the probe reads it from the version table
+ * it classified. Second, the `unifi_os_v1` RADIUS rows use `rest/account`
+ * (the documented collection) instead of unifi-cli's `rest/radiususer`.
  *
  * Paths are relative to the site's `host_url + apiPrefix` and carry `{site}` /
  * `{id}` substitution, exactly like unifi-cli's `get()` — except that every
- * substituted value is URL-encoded and an empty, `.` or `..` value is refused
- * (review S-B): an unencoded id could carry `../` traversal or a query string
- * onto a neighbouring path.
+ * substituted value is URL-encoded (a ":" stays as written) and an empty, `.`
+ * or `..` value is refused (review S-B): an unencoded id could carry `../`
+ * traversal or a query string onto a neighbouring path.
  */
 
 /** Endpoint types, as unifi-cli's detection names them. */
@@ -166,7 +169,9 @@ export function resolveEndpoint(apiEndPointType, apiEndPointVersion, key, vars =
 			throw new ValidationError("VALIDATION_ID_REQUIRED", `the {${name}} path segment refuses ${JSON.stringify(String(value))}`);
 		}
 		// Encoded, so a traversal ("../..") or a query injection ("abc?x=1#") stays
-		// inside the one path segment it was given for.
-		return encodeURIComponent(String(value));
+		// inside the one path segment it was given for. ":" is a legal path character
+		// that cannot traverse, and community clients send MACs with raw colons, so it
+		// stays as written.
+		return encodeURIComponent(String(value)).replace(/%3A/gi, ":");
 	});
 }
