@@ -16,18 +16,22 @@
 import { self } from "@cldmv/slothlet/runtime";
 import { CapabilityError, ValidationError } from "../../lib/errors.mjs";
 import { officialGet, legacyRead } from "../../lib/crud.mjs";
+import { normalizeMac } from "../../lib/normalize/client.mjs";
 
 /**
  * @fileoverview `devices.get(id)` — one device's full row: the Integration
  * API's adopted-device detail (interfaces, ports with PoE state, radios,
- * uplink) on the official path, the legacy `stat/device/{id}` row on the
- * legacy path. The id is the controller's own id per path — the Integration
- * API's UUID on the official path, the legacy row's 24-hex `_id` on the
- * legacy path — and the detail shapes differ the same way `devices.list`'s
- * rows do (review S-C): neither path's row is normalized onto the other's.
+ * uplink) on the official path, the legacy `stat/device/{mac}` row on the
+ * legacy path. The legacy read is addressed by the device's lowercased,
+ * trimmed MAC (the Art-of-WiFi client's addressing; no source addresses it by
+ * `_id`): pass the MAC, or a 24-hex `_id` from a `devices.list()` row, which is
+ * resolved to its MAC through the list rows (an `_id` no row matches answers
+ * null). The official path takes the Integration API's UUID. The detail
+ * shapes differ the same way `devices.list`'s rows do (review S-C): neither
+ * path's row is normalized onto the other's.
  *
- * @param {string} id the device id
- * @returns {Promise<object>} the device row as the serving path answers it
+ * @param {string} id the device id (the UUID on the official path; the MAC or a list row's `_id` on the legacy path)
+ * @returns {Promise<object|null>} the device row as the serving path answers it, or null when a legacy `_id` matches no device
  * @throws {ValidationError} on a missing id
  * @throws {CapabilityError} when neither path can serve the read
  */
@@ -42,7 +46,13 @@ export default async function get(id) {
 	if (caps.endpointVersion !== null) {
 		// The legacy detail answers the { meta, data } envelope — the leaf
 		// returns the row.
-		const rows = await legacyRead("devices.get", { id });
+		let mac = normalizeMac(id);
+		if (!mac) {
+			const listed = await legacyRead("devices.list");
+			mac = normalizeMac(listed.find((row) => row?._id === id.trim())?.mac);
+			if (!mac) return null;
+		}
+		const rows = await legacyRead("devices.get", { id: mac });
 		return Array.isArray(rows) ? (rows[0] ?? null) : rows;
 	}
 	throw new CapabilityError(

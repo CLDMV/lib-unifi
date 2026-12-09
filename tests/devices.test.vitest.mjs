@@ -51,12 +51,12 @@ describe("devices.list / devices.get (dual path)", () => {
 		await unifi.slothlet.shutdown();
 	});
 
-	test("legacy: the stat/device/{id} detail row", async () => {
+	test("legacy: the stat/device/{mac} detail row (a list row's _id resolves to its MAC)", async () => {
 		const fetch = mockFetch(legacyRoutes());
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
 		const device = await unifi.devices.get("b1a2b3c4d5e6f7a8b9c0d1e2");
 		expect(device.port_table[0].port_idx).toBe(1);
-		const detail = fetch.calls.find((call) => call.pathname.endsWith("/stat/device/b1a2b3c4d5e6f7a8b9c0d1e2"));
+		const detail = fetch.calls.find((call) => call.pathname.endsWith("/stat/device/00:00:5e:00:53:0a"));
 		expect(detail).toBeTruthy();
 		await unifi.slothlet.shutdown();
 	});
