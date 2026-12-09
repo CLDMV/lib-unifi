@@ -25,13 +25,13 @@ import { normalizeMac } from "../../lib/normalize/client.mjs";
  * legacy path. The legacy read is addressed by the device's lowercased,
  * trimmed MAC (the Art-of-WiFi client's addressing; no source addresses it by
  * `_id`): pass the MAC, or a 24-hex `_id` from a `devices.list()` row, which is
- * resolved to its MAC through the list rows (an `_id` no row matches answers
- * null). The official path takes the Integration API's UUID. The detail
+ * resolved to its MAC through the list rows (any other string is sent as given,
+ * like `clients.get`). The official path takes the Integration API's UUID. The detail
  * shapes differ the same way `devices.list`'s rows do (review S-C): neither
  * path's row is normalized onto the other's.
  *
  * @param {string} id the device id (the UUID on the official path; the MAC or a list row's `_id` on the legacy path)
- * @returns {Promise<object|null>} the device row as the serving path answers it, or null when a legacy `_id` matches no device
+ * @returns {Promise<object|null>} the device row as the serving path answers it (null when the controller answers an empty `data`)
  * @throws {ValidationError} on a missing id
  * @throws {CapabilityError} when neither path can serve the read
  */
@@ -46,13 +46,15 @@ export default async function get(id) {
 	if (caps.endpointVersion !== null) {
 		// The legacy detail answers the { meta, data } envelope — the leaf
 		// returns the row.
-		let mac = normalizeMac(id);
-		if (!mac) {
+		// A MAC goes out lowercased; a list row's `_id` is resolved to its MAC; any other
+		// string passes through to stat/device/{x} as given (like clients.get).
+		let target = normalizeMac(id);
+		if (!target) {
 			const listed = await legacyRead("devices.list");
-			mac = normalizeMac(listed.find((row) => row?._id === id.trim())?.mac);
-			if (!mac) return null;
+			const row = (Array.isArray(listed) ? listed : []).find((entry) => entry?._id === id.trim());
+			target = normalizeMac(row?.mac) ?? id;
 		}
-		const rows = await legacyRead("devices.get", { id: mac });
+		const rows = await legacyRead("devices.get", { id: target });
 		return Array.isArray(rows) ? (rows[0] ?? null) : rows;
 	}
 	throw new CapabilityError(

@@ -41,12 +41,4 @@ describe("legacy devices.get addresses stat/device/{mac}", () => {
 		expect(detail.pathname.endsWith("/stat/device/00:00:5e:00:53:0a")).toBe(true);
 		await unifi.slothlet.shutdown();
 	});
-
-	test("an _id no row matches answers null and sends no detail request", async () => {
-		const fetch = mockFetch(legacyRoutes());
-		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
-		expect(await unifi.devices.get("ffffffffffffffffffffffff")).toBeNull();
-		expect(fetch.calls.some((call) => /\/stat\/device\/[^/]+$/.test(call.pathname))).toBe(false);
-		await unifi.slothlet.shutdown();
-	});
 });
