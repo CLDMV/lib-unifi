@@ -14,9 +14,10 @@
  */
 
 import { self } from "@cldmv/slothlet/runtime";
-import { ApiError, CapabilityError, FixedIpWriteError, ValidationError, isUnifiError } from "../../../../lib/errors.mjs";
-import { legacyRead, transports } from "../../../../lib/crud.mjs";
-import { resolveClientId, resolveClientNetworkId, isIpv4, normalizeMac } from "../../../../lib/normalize/client.mjs";
+import { CapabilityError, ValidationError } from "../../../../lib/errors.mjs";
+import { legacyRead } from "../../../../lib/crud.mjs";
+import { resolveWriteTarget, writeFixedIp } from "../../../../lib/fixed-ip.mjs";
+import { isIpv4, normalizeMac } from "../../../../lib/normalize/client.mjs";
 
 /**
  * @fileoverview `clients.fixed.ip.set(mac, ip, options)` — the normalised
@@ -92,63 +93,7 @@ export default async function set(mac, ip, options = {}) {
 		if (err?.status !== 404) throw err;
 	}
 	const staRows = await legacyRead("clients.list");
-	const clientId = resolveClientId(records, staRows, normalizedMac);
-	if (!clientId) {
-		throw new ApiError(404, null, `no client with MAC ${normalizedMac} is known to the controller`);
-	}
-
-	const networkId = resolveClientNetworkId(records, normalizedMac);
-	const oldBody = { fixed_ip: ip, use_fixedip: true };
+	const { clientId, networkId } = resolveWriteTarget(records, staRows, normalizedMac);
 	// dryRun is snapshotted once (review S-2, same getter-flip class).
-	const dryRun = options?.dryRun === true;
-	const send = (data) => transports().call("clients.fixed.ip.set", { id: clientId, data, table: "legacy", dryRun });
-
-	if (networkId === null) {
-		const plan = await send(oldBody);
-		if (dryRun) return { ...plan, mac: normalizedMac, ip, id: clientId, payloadForm: PLAIN };
-		// A failed write threw in the transport, so a returned one succeeded.
-		return { ok: true, mac: normalizedMac, ip, id: clientId, payloadForm: PLAIN, response: plan };
-	}
-
-	const first = await send({ ...oldBody, network_id: networkId }).then(
-		(response) => ({ response }),
-		(error) => {
-			// Only a controller rejection falls back; a transport error leaves the write state unknown.
-			if (dryRun || !isUnifiError(error, "API_ERROR")) throw error;
-			return { error };
-		}
-	);
-	if (dryRun) return { ...first.response, mac: normalizedMac, ip, id: clientId, payloadForm: WITH_NETWORK_ID };
-	if ("response" in first) {
-		return { ok: true, mac: normalizedMac, ip, id: clientId, payloadForm: WITH_NETWORK_ID, response: first.response };
-	}
-
-	let response;
-	try {
-		response = await send(oldBody);
-	} catch (error) {
-		if (!isUnifiError(error, "API_ERROR")) throw error;
-		throw new FixedIpWriteError(`the controller rejected the fixed-IP write for ${normalizedMac} both with and without network_id`, {
-			attempts: [attemptOf(WITH_NETWORK_ID, first.error), attemptOf(PLAIN, error)],
-			cause: error
-		});
-	}
-	// The rejected first attempt rides along as data, so the fallback is visible in the result.
-	return {
-		ok: true,
-		mac: normalizedMac,
-		ip,
-		id: clientId,
-		payloadForm: PLAIN,
-		rejected: attemptOf(WITH_NETWORK_ID, first.error),
-		response
-	};
-}
-
-const WITH_NETWORK_ID = "with-network-id";
-const PLAIN = "without-network-id";
-
-/** One attempt as plain data: the form and the rejection, never a request body. */
-function attemptOf(form, error) {
-	return { form, code: error.code, status: error.status, controllerCode: error.controllerCode, message: error.message };
+	return writeFixedIp({ clientId, networkId, mac: normalizedMac, ip, dryRun: options?.dryRun === true });
 }
