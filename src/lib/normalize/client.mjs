@@ -138,3 +138,19 @@ export function resolveClientId(records, staRows, mac) {
 	// A stat/sta row's `user_id` names its rest/user record (unifi-cli maps `c.user_id || c._id`).
 	return inSta?.user_id || inSta?._id || null;
 }
+
+/**
+ * Finds the `network_id` the client's `rest/user` record carries — the legacy fixed-IP write sends it
+ * when there is one. Only the config record counts (never a `stat/sta` row), and only a non-empty
+ * string; anything else is "no network_id" and the write keeps the old payload.
+ *
+ * @param {object[]} records `rest/user` rows
+ * @param {string} mac normalized MAC
+ * @returns {string|null}
+ */
+export function resolveClientNetworkId(records, mac) {
+	const wanted = normalizeMac(mac);
+	if (!wanted) return null;
+	const record = records.find((row) => normalizeMac(row?.mac) === wanted);
+	return typeof record?.network_id === "string" && record.network_id !== "" ? record.network_id : null;
+}

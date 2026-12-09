@@ -98,6 +98,23 @@ export class BatchError extends UnifiError {
 	}
 }
 
+/**
+ * `clients.fixed.ip.set` tried both payload forms and the controller rejected both. `attempts` lists
+ * each try, in order, as plain data `{ form, code, status, controllerCode, message }` (`form` is
+ * "with-network-id" or "without-network-id"); it never carries a request body. A transport error is
+ * not collected here: the write state is unknown after one, so it is rethrown as it is.
+ */
+export class FixedIpWriteError extends UnifiError {
+	/**
+	 * @param {string} message
+	 * @param {{ attempts: object[], cause?: unknown }} options
+	 */
+	constructor(message, options) {
+		super("FIXED_IP_WRITE_FAILED", message, { cause: options.cause });
+		this.attempts = options.attempts;
+	}
+}
+
 /** The class names the type guard recognizes across instance boundaries. */
 const UNIFI_ERROR_NAMES = new Set([
 	"UnifiError",
@@ -107,7 +124,8 @@ const UNIFI_ERROR_NAMES = new Set([
 	"TransportError",
 	"CapabilityError",
 	"ValidationError",
-	"BatchError"
+	"BatchError",
+	"FixedIpWriteError"
 ]);
 
 /**
