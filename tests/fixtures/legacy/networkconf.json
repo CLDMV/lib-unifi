@@ -19,7 +19,7 @@
 			"dhcpd_dns_2": "192.0.2.1",
 			"dhcpd_dns_3": "",
 			"dhcpd_dns_4": "",
-			"domain_name": "homelab.example.com"
+			"domain_name": "lan.example.com"
 		},
 		{
 			"_id": "66666666777748888899000000000000",

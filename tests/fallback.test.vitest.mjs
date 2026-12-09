@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:56:08-08:00 (1795870568)
+ *	@Last modified time: 2026-12-09T09:02:01-08:00 (1796835721)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -62,7 +62,7 @@ const DUAL_PATH_LEAVES = [
 	[
 		"dns.forward.list",
 		(u) => u.dns.forward.list(),
-		(answer) => expect(answer[0]).toMatchObject({ domain: "homelab.example.com", target: "192.0.2.166" })
+		(answer) => expect(answer[0]).toMatchObject({ domain: "lan.example.com", target: "192.0.2.166" })
 	],
 	[
 		"dns.forward.set",

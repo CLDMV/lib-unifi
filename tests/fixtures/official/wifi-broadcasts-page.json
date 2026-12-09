@@ -7,7 +7,7 @@
 	"data": [
 		{
 			"id": "c8d9e0f1-a2b3-4c4d-5e6f-8a9b0c1d2e3f",
-			"name": "Homelab",
+			"name": "Lan",
 			"type": "STANDARD",
 			"enabled": true,
 			"network": {

@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:56:08-08:00 (1795870568)
+ *	@Last modified time: 2026-12-09T09:02:01-08:00 (1796835721)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -50,7 +50,7 @@ const OFFICIAL_WRITES = [
 	["networks.delete", (u, o) => u.networks.delete("66666666-7777-4888-8999-000000000000", o)],
 	["networks.update", (u, o) => u.networks.update("11111111-2222-4333-8444-555555555555", { dns: ["192.0.2.53"] }, o)],
 	["wlans.create", (u, o) => u.wlans.create({ name: "Guest", type: "STANDARD" }, o)],
-	["wlans.update", (u, o) => u.wlans.update(WLAN_ID, { name: "Homelab", type: "STANDARD" }, o)],
+	["wlans.update", (u, o) => u.wlans.update(WLAN_ID, { name: "Lan", type: "STANDARD" }, o)],
 	["wlans.delete", (u, o) => u.wlans.delete(WLAN_ID, o)],
 	["clients.guest.authorize", (u, o) => u.clients.guest.authorize("a1b2c3d4-1111-4222-8333-444455556666", { timeLimitMinutes: 60 }, o)],
 	["clients.guest.unauthorize", (u, o) => u.clients.guest.unauthorize("a1b2c3d4-1111-4222-8333-444455556666", o)],
@@ -91,7 +91,7 @@ const OFFICIAL_WRITES = [
 	],
 	["dns.records.delete", (u, o) => u.dns.records.delete("a1b2c3d4-0000-4000-8000-0000000000aa", o)],
 	["dns.forward.set", (u, o) => u.dns.forward.set({ domain: "printer.example.com", target: "192.0.2.53" }, o)],
-	["dns.forward.set (PUT branch)", (u, o) => u.dns.forward.set({ domain: "homelab.example.com", target: "192.0.2.54" }, o)],
+	["dns.forward.set (PUT branch)", (u, o) => u.dns.forward.set({ domain: "lan.example.com", target: "192.0.2.54" }, o)],
 	["hotspot.vouchers.create", (u, o) => u.hotspot.vouchers.create({ name: "guest", count: 1 }, o)],
 	["hotspot.vouchers.delete (one)", (u, o) => u.hotspot.vouchers.delete(VOUCHER_ID, o)],
 	["hotspot.vouchers.purge", (u, o) => u.hotspot.vouchers.purge(o)]

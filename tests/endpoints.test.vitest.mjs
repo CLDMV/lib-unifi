@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T08:59:43-08:00 (1796835583)
+ *	@Last modified time: 2026-12-09T09:02:01-08:00 (1796835721)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -177,13 +177,13 @@ describe("normalizers", () => {
 	});
 
 	test("the legacy update body maps dns onto dhcpd_dns_1..4 and normalizes the domain", () => {
-		expect(legacyNetworkUpdateBody({ dns: ["192.0.2.166", "192.0.2.1"], domain: "Homelab.Example.com." })).toEqual({
+		expect(legacyNetworkUpdateBody({ dns: ["192.0.2.166", "192.0.2.1"], domain: "Lan.Example.com." })).toEqual({
 			dhcpd_dns_enabled: true,
 			dhcpd_dns_1: "192.0.2.166",
 			dhcpd_dns_2: "192.0.2.1",
 			dhcpd_dns_3: "",
 			dhcpd_dns_4: "",
-			domain_name: "homelab.example.com"
+			domain_name: "lan.example.com"
 		});
 		expect(legacyNetworkUpdateBody({ dns: [] })).toEqual({
 			dhcpd_dns_enabled: false,
@@ -223,13 +223,13 @@ describe("normalizers", () => {
 	});
 
 	test("domain and IP-literal validation", () => {
-		expect(isDomainName("homelab.example.com")).toBe(true);
+		expect(isDomainName("lan.example.com")).toBe(true);
 		expect(isDomainName("2.0.192.in-addr.arpa")).toBe(true);
-		expect(isDomainName("https://homelab.example.com")).toBe(false);
+		expect(isDomainName("https://lan.example.com")).toBe(false);
 		expect(isDomainName("no-slashes-or-spaces allowed")).toBe(false);
 		expect(isIpLiteral("192.0.2.166")).toBe(true);
 		expect(isIpLiteral("203.0.113.7")).toBe(true);
 		expect(isIpLiteral("2001:db8::1")).toBe(true);
-		expect(isIpLiteral("homelab.example.com")).toBe(false);
+		expect(isIpLiteral("lan.example.com")).toBe(false);
 	});
 });

@@ -6,8 +6,8 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-11-28T03:44:11-08:00 (1795866251)
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-09T09:01:57-08:00 (1796835717)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,7 +26,7 @@ import { officialNetworkFromDetail, legacyNetworkFromRow } from "../../lib/norma
  * The official Integration API path is preferred; the legacy
  * `rest/networkconf` path fills in what it cannot do. The official path reads
  * the networks overview page and then each network's details (the DHCP DNS
- * override lives only in the details), so a homelab's handful of networks cost
+ * override lives only in the details), so a lan's handful of networks cost
  * one request each beyond the list.
  *
  * @returns {Promise<object[]>}

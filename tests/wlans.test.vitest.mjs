@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:56:09-08:00 (1795870569)
+ *	@Last modified time: 2026-12-09T09:02:02-08:00 (1796835722)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,7 +26,7 @@ describe("wlans (the Integration API's wifi/broadcasts)", () => {
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: API_KEY });
 		const wlans = await unifi.wlans.list();
 		expect(wlans).toHaveLength(1);
-		expect(wlans[0]).toMatchObject({ id: WLAN_ID, name: "Homelab", type: "STANDARD" });
+		expect(wlans[0]).toMatchObject({ id: WLAN_ID, name: "Lan", type: "STANDARD" });
 		const wlan = await unifi.wlans.get(WLAN_ID);
 		expect(wlan.securityConfiguration.type).toBe("WPA2_PERSONAL");
 		await unifi.slothlet.shutdown();
@@ -38,7 +38,7 @@ describe("wlans (the Integration API's wifi/broadcasts)", () => {
 		await unifi.capabilities();
 		const callsBefore = fetch.calls.length;
 		await unifi.wlans.create({ name: "Guest", type: "STANDARD", enabled: true });
-		await unifi.wlans.update(WLAN_ID, { name: "Homelab", type: "STANDARD", enabled: true });
+		await unifi.wlans.update(WLAN_ID, { name: "Lan", type: "STANDARD", enabled: true });
 		await unifi.wlans.delete(WLAN_ID);
 		const newCalls = fetch.calls.slice(callsBefore);
 		expect(newCalls.map((call) => call.method)).toEqual(["POST", "PUT", "DELETE"]);

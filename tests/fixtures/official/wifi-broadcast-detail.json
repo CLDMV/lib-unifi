@@ -1,7 +1,7 @@
 {
 	"_source": "Hand-written from the UniFi Network Integration API reference (developer.ui.com, network v11.0.97) \u2014 documentation addresses (RFC 5737) and MACs (RFC 7042) only; ids are patterned documentation UUIDs.",
 	"id": "c8d9e0f1-a2b3-4c4d-5e6f-8a9b0c1d2e3f",
-	"name": "Homelab",
+	"name": "Lan",
 	"type": "STANDARD",
 	"enabled": true,
 	"hideName": false,

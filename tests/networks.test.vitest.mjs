@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:56:08-08:00 (1795870568)
+ *	@Last modified time: 2026-12-09T09:02:02-08:00 (1796835722)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -31,7 +31,7 @@ describe("networks.list", () => {
 				cidr: "192.0.2.1/24",
 				gateway: "192.0.2.1",
 				dhcp: { range: null, leaseSec: 86400 },
-				dns: { servers: [], domain: "homelab.example.com" },
+				dns: { servers: [], domain: "lan.example.com" },
 				kind: "gateway"
 			},
 			{
@@ -63,7 +63,7 @@ describe("networks.list", () => {
 			cidr: "192.0.2.1/24",
 			gateway: "192.0.2.1",
 			dhcp: { range: ["192.0.2.100", "192.0.2.199"], leaseSec: 86400 },
-			dns: { servers: ["192.0.2.166", "192.0.2.1"], domain: "homelab.example.com" },
+			dns: { servers: ["192.0.2.166", "192.0.2.1"], domain: "lan.example.com" },
 			kind: "corporate"
 		});
 		expect(networks[1].dns).toEqual({ servers: [], domain: "iot.example.com" });
@@ -101,7 +101,7 @@ describe("networks.update", () => {
 				autoScaleEnabled: false,
 				dhcpConfiguration: {
 					mode: "SERVER",
-					domainName: "homelab.example.com",
+					domainName: "lan.example.com",
 					leaseTimeSeconds: 86400,
 					dhcpEnabled: true,
 					dnsServerIpAddressesOverride: ["192.0.2.166"]
@@ -118,20 +118,20 @@ describe("networks.update", () => {
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: { apiKey: "doc-api-key" } });
 		const result = await unifi.networks.update("11111111-2222-4333-8444-555555555555", {
 			dns: ["192.0.2.166"],
-			domain: "Homelab.Example.com."
+			domain: "Lan.Example.com."
 		});
 		expect(result).toMatchObject({
 			ok: true,
 			capability: "official",
 			id: "11111111-2222-4333-8444-555555555555",
-			changed: { dns: ["192.0.2.166"], domain: "Homelab.Example.com." }
+			changed: { dns: ["192.0.2.166"], domain: "Lan.Example.com." }
 		});
 		const put = fetch.calls.find((call) => call.method === "PUT");
 		expect(put).toBeTruthy();
 		const body = JSON.parse(put.body);
 		expect(body.ipv4Configuration.dhcpConfiguration.dnsServerIpAddressesOverride).toEqual(["192.0.2.166"]);
 		// The controller's own normalization: trimmed, trailing dot stripped, lowercased.
-		expect(body.ipv4Configuration.dhcpConfiguration.domainName).toBe("homelab.example.com");
+		expect(body.ipv4Configuration.dhcpConfiguration.domainName).toBe("lan.example.com");
 		// Identity and metadata never ride the write body.
 		expect(body.id).toBeUndefined();
 		expect(body.metadata).toBeUndefined();
@@ -147,7 +147,7 @@ describe("networks.update", () => {
 		});
 		const plan = await unifi.networks.update(
 			"11111111222243338444555555555555",
-			{ dns: ["192.0.2.166"], domain: "homelab.example.com" },
+			{ dns: ["192.0.2.166"], domain: "lan.example.com" },
 			{ dryRun: true }
 		);
 		expect(plan.dryRun).toBe(true);
@@ -160,7 +160,7 @@ describe("networks.update", () => {
 			dhcpd_dns_2: "",
 			dhcpd_dns_3: "",
 			dhcpd_dns_4: "",
-			domain_name: "homelab.example.com"
+			domain_name: "lan.example.com"
 		});
 		expect(JSON.stringify(plan)).not.toContain("doc-password");
 		expect(JSON.stringify(plan)).not.toContain("Cookie");

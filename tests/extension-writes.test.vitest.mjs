@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T06:10:34-08:00 (1795875034)
+ *	@Last modified time: 2026-12-09T09:02:01-08:00 (1796835721)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -139,7 +139,7 @@ describe("the extension leaves: the real sends", () => {
 		await unifi.capabilities();
 		const callsBefore = fetch.calls.length;
 		await unifi.wlans.create({ name: "Guest", type: "STANDARD" });
-		await unifi.wlans.update(WLAN_ID, { name: "Homelab", type: "STANDARD" });
+		await unifi.wlans.update(WLAN_ID, { name: "Lan", type: "STANDARD" });
 		await unifi.wlans.delete(WLAN_ID);
 		expect(fetch.calls.slice(callsBefore).map((call) => call.method)).toEqual(["POST", "PUT", "DELETE"]);
 		await unifi.slothlet.shutdown();
@@ -211,7 +211,7 @@ describe("the single-resource reads and their validation", () => {
 		expect((await unifi.firewall.acl.get(ACL_ID)).action).toBe("BLOCK");
 		expect((await unifi.firewall.matching.get(MATCHING_ID)).name).toBe("NTP servers");
 		expect((await unifi.firewall.policies.get(POLICY_ID)).name).toBe("Allow IoT to NTP");
-		expect((await unifi.wlans.get(WLAN_ID)).name).toBe("Homelab");
+		expect((await unifi.wlans.get(WLAN_ID)).name).toBe("Lan");
 		expect((await unifi.hotspot.vouchers.get(VOUCHER_ID)).code).toBe(4861409510);
 		expect((await unifi.switching.lags.get(LAG_ID)).members[0].portIdxs).toEqual([23, 24]);
 		expect((await unifi.switching.stacks.get(STACK_ID)).units[0].role).toBe("MASTER");

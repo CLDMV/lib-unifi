@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T08:59:43-08:00 (1796835583)
+ *	@Last modified time: 2026-12-09T09:02:00-08:00 (1796835720)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -32,7 +32,7 @@ describe("dns.records.list", () => {
 			data: { ipv4Address: "198.51.100.50" },
 			origin: "USER_DEFINED"
 		});
-		expect(records[1]).toMatchObject({ type: "FORWARD_DOMAIN", domain: "homelab.example.com", data: { ipAddress: "192.0.2.166" } });
+		expect(records[1]).toMatchObject({ type: "FORWARD_DOMAIN", domain: "lan.example.com", data: { ipAddress: "192.0.2.166" } });
 		expect(records[3]).toMatchObject({ type: "CNAME_RECORD", enabled: false, ttl: 0 });
 		await unifi.slothlet.shutdown();
 	});
@@ -50,7 +50,7 @@ describe("dns.records.list", () => {
 			id: "s1a2b3c4d5e64f7a8b9c0d1e2f3a4b5c",
 			type: "forward",
 			enabled: true,
-			domain: "homelab.example.com",
+			domain: "lan.example.com",
 			ttl: null,
 			data: { value: "192.0.2.166" },
 			origin: null
@@ -65,7 +65,7 @@ describe("dns.forward.list", () => {
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: { apiKey: "doc-api-key" } });
 		const forwards = await unifi.dns.forward.list();
 		expect(forwards).toEqual([
-			{ domain: "homelab.example.com", target: "192.0.2.166", id: "p2b3c4d5-e6f7-4a8b-9c0d-1e2f3a4b5c6d", enabled: true }
+			{ domain: "lan.example.com", target: "192.0.2.166", id: "p2b3c4d5-e6f7-4a8b-9c0d-1e2f3a4b5c6d", enabled: true }
 		]);
 		await unifi.slothlet.shutdown();
 	});
@@ -78,9 +78,7 @@ describe("dns.forward.list", () => {
 			credentials: { legacy: { username: "digby", password: "doc-password" } }
 		});
 		const forwards = await unifi.dns.forward.list();
-		expect(forwards).toEqual([
-			{ domain: "homelab.example.com", target: "192.0.2.166", id: "s1a2b3c4d5e64f7a8b9c0d1e2f3a4b5c", enabled: true }
-		]);
+		expect(forwards).toEqual([{ domain: "lan.example.com", target: "192.0.2.166", id: "s1a2b3c4d5e64f7a8b9c0d1e2f3a4b5c", enabled: true }]);
 		await unifi.slothlet.shutdown();
 	});
 
@@ -101,7 +99,7 @@ describe("dns.forward.set", () => {
 	test("official dry run: a POST body with the FORWARD_DOMAIN type — and nothing sent", async () => {
 		const fetch = mockFetch(officialRoutes());
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: { apiKey: "doc-api-key" } });
-		const plan = await unifi.dns.forward.set({ domain: "Test.Homelab.Example.com.", target: "192.0.2.53" }, { dryRun: true });
+		const plan = await unifi.dns.forward.set({ domain: "Test.Lan.Example.com.", target: "192.0.2.53" }, { dryRun: true });
 		expect(plan.dryRun).toBe(true);
 		expect(plan.capability).toBe("official");
 		expect(plan.existing).toBe(null); // no enabled forward rule for that domain yet
@@ -110,7 +108,7 @@ describe("dns.forward.set", () => {
 		expect(plan.request.body).toEqual({
 			type: "FORWARD_DOMAIN",
 			enabled: true,
-			domain: "test.homelab.example.com",
+			domain: "test.lan.example.com",
 			ipAddress: "192.0.2.53"
 		});
 		expect(fetch.calls.filter((call) => call.method === "POST")).toHaveLength(0);
@@ -120,11 +118,11 @@ describe("dns.forward.set", () => {
 	test("official write: replaces an existing forward rule for the same domain with a PUT", async () => {
 		const fetch = mockFetch(officialRoutes());
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: { apiKey: "doc-api-key" } });
-		const result = await unifi.dns.forward.set({ domain: "homelab.example.com", target: "198.51.100.166" });
+		const result = await unifi.dns.forward.set({ domain: "lan.example.com", target: "198.51.100.166" });
 		expect(result).toMatchObject({
 			ok: true,
 			capability: "official",
-			domain: "homelab.example.com",
+			domain: "lan.example.com",
 			target: "198.51.100.166",
 			created: false,
 			id: "p2b3c4d5-e6f7-4a8b-9c0d-1e2f3a4b5c6d"
@@ -134,7 +132,7 @@ describe("dns.forward.set", () => {
 		expect(JSON.parse(put.body)).toEqual({
 			type: "FORWARD_DOMAIN",
 			enabled: true,
-			domain: "homelab.example.com",
+			domain: "lan.example.com",
 			ipAddress: "198.51.100.166"
 		});
 		await unifi.slothlet.shutdown();
@@ -163,11 +161,11 @@ describe("dns.forward.set", () => {
 			fetch,
 			credentials: { legacy: { username: "digby", password: "doc-password" } }
 		});
-		const result = await unifi.dns.forward.set({ domain: "HOMELAB.example.com", target: "192.0.2.53" });
+		const result = await unifi.dns.forward.set({ domain: "LAN.example.com", target: "192.0.2.53" });
 		expect(result).toMatchObject({
 			ok: true,
 			capability: "legacy",
-			domain: "homelab.example.com",
+			domain: "lan.example.com",
 			created: false,
 			id: "s1a2b3c4d5e64f7a8b9c0d1e2f3a4b5c"
 		});
@@ -198,7 +196,7 @@ describe("dns.forward.set", () => {
 			fetch,
 			credentials: { legacy: { username: "digby", password: "doc-password" } }
 		});
-		await expect(unifi.dns.forward.set({ domain: "homelab.example.com", target: "192.0.2.53" })).rejects.toMatchObject({
+		await expect(unifi.dns.forward.set({ domain: "lan.example.com", target: "192.0.2.53" })).rejects.toMatchObject({
 			code: "CAPABILITY_UNAVAILABLE",
 			capability: "dns.forward",
 			hint: expect.stringContaining("9.x")
@@ -209,10 +207,10 @@ describe("dns.forward.set", () => {
 	test("validation: bad domain and bad target", async () => {
 		const fetch = mockFetch(officialRoutes());
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: { apiKey: "doc-api-key" } });
-		await expect(unifi.dns.forward.set({ domain: "https://homelab.example.com", target: "192.0.2.53" })).rejects.toMatchObject({
+		await expect(unifi.dns.forward.set({ domain: "https://lan.example.com", target: "192.0.2.53" })).rejects.toMatchObject({
 			code: "VALIDATION_DOMAIN"
 		});
-		await expect(unifi.dns.forward.set({ domain: "homelab.example.com", target: "homelab.example.com" })).rejects.toMatchObject({
+		await expect(unifi.dns.forward.set({ domain: "lan.example.com", target: "lan.example.com" })).rejects.toMatchObject({
 			code: "VALIDATION_TARGET"
 		});
 		await unifi.slothlet.shutdown();
