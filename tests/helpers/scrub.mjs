@@ -498,6 +498,7 @@ const DISCOVERED_KEYS = {
 		"rx_multicast",
 		"rx_packets",
 		"rx_rate",
+		"speed",
 		"speedtest_lastrun",
 		"speedtest_ping",
 		"speedtest_status",
