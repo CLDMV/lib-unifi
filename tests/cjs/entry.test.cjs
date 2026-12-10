@@ -130,9 +130,9 @@ assert.ok(
 	"dist/api/ must keep the directory namespaces"
 );
 
-// The ESM namespace carries two distinct values (createUnifi, default and named,
-// and detectController), so the shim returns the namespace object: both are
-// reached by name, and `default` is the factory.
+// The ESM namespace carries three distinct values (createUnifi, default and named,
+// detectController and identifyController), so the shim returns the namespace
+// object: all three are reached by name, and `default` is the factory.
 const lib = require(path.join(dist, "index.cjs"));
 const { createUnifi, detectController } = lib;
 assert.strictEqual(typeof createUnifi, "function", "require(dist).createUnifi must be the factory");
