@@ -45,9 +45,9 @@ afterEach(() => {
 	rmSync(scratch, { recursive: true, force: true });
 });
 
-const runWrapper = (env, args = []) =>
+const runWrapper = (env, args = [], cwd = root) =>
 	spawnSync("sh", [script, ...args], {
-		cwd: root,
+		cwd,
 		encoding: "utf8",
 		env: { PATH: `${binDir}:${process.env.PATH}`, HOME: scratch, ...env }
 	});
@@ -106,5 +106,17 @@ describe("scripts/record.sh", () => {
 		writeFileSync(envFile, "X=1\n");
 		const result = runWrapper({ LIB_UNIFI_RECORDER_ENV: envFile });
 		expect(result.stdout).toContain(`[--env-file=${envFile}]`);
+	});
+
+	test("a relative env file path is checked and passed from where the command was run, not from the repo root", () => {
+		const dir = join(scratch, "elsewhere");
+		mkdirSync(dir);
+		writeFileSync(join(dir, "mine.env"), "X=1\n");
+		const result = runWrapper({ LIB_UNIFI_RECORDER_ENV: "mine.env" }, [], dir);
+		expect(result.status).toBe(0);
+		expect(result.stdout.trim()).toBe(`STUB-NODE [--env-file=${join(dir, "mine.env")}] [tests/recorder.mjs] [--site] [default]`);
+		const missing = runWrapper({ LIB_UNIFI_RECORDER_ENV: "absent.env" }, [], dir);
+		expect(missing.status).toBe(1);
+		expect(missing.stderr).toContain("absent.env");
 	});
 });
