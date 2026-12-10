@@ -15,7 +15,7 @@
 
 /**
  * @fileoverview RADIUS on the shared walk (lib-unifi#33 stage 8). The three user collections (v2 `radius/users`, `rest/radiususer`,
- * `rest/account`) are rows of one family each: the controller's surface and version pick the first row, a clear refusal (404, 405, 400)
+ * `rest/account`) are rows of one family each: the controller's surface and version pick the first row, a clear refusal (404 or 405 for a create; 400 and an error envelope too for an update or a delete)
  * moves to the next, and a 5xx or a timeout stops with `writeState: "unknown"`. A batch pins to its row after the first answer. The
  * plan-based `radius.users.sync.apply` is pinned to the collection its plan was read from and never walks.
  */
@@ -117,8 +117,8 @@ describe("the surface and version pick the first row", () => {
 });
 
 describe("a clear refusal on the first request walks to the next row", () => {
-	test("a 400 on the first rest/account POST is answered by the v2 batch_add row", async () => {
-		const refuse = { method: "POST", path: ACCOUNT, status: 400, body: BAD };
+	test("a 404 on the first rest/account POST is answered by the v2 batch_add row", async () => {
+		const refuse = { method: "POST", path: ACCOUNT, status: 404, body: GONE };
 		const { unifi, fetch } = await open(STANDALONE, [refuse]);
 		const result = await unifi.radius.users.create(ROWS);
 		expect(sent(fetch, "POST", ACCOUNT)).toHaveLength(1);
@@ -130,20 +130,63 @@ describe("a clear refusal on the first request walks to the next row", () => {
 			row: { id: "radius.users.create@legacy:v2-batch-add", reason: "fallback" }
 		});
 		expect(result.attempts.map((a) => [a.row, a.outcome, a.status])).toEqual([
-			["radius.users.create@legacy:rest-account", "refused", 400],
+			["radius.users.create@legacy:rest-account", "refused", 404],
 			["radius.users.create@legacy:v2-batch-add", "answered", 200]
 		]);
 		await unifi.slothlet.shutdown();
 	});
 
-	test("every family refusing is CAPABILITY_UNAVAILABLE with the three attempts and the first refusal as the cause", async () => {
-		const refuse = { method: "POST", path: /\/(rest\/account|rest\/radiususer|radius\/users\/batch_add)$/, status: 400, body: BAD };
+	test("a 405 refuses the same way as a 404", async () => {
+		const refuse = { method: "POST", path: ACCOUNT, status: 405, body: GONE };
+		const { unifi } = await open(STANDALONE, [refuse]);
+		const result = await unifi.radius.users.create(ROWS);
+		expect(result.row.id).toBe("radius.users.create@legacy:v2-batch-add");
+		await unifi.slothlet.shutdown();
+	});
+
+	test("every family answering 404 to a create is CAPABILITY_UNAVAILABLE with the three attempts and the first refusal as the cause", async () => {
+		const refuse = { method: "POST", path: /\/(rest\/account|rest\/radiususer|radius\/users\/batch_add)$/, status: 404, body: GONE };
 		const { unifi } = await open(STANDALONE, [refuse]);
 		const err = await unifi.radius.users.create(ROWS).catch((caught) => caught);
 		expect(err).toMatchObject({ code: "CAPABILITY_UNAVAILABLE", capability: "radius.users" });
 		expect(err.attempts).toHaveLength(3);
-		expect(err.cause).toMatchObject({ code: "API_ERROR", status: 400 });
+		expect(err.cause).toMatchObject({ code: "API_ERROR", status: 404 });
 		expect(err.writeState).toBe("not-applied");
+		await unifi.slothlet.shutdown();
+	});
+
+	test("a 400 on a create is the controller's own answer: ApiError 400, not-applied, one request, no other row", async () => {
+		const refuse = { method: "POST", path: ACCOUNT, status: 400, body: BAD };
+		const { unifi, fetch } = await open(STANDALONE, [refuse]);
+		const err = await unifi.radius.users.create(ROWS).catch((caught) => caught);
+		expect(err).toMatchObject({ code: "API_ERROR", status: 400, writeState: "not-applied" });
+		expect(writes(fetch)).toHaveLength(1);
+		await unifi.slothlet.shutdown();
+	});
+
+	test("a 2xx error envelope on a create is terminal too", async () => {
+		const envelope = { method: "POST", path: ACCOUNT, status: 200, body: BAD };
+		const { unifi, fetch } = await open(STANDALONE, [envelope]);
+		const err = await unifi.radius.users.create(ROWS).catch((caught) => caught);
+		expect(err).toMatchObject({ code: "API_ERROR", writeState: "not-applied" });
+		expect(writes(fetch)).toHaveLength(1);
+		await unifi.slothlet.shutdown();
+	});
+
+	test("a 400 on an update still walks to the next row", async () => {
+		const refuse = { method: "PUT", path: ACCOUNT_ID, status: 400, body: BAD };
+		const { unifi, fetch } = await open(STANDALONE, [refuse]);
+		const result = await unifi.radius.users.update(ID, [{ _id: ID, name: "device-auth-1" }]);
+		expect(result.row).toEqual({ id: "radius.users.update@legacy:v2-batch-update", reason: "fallback" });
+		expect(sent(fetch, "PUT", V2_UPDATE)).toHaveLength(1);
+		await unifi.slothlet.shutdown();
+	});
+
+	test("a 400 on a delete still walks to the next row", async () => {
+		const refuse = { method: "DELETE", path: ACCOUNT_ID, status: 400, body: BAD };
+		const { unifi } = await open(STANDALONE, [refuse]);
+		const result = await unifi.radius.users.delete(ID);
+		expect(result.row.id).toBe("radius.users.delete@legacy:v2-radius-users-id");
 		await unifi.slothlet.shutdown();
 	});
 
@@ -289,7 +332,7 @@ describe("radius.users.sync is pinned to the collection its plan was read from",
 	});
 
 	test("a refused create is reported for the entry and never walks to another collection", async () => {
-		const refuse = { method: "POST", path: ACCOUNT, status: 400, body: BAD };
+		const refuse = { method: "POST", path: ACCOUNT, status: 404, body: GONE };
 		const { unifi, fetch } = await open(STANDALONE, [refuse]);
 		const plan = await unifi.radius.users.sync.plan(wanted);
 		const done = await unifi.radius.users.sync.apply(plan, wanted);
@@ -374,17 +417,14 @@ describe("dns.forward.list mirrors dns.records.list in the operations report", (
 });
 
 describe("one refused write does not move the rest of the RADIUS surface", () => {
-	test("a 400 on a create falls back once; the next list, create and sync.plan are back on v2", async () => {
-		const state = { refused: 0 };
+	test("a 404 on a create falls back once; the next list and sync.plan are back on v2", async () => {
+		const state = { calls: 0 };
 		const refuseOnce = {
 			method: "POST",
 			path: V2_ADD,
-			status: 400,
-			body: BAD,
-			match: () => {
-				state.refused += 1;
-				return state.refused === 1;
-			}
+			status: 404,
+			body: GONE,
+			match: () => ++state.calls === 1
 		};
 		const { unifi, fetch } = await open({}, [refuseOnce]);
 		const first = await unifi.radius.users.create(ROWS);
@@ -392,13 +432,23 @@ describe("one refused write does not move the rest of the RADIUS surface", () =>
 		fetch.calls.length = 0;
 		await unifi.radius.users.list();
 		await unifi.radius.users.sync.plan([{ name: "device-auth-1", password: "example-pass-a" }]);
-		const second = await unifi.radius.users.create(ROWS);
-		expect(second.row.id).toBe("radius.users.create@legacy:v2-batch-add");
 		const radiusCalls = fetch.calls
 			.filter((c) => /radius\/users|rest\/(radiususer|account)/.test(c.pathname))
 			.map((c) => `${c.method} ${c.pathname}`);
+		expect(radiusCalls).toHaveLength(2);
 		expect(radiusCalls.every((call) => /\/v2\/api\/site\/default\/radius\/users/.test(call))).toBe(true);
-		expect(radiusCalls).toHaveLength(3);
+		await unifi.slothlet.shutdown();
+	});
+
+	test("an update that walked past a 400 is not remembered: the next update starts at v2 again", async () => {
+		const state = { calls: 0 };
+		const refuseOnce = { method: "PUT", path: V2_UPDATE, status: 400, body: BAD, match: () => ++state.calls === 1 };
+		const { unifi } = await open({}, [refuseOnce]);
+		const row = [{ _id: ID, name: "device-auth-1" }];
+		const first = await unifi.radius.users.update(ID, row);
+		expect(first.row).toEqual({ id: "radius.users.update@legacy:rest-radiususer-id", reason: "fallback" });
+		const second = await unifi.radius.users.update(ID, row);
+		expect(second.row.id).toBe("radius.users.update@legacy:v2-batch-update");
 		await unifi.slothlet.shutdown();
 	});
 
