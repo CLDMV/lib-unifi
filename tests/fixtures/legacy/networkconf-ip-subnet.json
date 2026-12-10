@@ -1,0 +1,49 @@
+{
+	"_source": "GET api/s/{site}/rest/networkconf rows in the shape a UniFi OS console on Network 10.x answers (the #1 recording, shape only, no values): `ip_subnet` in CIDR form with the gateway as the host part (go-unifi network.generated.go Network.IPSubnet, json `ip_subnet`), no `ipaddr` or `ipaddr_subnet`. Hand-written; addresses are documentation ranges.",
+	"meta": { "rc": "ok" },
+	"data": [
+		{
+			"_id": "aaaa00000000400080000000000000a1",
+			"name": "Corporate",
+			"purpose": "corporate",
+			"networkgroup": "LAN",
+			"ip_subnet": "192.0.2.1/24",
+			"vlan_enabled": false,
+			"dhcpd_enabled": true,
+			"dhcpd_start": "192.0.2.100",
+			"dhcpd_stop": "192.0.2.199",
+			"dhcpd_leasetime": 86400,
+			"dhcpd_dns_enabled": false,
+			"domain_name": "lan.example.com"
+		},
+		{
+			"_id": "aaaa00000000400080000000000000a2",
+			"name": "Guest",
+			"purpose": "guest",
+			"networkgroup": "LAN",
+			"ip_subnet": "198.51.100.129/25",
+			"vlan_enabled": true,
+			"vlan": 30,
+			"dhcpd_enabled": true,
+			"dhcpd_start": "198.51.100.140",
+			"dhcpd_stop": "198.51.100.250",
+			"dhcpd_leasetime": 3600,
+			"dhcpd_dns_enabled": false
+		},
+		{
+			"_id": "aaaa00000000400080000000000000a3",
+			"name": "Remote Users",
+			"purpose": "remote-user-vpn",
+			"networkgroup": "LAN",
+			"ip_subnet": "203.0.113.1/28",
+			"vpn_type": "l2tp-server",
+			"dhcpd_enabled": false
+		},
+		{
+			"_id": "aaaa00000000400080000000000000a4",
+			"name": "WAN",
+			"purpose": "wan",
+			"networkgroup": "WAN"
+		}
+	]
+}
