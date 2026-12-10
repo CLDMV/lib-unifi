@@ -33,7 +33,6 @@ const BAD_REQUEST = { meta: { rc: "error", msg: "api.err.Invalid" } };
 const OS_V2 = "/proxy/network/v2/api/site/default/static-dns";
 const OS_REST = `${LEGACY_ROOT}/s/default/rest/static-dns`;
 /** The same two on a standalone controller (login on /api/login, requests on /). */
-const SA_V2 = "/v2/api/site/default/static-dns";
 const SA_REST = "/api/s/default/rest/static-dns";
 
 /** A UniFi OS console whose sysinfo and sites both fail: the probe's endpointVersion is "legacy" and no Network version is read. */
@@ -89,19 +88,19 @@ describe("G1 case (a): a console whose sysinfo and sites both failed", () => {
 
 describe("G1 case (b): a standalone controller reporting 7.4 or later", () => {
 	test("v2 on the / prefix unknown there: the rest collection answers and the verdict names rest", async () => {
-		const { fetch, unifi } = await open(STANDALONE, [refuse(SA_V2), answer(SA_REST)]);
+		const { fetch, unifi } = await open(STANDALONE, [answer(SA_REST)]);
 		const caps = await unifi.capabilities();
 		expect(caps.endpointVersion).toBe("unifi_os_v2");
 		expect(caps.dns).toMatchObject({ records: "legacy", family: "static-dns:rest" });
-		expect(dnsGets(fetch)).toContain(SA_REST);
+		expect(dnsGets(fetch)).toEqual([SA_REST]);
 		await unifi.slothlet.shutdown();
 	});
 
 	test("dns.records.list reads the rest collection, which is the one that answered", async () => {
-		const { fetch, unifi } = await open(STANDALONE, [refuse(SA_V2), answer(SA_REST)]);
+		const { fetch, unifi } = await open(STANDALONE, [answer(SA_REST)]);
 		await unifi.capabilities();
 		expect(await unifi.dns.records.list()).toHaveLength(3);
-		expect(dnsGets(fetch).filter((p) => p === SA_V2)).toEqual([]);
+		expect(dnsGets(fetch)).toEqual([SA_REST, SA_REST]);
 		await unifi.slothlet.shutdown();
 	});
 });
@@ -147,6 +146,80 @@ describe("a terminal error stops the check", () => {
 		expect(caps.dns).toMatchObject({ records: "none", forward: "none", family: null });
 		expect(dnsGets(fetch)).toEqual([OS_REST]);
 		await unifi.slothlet.shutdown();
+	});
+});
+
+describe("a 2xx with an empty body stops the check at none", () => {
+	test("v2 answers with no body and rest would answer: verdict none, family null, only the one GET", async () => {
+		const { fetch, unifi } = await open(NINE, [{ method: "GET", path: OS_V2, body: "" }, answer(OS_REST)]);
+		const caps = await unifi.capabilities();
+		expect(caps.dns).toMatchObject({ records: "none", forward: "none", family: null });
+		expect(dnsGets(fetch)).toEqual([OS_V2]);
+		await unifi.slothlet.shutdown();
+	});
+});
+
+/** A fetch that fails the way a dead network, a timeout or a shutdown does on the first static-dns request. */
+function failing(routes, fail) {
+	const inner = mockFetch(routes);
+	const wrapped = async (url, init) => {
+		if (String(url).includes("static-dns")) {
+			try {
+				await fail();
+			} catch (error) {
+				inner.calls.push({ url: String(url), pathname: new URL(String(url)).pathname, method: (init?.method ?? "GET").toUpperCase() });
+				throw error;
+			}
+		}
+		return inner(url, init);
+	};
+	wrapped.calls = inner.calls;
+	return wrapped;
+}
+
+describe("every kind of terminal error stops the check", () => {
+	const routes = () => [answer(OS_V2), ...legacyRoutes(UNREADABLE)];
+	const open401 = (extra) => open(UNREADABLE, [...extra, answer(OS_V2)]);
+
+	test("a 401 on the first row", async () => {
+		const { fetch, unifi } = await open401([refuse(OS_REST, 401, {})]);
+		const caps = await unifi.capabilities();
+		expect(caps.dns).toMatchObject({ records: "none", forward: "none", family: null });
+		expect(dnsGets(fetch)).toEqual([OS_REST]);
+		await unifi.slothlet.shutdown();
+	});
+
+	test("a 401 with the controller's LoginRequired envelope on the first row", async () => {
+		const { fetch, unifi } = await open401([refuse(OS_REST, 401, { meta: { rc: "error", msg: "api.err.LoginRequired" } })]);
+		const caps = await unifi.capabilities();
+		expect(caps.dns).toMatchObject({ records: "none", forward: "none", family: null });
+		expect(dnsGets(fetch)).toEqual([OS_REST]);
+		await unifi.slothlet.shutdown();
+	});
+
+	test.each([
+		["a network failure", () => Promise.reject(new TypeError("fetch failed"))],
+		["a timeout", () => Promise.reject(new DOMException("The operation timed out", "TimeoutError"))]
+	])("%s on the first row", async (_name, fail) => {
+		const fetch = failing(routes(), fail);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
+		const caps = await unifi.capabilities();
+		expect(caps.dns).toMatchObject({ records: "none", forward: "none", family: null });
+		expect(dnsGets(fetch)).toEqual([OS_REST]);
+		await unifi.slothlet.shutdown();
+	});
+
+	test("a shutdown that lands during the first row", async () => {
+		const holder = {};
+		const fetch = failing(routes(), () => holder.unifi.slothlet.shutdown());
+		holder.unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
+		const settled = await holder.unifi.capabilities().then(
+			(caps) => ({ caps }),
+			(error) => ({ error })
+		);
+		expect(dnsGets(fetch)).toEqual([OS_REST]);
+		// Whatever the probe reports once the instance is closed, it never reports a family.
+		expect(settled.caps?.dns?.family ?? null).toBeNull();
 	});
 });
 
