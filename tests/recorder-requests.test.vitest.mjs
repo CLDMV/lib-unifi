@@ -549,3 +549,10 @@ describe("the scrubber on the new reads", () => {
 		expect(other.data[0].config_network.gateway).not.toBe("255.255.255.0");
 	});
 });
+
+describe("the fetch seam", () => {
+	test("createFetch(env) is the one place the CLI's fetch comes from, and today it is the global fetch", () => {
+		expect(recorder.createFetch({ BASE_URL: BASE })).toBe(globalThis.fetch);
+		expect(recorder.createFetch({})).toBe(globalThis.fetch);
+	});
+});
