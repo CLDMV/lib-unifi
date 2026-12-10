@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T00:02:31-08:00 (1796889751)
+ *	@Last modified time: 2026-12-10T00:31:07-08:00 (1796891467)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -23,7 +23,10 @@
  *
  * The walk sends nothing itself: the caller passes `send(row, { form, index })`, which returns the answer's body or throws, and (for a
  * derived row) `derive(row)`. Errors from `send` must be tagged with the row they belong to (`error.route = row.id`) to count as
- * refusals. Nothing calls the walk yet.
+ * refusals.
+ *
+ * Every real walk (not a dry run) leaves a record of its outcome in the instance's walk log (`session.mjs`), which the capabilities report's
+ * `operations` block reads.
  *
  * Inside one row, payload forms (`row.forms`) are tried in order: a 400 or an error envelope moves to the next form of the same row; a
  * 404 or 405 skips the row's remaining forms. A batch row (`row.batch`, with `options.batch.size`) walks on its first request only; once
@@ -43,7 +46,7 @@
 import { ROWS } from "./rows/table.mjs";
 import { orderRows } from "./select.mjs";
 import { classify, envelopeError } from "./classify.mjs";
-import { epochToken, rowCache } from "./session.mjs";
+import { epochToken, rowCache, walkLog } from "./session.mjs";
 import { BatchError, CapabilityError, ValidationError } from "./errors.mjs";
 
 /** Whether a row is a read (anything else is a write whose state can be unknown after a failure). */
@@ -72,7 +75,9 @@ const skippedEntry = (row, why) => ({ row: row.id, why, ...(why === "not-ready" 
  * @param {import("./select.mjs").Controller|null} [options.controller] the report's `controller` block
  * @param {boolean} [options.readModifyWrite] the op reads then writes: confine it to one lane and allow family affinity
  * @param {string} [options.siteKey]
- * @param {string} [options.epoch] the session epoch token the cache is keyed to (`epochToken(loginEpoch)`)
+ * @param {string|(() => string)} [options.epoch] the session epoch token the cache is keyed to (`epochToken(loginEpoch)`). A function is read
+ *   each time the token is compared or written, so an answer that arrives after a (re-)login is cached under the token of the session that
+ *   answered it, not the one the walk started under
  * @param {(row: object, context: { form: string|null, index: number }) => Promise<unknown>} [options.send] required unless `dryRun`
  * @param {(row: object, context: { siteKey: string }) => Promise<unknown>} [options.derive] computes a derived row; without it derived rows are skipped
  * @param {{ official?: boolean, legacy?: boolean }} [options.lanes] lanes usable on this instance
@@ -84,15 +89,76 @@ const skippedEntry = (row, why) => ({ row: row.id, why, ...(why === "not-ready" 
  * @param {{ get(site: string, op: string): object|null, set(site: string, op: string, entry: object): void, delete(site: string, op: string): void, entries(site: string): [string, object][] }} [options.cache]
  *   the row cache (default: this instance's `rowCache`); `entries` lists `[op, entry]` pairs for one site
  * @param {() => number} [options.now] clock in ms, for attempt durations
+ * @param {{ set(site: string, op: string, record: object): void }} [options.log] where the last walk of the operation is recorded for the
+ *   capabilities report (default: this instance's `walkLog`); a dry run records nothing
  * @returns {Promise<object>} `{ data, row: { id, reason }, form, attempts, skipped, order }`, or the dry-run plan
  * @throws {import("./errors.mjs").CapabilityError} CAPABILITY_UNAVAILABLE
  */
 export async function walk(op, options = {}) {
+	const { log = walkLog, siteKey = "default", dryRun = false } = options;
+	if (dryRun) return runWalk(op, options);
+	try {
+		const result = await runWalk(op, options);
+		log.set(siteKey, op, answeredRecord(result));
+		return result;
+	} catch (error) {
+		log.set(siteKey, op, failedRecord(error));
+		throw error;
+	}
+}
+
+/** The ids of the rows that were tried and did not answer (refused, or answered empty where that is inconclusive), in order, once each. */
+function afterOf(attempts, answered) {
+	const ids = [];
+	for (const a of attempts ?? []) {
+		if ((a.outcome === "refused" || a.outcome === "empty") && a.row !== answered && !ids.includes(a.row)) ids.push(a.row);
+	}
+	return ids;
+}
+
+/** The report record of a walk that answered. */
+function answeredRecord(result) {
+	return {
+		status: "answered",
+		row: result.row.id,
+		reason: result.row.reason,
+		after: afterOf(result.attempts, result.row.id),
+		attempts: result.attempts,
+		skipped: result.skipped,
+		error: null,
+		at: new Date().toISOString()
+	};
+}
+
+/**
+ * The text of an error as the report may carry it: a walk's own `CAPABILITY_UNAVAILABLE` message (built from row ids and statuses), else
+ * only the error's code or name. An API or transport error's own message names the request URL, which the report never carries.
+ */
+function safeMessage(error) {
+	if (error?.name === "CapabilityError" && typeof error.message === "string") return error.message;
+	return String(error?.code ?? error?.name ?? "error");
+}
+
+/** The report record of a walk that did not answer. */
+function failedRecord(error) {
+	return {
+		status: error?.code === "CAPABILITY_UNAVAILABLE" ? "unavailable" : "error",
+		row: null,
+		reason: null,
+		after: afterOf(error?.attempts, null),
+		attempts: Array.isArray(error?.attempts) ? error.attempts : [],
+		skipped: Array.isArray(error?.skipped) ? error.skipped : [],
+		error: { code: error?.code ?? null, status: typeof error?.status === "number" ? error.status : null, message: safeMessage(error) },
+		at: new Date().toISOString()
+	};
+}
+
+async function runWalk(op, options = {}) {
 	const {
 		table = ROWS,
 		controller = null,
 		siteKey = "default",
-		epoch = epochToken(null), // read at call time: the instance epoch, so a refresh invalidates the cache
+		epoch: epochOption = epochToken(null), // read at call time: the instance epoch, so a refresh invalidates the cache
 		send,
 		derive = null,
 		lanes,
@@ -105,6 +171,7 @@ export async function walk(op, options = {}) {
 	} = options;
 	if (!dryRun && typeof send !== "function")
 		throw new ValidationError("VALIDATION_WALK_SEND", "walk needs a send function unless it is a dry run");
+	const epochNow = () => (typeof epochOption === "function" ? epochOption() : epochOption);
 	const batchSize = Number.isInteger(options.batch?.size) && options.batch.size > 0 ? options.batch.size : null;
 
 	const byId = new Map(table.map((r) => [r.id, r]));
@@ -139,7 +206,7 @@ export async function walk(op, options = {}) {
 		const entry = cache.get(siteKey, op);
 		if (entry) {
 			const known = byId.get(entry.rowId);
-			if (entry.epoch !== epoch || !known) {
+			if (entry.epoch !== epochNow() || !known) {
 				// A stale epoch or a row the table no longer has: not trusted, and gone (a dry run writes nothing).
 				if (!dryRun) cache.delete(siteKey, op);
 			} else if (walkRows.some((r) => r.id === entry.rowId)) {
@@ -156,7 +223,7 @@ export async function walk(op, options = {}) {
 		if (cachedId === null && affine) {
 			const siblings = cache
 				.entries(siteKey)
-				.filter(([siblingOp, entry]) => siblingOp !== op && entry.epoch === epoch && byId.get(entry.rowId)?.lane === "legacy")
+				.filter(([siblingOp, entry]) => siblingOp !== op && entry.epoch === epochNow() && byId.get(entry.rowId)?.lane === "legacy")
 				.sort(([, a], [, b]) => String(b.at).localeCompare(String(a.at)));
 			for (const [, entry] of siblings) {
 				const sibling = byId.get(entry.rowId);
@@ -241,10 +308,10 @@ export async function walk(op, options = {}) {
 		for (const form of forms) {
 			const { c, body, error } = await once(row, form, 0, reason);
 			if (c.outcome === "terminal") {
-				throw annotate(error, { attempts, ...(isRead(row) ? {} : { writeState: c.writeState }) });
+				throw annotate(error, { attempts, skipped, ...(isRead(row) ? {} : { writeState: c.writeState }) });
 			}
 			if (c.outcome === "answered") {
-				const entry = { rowId: row.id, epoch, reason, attempts: [...attempts], at: new Date().toISOString() };
+				const entry = { rowId: row.id, epoch: epochNow(), reason, attempts: [...attempts], at: new Date().toISOString() };
 				cache.set(siteKey, op, entry);
 				const result = { row: { id: row.id, reason }, form, skipped, order };
 				if (!(row.batch && batchSize)) return { data: body, ...result, attempts };
@@ -260,7 +327,7 @@ export async function walk(op, options = {}) {
 							total: batchSize,
 							cause: next.error
 						});
-						throw annotate(batchError, { attempts, writeState: next.c.writeState });
+						throw annotate(batchError, { attempts, skipped, writeState: next.c.writeState });
 					}
 					bodies.push(next.body);
 				}
@@ -282,7 +349,7 @@ export async function walk(op, options = {}) {
 	// Nothing answered.
 	const tried = new Set(attempts.map((a) => a.row));
 	if (tried.size === 1 && lastError) {
-		throw annotate(lastError, { attempts, ...(write ? { writeState: "not-applied" } : {}) });
+		throw annotate(lastError, { attempts, skipped, ...(write ? { writeState: "not-applied" } : {}) });
 	}
 	const idRoutes =
 		attempts.length > 0 && attempts.every((a) => a.outcome === "refused" && a.status === 404 && byId.get(a.row)?.path?.includes("{id}"));

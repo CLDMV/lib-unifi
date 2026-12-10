@@ -6,14 +6,17 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-12-09T17:57:20-08:00 (1796867840)
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-10T00:31:00-08:00 (1796891460)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { context } from "@cldmv/slothlet/runtime";
 import { runProbe } from "../lib/probe.mjs";
+import { buildOperations } from "../lib/operations.mjs";
+import { currentEpochToken } from "../lib/epoch.mjs";
 
 /**
  * @fileoverview The capability probe as a leaf: which of the two API paths
@@ -29,12 +32,28 @@ import { runProbe } from "../lib/probe.mjs";
  *   //   dns: { records: "official" | "legacy" | "none", forward: "official" | "legacy" | "none" },
  *   //   version: "10.2.105" | null, applicationVersion: string | null,
  *   //   updateAvailable: boolean | null, site: <official site uuid> | null,
- *   //   endpointVersion: "unifi_os_v2" | "unifi_os_v1" | "legacy" | null
+ *   //   endpointVersion: "unifi_os_v2" | "unifi_os_v1" | "legacy" | null, // DEPRECATED, see below
+ *   //   controller: { surface, network: { version, from }, os: { version, from }, model, ... },
+ *   //   operations: { "<operation>": { status, row, reason, after, planned, attempts, skipped, error, at }, ... }
  *   // }
  *
+ * `endpointVersion` is deprecated: it is kept, computed exactly as before, for callers that read it, but nothing in the library selects
+ * a route from it any more. Read `controller` (the surface and the Network and OS versions, each with the field it came from) instead.
+ * It goes away in the next major.
+ *
+ * `operations` has one entry per operation the library walks (the route table's rows tried newest first, a refusal moving to the next
+ * row). Each entry says what the last call did: `status` is "answered", "unavailable" (every row refused, or none could be tried),
+ * "error" (a terminal error stopped the walk) or "untried"; `row` is the row id that answered and `reason` why it was tried when it
+ * was ("cached", "family-affinity", "range-match", "newest", "fallback"); `after` lists the rows that did not answer before it;
+ * `attempts` is every request sent (row, method, path template, status, controller code, timing), never a host, a body or an id;
+ * `skipped` lists the rows that were not tried and why ("not-ready", "lane-unavailable", "lane-confined", "derived", "pinned");
+ * `planned` is the row the next call would try first and the order it would walk the rest, computed without sending anything.
+ *
  * @param {{ refresh?: boolean }} [options]
- * @returns {Promise<object>} the capability report (see lib/probe.mjs for the rules)
+ * @returns {Promise<object>} the capability report (see lib/probe.mjs for the rules), with a live `operations` block
  */
 export async function capabilities(options = {}) {
-	return runProbe(options);
+	const report = await runProbe(options);
+	const operations = await buildOperations(report, { siteKey: context.unifi.site, epoch: await currentEpochToken() });
+	return { ...report, operations };
 }

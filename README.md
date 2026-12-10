@@ -12,7 +12,7 @@ const unifi = await createUnifi({
 	credentials: { apiKey, legacy: { username, password } } // plain values — or a getter/promise, resolved once at compose time
 	// tls: { spkiPins: ["sha256/…"] } // the library builds a fetch pinned to these keys — see "Self-signed controllers: SPKI pinning"
 });
-await unifi.capabilities(); // { networks, clients, fixedIp, ip: { device, client }, dns: { records, forward }, official, officialError, tls: { spkiPins, pinned }, version, … }
+await unifi.capabilities(); // { networks, clients, fixedIp, ip: { device, client }, dns: { records, forward }, official, officialError, tls: { spkiPins, pinned }, version, controller, operations, … } (endpointVersion is deprecated, read controller)
 await unifi.networks.list(); // every network/VLAN: id, name, vlan, cidr, gateway, dhcp { range, leaseSec }, dns { servers, domain }, kind
 await unifi.networks.update(id, { dns: ["192.0.2.53"], domain: "lan.example.com" });
 await unifi.clients.list({ active: true }); // mac, ip, hostname, network, fixed — the official list is enriched from the legacy records when both paths serve
@@ -30,6 +30,8 @@ await unifi.sites.list(); // every site, normalized
 ```
 
 Every write takes `{ dryRun: true }` and answers the change it would make — `{ dryRun: true, capability, request: { method, url, body } }` — without sending anything, and never carries credentials in the answer.
+
+`capabilities()` also reports what the controller is and what each call did. `controller` carries the surface (`unifi-os` or `standalone`), the Network and UniFi OS versions and the model, each with the field it was read from. `operations` has one entry per operation the library walks: the row that answered the last call and why it was tried (`cached`, `family-affinity`, `range-match`, `newest` or `fallback`), the rows that did not answer before it, every attempt (row, method, path template, status, controller code, timing; never a host, body or id), the rows that were skipped and why (`not-ready`, `lane-unavailable`, `lane-confined`, `derived`, `pinned`), and the row the next call would try first. An operation nobody has called yet is `untried`. **`endpointVersion` is deprecated**: it is still reported, computed exactly as before, but nothing selects a route from it any more, so read `controller` instead. It goes away in the next major.
 
 ## Finding the controller (opt-in, a guess)
 

@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:56:07-08:00 (1795870567)
+ *	@Last modified time: 2026-12-10T00:31:07-08:00 (1796891467)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -117,5 +117,30 @@ export const rowCache = Object.freeze({
 	/** Drops every entry (a re-login, refresh or restart would make them stale anyway). */
 	clear() {
 		rowCaches.clear();
+	}
+});
+
+/**
+ * The last walk of each operation on each site, for the capabilities report: which row answered and why, every attempt, the skipped rows,
+ * or the error that ended it. Never a body, a host, a cookie or a substituted id: the walk builds the records from its own attempt data.
+ * Per instance, like the row cache; a dry run records nothing. Entries are replaced by the next walk of the same operation.
+ *
+ * @typedef {{ status: "answered"|"unavailable"|"error", row: string|null, reason: string|null, after: string[], attempts: object[], skipped: object[], error: { code: string|null, status: number|null, message: string }|null, at: string }} WalkRecord
+ */
+const walkLogs = new Map();
+
+export const walkLog = Object.freeze({
+	/** @param {WalkRecord} record */
+	set(site, op, record) {
+		if (!walkLogs.has(site)) walkLogs.set(site, new Map());
+		walkLogs.get(site).set(op, record);
+	},
+	/** @returns {WalkRecord|null} */
+	get(site, op) {
+		return walkLogs.get(site)?.get(op) ?? null;
+	},
+	/** Drops every record. */
+	clear() {
+		walkLogs.clear();
 	}
 });

@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T21:19:52-08:00 (1796879992)
+ *	@Last modified time: 2026-12-10T00:31:06-08:00 (1796891466)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -248,6 +248,8 @@ export async function runProbe(options = {}) {
 		// Whether the official Integration API surface is usable at all (the
 		// application info and the site list answered with the given API key).
 		official: false,
+		// DEPRECATED: kept for callers that read it, computed exactly as before. Nothing selects a route from it; read `controller`.
+		// Removed in the next major.
 		endpointVersion: null,
 		// What the controller is: surface, Network and OS version, model, each with its source. Selection reads this, never
 		// `endpointVersion`.
