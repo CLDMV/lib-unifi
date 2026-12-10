@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T23:35:28-08:00 (1796888128)
+ *	@Last modified time: 2026-12-09T23:46:06-08:00 (1796888766)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -32,9 +32,10 @@
  * @property {string} op the route-table leaf name the row serves
  * @property {"legacy"|"official"} lane
  * @property {string} family rows that address the same collection share a family
+ * @property {boolean} derived true = the row sends no request of its own (computed from another operation's rows) and has no path
  * @property {"read"|"read-command"|"create"|"update"|"delete"|"action"} kind
  * @property {"GET"|"POST"|"PUT"|"PATCH"|"DELETE"} method
- * @property {string|null} path template; null only while the row is not ready, or for a derived row that sends no request of its own
+ * @property {string|null} path template; null only while the row is not ready, or for a derived row
  * @property {"session"|"official-site"|"official-root"|"origin-root"} prefix
  * @property {"unifi-os"|"standalone"|"any"} surface
  * @property {Range|null} network null = unknown, never range-matched
@@ -84,6 +85,7 @@ function legacy(f) {
 		empty: "conclusive",
 		ready: true,
 		blockedBy: null,
+		derived: false,
 		evidence: [],
 		compat: [],
 		...f
@@ -223,6 +225,8 @@ function officialRows(routes) {
 			id: `${op}@official:${slugOf(relative)}`,
 			op,
 			lane: "official",
+			// Coarse on purpose: the first path segment only ("firewall:official" spans policies, zones, acl). Stage 4 must not use an
+			// official row's family for family-affinity or confinement; only the legacy families are meant for that.
 			family: `${relative.split("/")[0]}:official`,
 			kind: method === "POST" && relative.endsWith("/actions") ? "action" : KIND_BY_METHOD[method],
 			method,
@@ -236,6 +240,7 @@ function officialRows(routes) {
 			empty: "conclusive",
 			ready: true,
 			blockedBy: null,
+			derived: false,
 			confidence: "doc",
 			sources: [OFFICIAL_SOURCE],
 			verified: evidence.some((e) => e.outcome === "answered" || e.outcome === "empty"),
@@ -836,8 +841,9 @@ const LEGACY_ROWS = [
 		method: "GET",
 		// Derived: walks admins.list and picks the row whose _id matches; no request of its own, so no path.
 		path: null,
-		confidence: "doc",
-		sources: ["derived from admins.list"],
+		derived: true,
+		confidence: "guess",
+		sources: ["derived from admins.list (no source of its own)"],
 		verified: false
 	})
 ];
@@ -1010,14 +1016,16 @@ const CLOSURE_ROWS = [
 			id,
 			op,
 			family: "protect",
-			kind: method === "GET" ? "read" : "action",
+			kind: method === "GET" ? "read" : method === "PATCH" ? "update" : "action",
 			method,
 			path,
 			confidence: "cli",
 			sources: [`${UNIFIED}:${line}`],
 			verified: false,
 			ready: false,
-			blockedBy: "out of scope (Protect); kept so a later version lifts the row",
+			// Protect is served under /proxy/protect/, not the Network session prefix this row defaults to.
+			blockedBy:
+				"out of scope (Protect, served under /proxy/protect/ rather than the session prefix); kept so a later version lifts the row",
 			compat: [compatOf("protect", "unifi_protect_os_v2", key)]
 		})
 	)

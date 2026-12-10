@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T23:37:22-08:00 (1796888242)
+ *	@Last modified time: 2026-12-09T23:46:07-08:00 (1796888767)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,7 +17,7 @@
  * @fileoverview Row selection: which rows cover a controller, which is the most specific, and the order the walk tries them in.
  * Pure functions, no I/O. Nothing calls them yet.
  *
- * The rule: the most specific covering row first, ties by table order; then every other candidate in table order (newest to oldest).
+ * The rule: the most specific covering row first (a strictly nested range wins, else more bounds), ties by table order; then every other candidate in table order (newest to oldest).
  * When no row covers the controller the walk starts at the newest candidate. A row with an unbounded Network range covers an unknown
  * version; a bounded one never does; a row with an unknown range (`network: null`) never covers and is reached only by the walk.
  */
@@ -49,22 +49,24 @@ export function covers(row, controller) {
 /** How many bounds a range has: 0 (any version), 1 or 2. */
 const bounds = (range) => (range.min !== null ? 1 : 0) + (range.max !== null ? 1 : 0);
 
-/** Whether range `a` lies inside range `b` (both fully bounded). */
-const nestedIn = (a, b) => compareVersions(a.min, b.min) >= 0 && compareVersions(a.max, b.max) <= 0;
+/** Whether range `a` lies inside range `b`, reading a null min as minus infinity and a null max as plus infinity. */
+const nestedIn = (a, b) =>
+	(b.min === null || (a.min !== null && compareVersions(a.min, b.min) >= 0)) &&
+	(b.max === null || (a.max !== null && compareVersions(a.max, b.max) <= 0));
 
 /**
- * Whether row `a` is strictly more specific than row `b`: more bounds wins; between two fully bounded ranges the narrower (nested)
- * one wins; anything else is a tie, and the caller falls back to table order.
+ * Whether row `a` is strictly more specific than row `b`: a range strictly nested inside the other wins at any bound count; a pair
+ * that does not nest goes to the one with more bounds; anything else is a tie, and the caller falls back to table order.
  * @param {import("./rows/table.mjs").Row} a
  * @param {import("./rows/table.mjs").Row} b
  * @returns {boolean}
  */
 function moreSpecific(a, b) {
-	const x = bounds(a.network);
-	const y = bounds(b.network);
-	if (x !== y) return x > y;
-	if (x === 2) return nestedIn(a.network, b.network) && !nestedIn(b.network, a.network);
-	return false;
+	const aInB = nestedIn(a.network, b.network);
+	const bInA = nestedIn(b.network, a.network);
+	if (aInB !== bInA) return aInB;
+	if (aInB && bInA) return false;
+	return bounds(a.network) > bounds(b.network);
 }
 
 /**
