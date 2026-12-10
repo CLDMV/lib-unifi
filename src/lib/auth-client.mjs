@@ -303,6 +303,10 @@ export function createLegacyAuth(auth) {
 	// cannot refill the cleared session map either.
 	let closed = false;
 
+	// The login epoch: bumped on every successful login (the first one and every re-login after a 401) and on `clearAll`, so a route
+	// choice cached against an older session is not trusted. A bare counter: it carries nothing about the session.
+	let epoch = 0;
+
 	const session = (siteKey) => sessions.get(siteKey || auth.site) ?? null;
 
 	function setSession(siteKey, patch) {
@@ -373,6 +377,7 @@ export function createLegacyAuth(auth) {
 					loginType: "unifi_os",
 					apiPrefix: UNIFI_OS_PREFIX
 				});
+				epoch += 1;
 				// The answer is a summary (review M-1): the cookies and the CSRF
 				// token live in the session state and are never returned.
 				return { loginType: "unifi_os" };
@@ -419,6 +424,7 @@ export function createLegacyAuth(auth) {
 					loginType: "legacy",
 					apiPrefix: LEGACY_PREFIX
 				});
+				epoch += 1;
 				// A summary here too — the unifises cookie stays in the session.
 				return { loginType: "legacy" };
 			}
@@ -736,6 +742,7 @@ export function createLegacyAuth(auth) {
 	function meta(siteKey) {
 		const state = session(siteKey) ?? {};
 		return {
+			epoch,
 			loggedIn: Boolean(state.loggedIn && state.cookies),
 			loginType: state.loginType ?? null,
 			hostUrl: state.hostUrl ?? null,
@@ -770,6 +777,7 @@ export function createLegacyAuth(auth) {
 
 	/** Forgets every site's session (used before a re-probe). */
 	function clearAll() {
+		epoch += 1;
 		sessions.clear();
 	}
 

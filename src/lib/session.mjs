@@ -30,6 +30,14 @@
  * runs during composition, where no call context is active. Accessors only.
  */
 
+/**
+ * The instance-level session epoch. It bumps on a refresh (`capabilities({ refresh: true })`) and on a restart, and it combines with the
+ * legacy closure's own login epoch (which bumps on every login, including a 401 re-login) into the token the row cache is keyed to: a
+ * cached route choice made before either change is not trusted after it.
+ * @type {number}
+ */
+let epoch = 0;
+
 /** @type {object|null} cached capability probe result */
 let probeCache = null;
 
@@ -46,4 +54,28 @@ export function setProbeCache(probe) {
 /** Drop the cached capability probe (forces a re-probe on the next call). */
 export function clearProbeCache() {
 	probeCache = null;
+}
+
+/** @returns {number} the instance-level session epoch */
+export function getEpoch() {
+	return epoch;
+}
+
+/**
+ * Bumps the instance-level session epoch: a refresh or a restart happened.
+ * @returns {number} the new epoch
+ */
+export function bumpEpoch() {
+	epoch += 1;
+	return epoch;
+}
+
+/**
+ * The token a cached route choice is keyed to: the instance epoch plus the legacy closure's login epoch (null when the instance has no
+ * legacy credentials). Two tokens are equal only when neither half changed.
+ * @param {number|null|undefined} [loginEpoch] `session.meta().epoch` of the legacy closure
+ * @returns {string}
+ */
+export function epochToken(loginEpoch) {
+	return `${epoch}:${loginEpoch ?? "-"}`;
 }

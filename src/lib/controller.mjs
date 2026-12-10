@@ -1,0 +1,112 @@
+/**
+ * @fileoverview The capability report's `controller` block: which surface the controller serves, its Network application version, its
+ * UniFi OS version and its model, each with the field it came from. Pure: the probe gathers the inputs, this module reads them.
+ *
+ * Selection reads only this block. The report's deprecated `endpointVersion` is computed elsewhere, exactly as before, and nothing here
+ * reads it.
+ *
+ * Surface, strongest signal first. The first signal that decides sets it; later ones are listed in `surfaceFrom` when they agree and in
+ * `conflicts` when they do not:
+ *
+ * 1. the login type: a UniFi OS login is `unifi-os`, a standalone `:8443` login is `standalone`;
+ * 2. console-only sysinfo fields (`udm_version`, `console_display_version`, `ubnt_device_type`): `unifi-os`. Their absence proves nothing;
+ * 3. the Network proxy host answering: `unifi-os`;
+ * 4. the Integration API answering at the default base (an official-only instance): `unifi-os`. A caller-configured base says nothing.
+ */
+
+import { parseVersion } from "./version.mjs";
+
+/** Login types the probe reports, mapped to a surface. */
+const SURFACE_BY_LOGIN = { "unifi-os": "unifi-os", "standalone": "standalone" };
+
+/** The leading dotted-numeric part of a version string, or null when it has none. */
+function numericPart(value) {
+	const nums = parseVersion(value);
+	return nums === null ? null : nums.join(".");
+}
+
+/** A non-empty string, else null. */
+const text = (value) => (typeof value === "string" && value.trim() !== "" ? value : null);
+
+/**
+ * Picks the first readable version among ordered sources.
+ * @param {{ from: string, value: unknown }[]} sources
+ * @returns {{ chosen: { version: string, from: string, raw: string }|null, readable: { from: string, value: string }[] }}
+ */
+function firstReadable(sources) {
+	const readable = [];
+	for (const { from, value } of sources) {
+		const raw = text(value);
+		const version = raw === null ? null : numericPart(raw);
+		if (version !== null) readable.push({ from, value: version, raw });
+	}
+	const first = readable[0] ?? null;
+	return { chosen: first && { version: first.value, from: first.from, raw: first.raw }, readable };
+}
+
+/**
+ * Builds the `controller` block.
+ * @param {{
+ *   loginType?: string|null,
+ *   sysinfo?: Record<string, unknown>|null,
+ *   hostKind?: string|null,
+ *   official?: { applicationVersion?: string|null, defaultBase?: boolean }|null
+ * }} inputs
+ *   `loginType` is "unifi-os" or "standalone" (anything else is ignored); `sysinfo` the `stat/sysinfo` row; `hostKind` what the
+ *   host detection answered ("udm" when `/proxy/network/api` did); `official` is set when the Integration API `info` answered.
+ * @returns {{
+ *   surface: "unifi-os"|"standalone"|null,
+ *   surfaceFrom: string[],
+ *   network: { version: string|null, from: string|null, raw: string|null },
+ *   os: { version: string|null, from: string|null },
+ *   model: string|null,
+ *   conflicts: { field: string, values: { from: string, value: string }[] }[]
+ * }}
+ */
+export function buildController(inputs = {}) {
+	const sysinfo = inputs.sysinfo && typeof inputs.sysinfo === "object" ? inputs.sysinfo : {};
+	const official = inputs.official ?? null;
+	const conflicts = [];
+
+	// --- surface ---
+	/** @type {{ from: string, surface: string }[]} */
+	const signals = [];
+	const login = SURFACE_BY_LOGIN[inputs.loginType];
+	if (login) signals.push({ from: `login:${login}`, surface: login });
+	if (["udm_version", "console_display_version", "ubnt_device_type"].some((key) => text(sysinfo[key]) !== null)) {
+		signals.push({ from: "sysinfo:console-fields", surface: "unifi-os" });
+	}
+	if (inputs.hostKind === "udm") signals.push({ from: "host:proxy-network", surface: "unifi-os" });
+	if (official && official.defaultBase === true) signals.push({ from: "official:proxy-base", surface: "unifi-os" });
+
+	const surface = signals[0]?.surface ?? null;
+	const surfaceFrom = signals.filter((s) => s.surface === surface).map((s) => s.from);
+	if (signals.some((s) => s.surface !== surface)) {
+		conflicts.push({ field: "surface", values: signals.map((s) => ({ from: s.from, value: s.surface })) });
+	}
+
+	// --- Network version: official info, then sysinfo.version, then sysinfo.server_version ---
+	const network = firstReadable([
+		{ from: "official.applicationVersion", value: official?.applicationVersion },
+		{ from: "sysinfo.version", value: sysinfo.version },
+		{ from: "sysinfo.server_version", value: sysinfo.server_version }
+	]);
+	if (network.readable.some((r) => r.value !== network.chosen.version)) {
+		conflicts.push({ field: "network.version", values: network.readable.map(({ from, value }) => ({ from, value })) });
+	}
+
+	// --- OS version: console_display_version, then udm_version ---
+	const os = firstReadable([
+		{ from: "sysinfo.console_display_version", value: sysinfo.console_display_version },
+		{ from: "sysinfo.udm_version", value: sysinfo.udm_version }
+	]);
+
+	return {
+		surface,
+		surfaceFrom,
+		network: { version: network.chosen?.version ?? null, from: network.chosen?.from ?? null, raw: network.chosen?.raw ?? null },
+		os: { version: os.chosen?.version ?? null, from: os.chosen?.from ?? null },
+		model: text(sysinfo.ubnt_device_type) ?? text(sysinfo.device_type),
+		conflicts
+	};
+}

@@ -15,7 +15,9 @@
 
 import { ipCapabilities } from "./ip-lane.mjs";
 import { context } from "@cldmv/slothlet/runtime";
-import { getProbeCache, setProbeCache } from "./session.mjs";
+import { bumpEpoch, getProbeCache, setProbeCache } from "./session.mjs";
+import { buildController } from "./controller.mjs";
+import { OFFICIAL_BASE_PATH } from "./config.mjs";
 import { transports } from "./crud.mjs";
 import { officialInfo, resolveOfficialSiteId } from "./transport/official.mjs";
 import { findTlsPinError } from "./errors.mjs";
@@ -120,8 +122,11 @@ async function legacyCheck(route, siteKey) {
  */
 async function probeLegacy(siteKey) {
 	const entry = transports();
+	let loginType;
 	try {
-		await entry.call("session.login", { table: "legacy", siteKey });
+		const login = await entry.call("session.login", { table: "legacy", siteKey });
+		// The login summary's type decides the surface: a UniFi OS login only works on UniFi OS.
+		loginType = login?.loginType === "unifi_os" ? "unifi-os" : login?.loginType === "legacy" ? "standalone" : null;
 	} catch (err) {
 		// A pin mismatch is not a login failure and is not classified: the probe rejects with it.
 		const pinFailure = findTlsPinError(err);
@@ -189,6 +194,8 @@ async function probeLegacy(siteKey) {
 		endpointVersion,
 		version,
 		updateAvailable,
+		// What the report's `controller` block is built from. The sysinfo row is the same one the version came from.
+		controllerInputs: { loginType, sysinfo: sysinfo?.data ?? null, hostKind: detectedType },
 		legacy: {
 			networks: await legacyProbe("networks.list", siteKey),
 			clients: await legacyProbe("clients.list", siteKey),
@@ -222,6 +229,9 @@ export async function runProbe(options = {}) {
 	if (!options.refresh) {
 		const cached = getProbeCache();
 		if (cached) return cached;
+	} else {
+		// A refresh starts a new epoch: no route choice cached before it is trusted after it.
+		bumpEpoch();
 	}
 	const config = context.unifi;
 	const siteKey = config.site;
@@ -239,6 +249,9 @@ export async function runProbe(options = {}) {
 		// application info and the site list answered with the given API key).
 		official: false,
 		endpointVersion: null,
+		// What the controller is: surface, Network and OS version, model, each with its source. Selection reads this, never
+		// `endpointVersion`.
+		controller: null,
 		// Legacy auth failure (both login attempts refused).
 		authError: null,
 		// Official surface failure (the API key refused, or the info/site list
@@ -249,10 +262,14 @@ export async function runProbe(options = {}) {
 		tls: { spkiPins: config.tls.spkiPins, pinned: config.tls.pinned }
 	};
 
+	// What the `controller` block is built from; each probe half fills in its part.
+	const controllerInputs = { loginType: null, sysinfo: null, hostKind: null, official: null };
+
 	if (config.hasApiKey) {
 		try {
 			const info = await officialInfo();
 			result.applicationVersion = info.applicationVersion;
+			controllerInputs.official = { applicationVersion: info.applicationVersion, defaultBase: config.officialBase === OFFICIAL_BASE_PATH };
 			const siteId = await resolveOfficialSiteId(siteKey);
 			result.site = siteId;
 			result.official = true;
@@ -291,6 +308,7 @@ export async function runProbe(options = {}) {
 			result.authError = probed.authError;
 		}
 		if (probed && !probed.authError) {
+			Object.assign(controllerInputs, probed.controllerInputs);
 			result.endpointVersion = probed.endpointVersion;
 			if (result.networks === "none" && probed.legacy.networks) result.networks = "legacy";
 			if (result.clients === "none" && probed.legacy.clients) result.clients = "legacy";
@@ -301,6 +319,8 @@ export async function runProbe(options = {}) {
 			if (result.updateAvailable === null && probed.updateAvailable !== null) result.updateAvailable = probed.updateAvailable;
 		}
 	}
+
+	result.controller = buildController(controllerInputs);
 
 	// Which API carries each address write (a table decision, see ip-lane.mjs).
 	result.ip = ipCapabilities(result);
