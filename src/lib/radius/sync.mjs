@@ -353,6 +353,7 @@ export function validateSyncPlan(plan) {
 	const { version, prune, entries, endpointVersion, family, passwordsKnown } = plan;
 	if (version !== SYNC_PLAN_VERSION) throw badPlan(`version must be ${SYNC_PLAN_VERSION}`);
 	if (typeof prune !== "boolean") throw badPlan("prune must be a boolean");
+	if (family !== undefined && family !== null && typeof family !== "string") throw badPlan("family must be a string");
 	if (!Array.isArray(entries)) throw badPlan("entries must be an array");
 	const names = new Set();
 	const copies = entries.map((raw, index) => {

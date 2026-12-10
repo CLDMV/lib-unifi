@@ -83,7 +83,7 @@ const skippedEntry = (row, why) => ({ row: row.id, why, ...(why === "not-ready" 
  * @param {{ official?: boolean, legacy?: boolean }} [options.lanes] lanes usable on this instance
  * @param {{ lane?: string, family?: string }|null} [options.confine] stay in a lane, and (legacy rows only) a family
  * @param {string|null} [options.pin] walk this row only (a plan-based apply pinned to the family its plan was read from)
- * @param {{ size: number, summarize?: (body: unknown, index: number) => object }|null} [options.batch] the batch's request count
+ * @param {{ size: number, label?: string, summarize?: (body: unknown, index: number) => object }|null} [options.batch] the batch's request count, the name its `BatchError` message uses (default "batch") and what it keeps of each created row
  * @param {boolean} [options.officialUsable] the official lane is known to be usable (`/info` answered): its rows cover whatever Network
  *   version was read, so a cross-lane list read stays official-first when the version is unknown or below 9.0
  * @param {boolean} [options.dryRun] send nothing: report the row the walk would try first
@@ -249,11 +249,10 @@ async function runWalk(op, options = {}) {
 				firstReason = "cached";
 			}
 		}
-		// Family affinity is for id-bearing, write and confined ops. A list read always follows the official-then-legacy order (Q6).
-		const affine =
-			Boolean(confine?.lane || confine?.family) ||
-			options.readModifyWrite === true ||
-			walkRows.some((r) => !isRead(r) || r.path?.includes("{id}"));
+		// Family affinity is for id-bearing and read-then-write ops only: an id belongs to the collection it came from. An operation with no
+		// {id} (a list, a create) never takes it, confined or not: confinement restricts the lane, it does not tie the op to a family. A list
+		// read also always follows the official-then-legacy order (Q6).
+		const affine = options.readModifyWrite === true || walkRows.some((r) => r.path?.includes("{id}"));
 		if (cachedId === null && affine) {
 			const siblings = cache
 				.entries(siteKey)
@@ -348,7 +347,10 @@ async function runWalk(op, options = {}) {
 			}
 			if (c.outcome === "answered") {
 				const entry = { rowId: row.id, epoch: epochNow(), reason, attempts: lastAttempts(attempts), at: new Date().toISOString() };
-				cache.set(siteKey, cacheOp, entry);
+				// A write that got here past a 400 or an error envelope was refused for something about that request, not because the route is
+				// absent, so the row that took it is not remembered for the next write. (A 404 or 405 says the route is not there.)
+				const pastSoftRefusal = !isRead(row) && attempts.some((a) => a.outcome === "refused" && a.status !== 404 && a.status !== 405);
+				if (!pastSoftRefusal) cache.set(siteKey, cacheOp, entry);
 				const result = { row: { id: row.id, reason }, form, skipped, order };
 				if (!(row.batch && batchSize)) return { data: body, ...result, attempts };
 				// The first request answered: the row is pinned for the rest of the batch. A later failure never switches collection.
@@ -357,12 +359,17 @@ async function runWalk(op, options = {}) {
 					const next = await once(row, form, index, reason);
 					if (next.c.outcome !== "answered" && next.c.outcome !== "empty") {
 						const created = bodies.map((b, i) => ({ index: i, ...(options.batch.summarize?.(b, i) ?? {}) }));
-						const batchError = new BatchError(`batch of ${batchSize} stopped at request ${index} of ${row.id}`, {
-							created,
-							failedIndex: index,
-							total: batchSize,
-							cause: next.error
-						});
+						const named = created.map((entry) => entry.name ?? `#${entry.index + 1}`).join(", ");
+						const label = options.batch.label ?? "batch";
+						const batchError = new BatchError(
+							`${label} stopped at row ${index + 1} of ${batchSize} (${next.error?.message ?? next.error}); created before it: ${named}`,
+							{
+								created,
+								failedIndex: index,
+								total: batchSize,
+								cause: next.error
+							}
+						);
 						throw annotate(batchError, { attempts, skipped, writeState: next.c.writeState });
 					}
 					bodies.push(next.body);

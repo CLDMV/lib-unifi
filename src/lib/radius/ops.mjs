@@ -84,7 +84,11 @@ export async function createUsers(data, options = {}) {
 			unavailable,
 			pin: pinOf("radius.users.create", options.family),
 			// A row that sends one request per user names the user and the controller's id for each, never the answer (it echoes x_password).
-			batch: { size: rows.length, summarize: (body, index) => ({ name: rows[index]?.name ?? null, _id: body?.data?.[0]?._id ?? null }) }
+			batch: {
+				size: rows.length,
+				label: "RADIUS create",
+				summarize: (body, index) => ({ name: rows[index]?.name ?? null, _id: body?.data?.[0]?._id ?? null })
+			}
 		},
 		{ dryRun: options?.dryRun === true }
 	);

@@ -20,7 +20,8 @@
  * - `empty`: a 2xx empty list, or a body with no readable list (nothing, or an envelope with no `data` array), from a row whose empty answer is inconclusive (`row.empty === "inconclusive"`, set on the `admins.list` rows
  *   only: a complete admin list contains at least the caller). The walk moves on.
  * - `refused`: this route is not served here (404, 405, 400, or a legacy 2xx error envelope with an `api.err.*` code that is not an auth or
- *   site code). The walk moves to the next row.
+ *   site code). The walk moves to the next row. A create (`row.kind === "create"`) is refused only by a 404 or 405: its 400 or error envelope
+ *   is terminal (`not-applied`), so a body the controller judged is never sent to another collection.
  * - `terminal`: the controller judged the request, or the request itself failed (401/403, any other 4xx, 5xx, a redirect, a network or
  *   TLS failure, shutdown). The walk stops and surfaces it; falling through to another row would hide it or repeat a write.
  *
@@ -106,7 +107,12 @@ function classifyStatus(error, row) {
 	// A legacy auth or site code means the session, permission or site is wrong, not the route: it surfaces on any status.
 	if (row.lane === "legacy" && isSessionCode(code))
 		return out("terminal", status >= 500 || (status >= 300 && status < 400) ? "unknown" : "not-applied");
-	if (status >= 200 && status < 300) return row.lane === "legacy" ? out("refused", "not-applied") : out("terminal", "not-applied");
+	// A create moves on only when the route is not here (404, 405). A 400 or an error envelope is the controller judging the request, and
+	// a create must not be repeated on another collection, so it surfaces as the controller's own answer.
+	const create = row.kind === "create";
+	if (status >= 200 && status < 300)
+		return row.lane === "legacy" && !create ? out("refused", "not-applied") : out("terminal", "not-applied");
+	if (status === 400 && create) return out("terminal", "not-applied");
 	if (status === 400) {
 		if (row.lane === "legacy") return out("refused", "not-applied");
 		return typeof code === "string" && code.includes(".validation.") ? out("terminal", "not-applied") : out("refused", "not-applied");
