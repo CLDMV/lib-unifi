@@ -16,7 +16,7 @@
 import { self } from "@cldmv/slothlet/runtime";
 import { ApiError, ValidationError } from "../../../lib/errors.mjs";
 import { resolveWritableLane } from "../../../lib/ip-lane.mjs";
-import { legacyRead } from "../../../lib/crud.mjs";
+import { walkLegacyRows } from "../../../lib/crud.mjs";
 import { readSetOptions, requireAddress, writeDeviceConfig } from "../../../lib/device-config.mjs";
 import { normalizeMac } from "../../../lib/normalize/client.mjs";
 
@@ -74,7 +74,7 @@ export default async function set(device, ip, options = {}) {
 
 	const mac = normalizeMac(device);
 	const wanted = device.trim();
-	const rows = await legacyRead("devices.list");
+	const rows = (await walkLegacyRows("devices.list")).data;
 	const row = (Array.isArray(rows) ? rows : []).find((entry) => (mac ? normalizeMac(entry?.mac) === mac : entry?._id === wanted));
 	if (!row) throw new ApiError(404, null, `no device ${mac ?? wanted} is listed by the controller`);
 	return writeDeviceConfig({ row, ip, options: read, dryRun: read.dryRun, lane });

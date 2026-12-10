@@ -15,7 +15,7 @@
 
 import { self } from "@cldmv/slothlet/runtime";
 import { ValidationError } from "../../../../lib/errors.mjs";
-import { legacyRead } from "../../../../lib/crud.mjs";
+import { walkLegacyRows } from "../../../../lib/crud.mjs";
 import { fixedIpUnavailable, resolveWriteTarget, writeFixedIp } from "../../../../lib/fixed-ip.mjs";
 import { readVia, resolveWritableLane } from "../../../../lib/ip-lane.mjs";
 import { isIpv4, normalizeMac } from "../../../../lib/normalize/client.mjs";
@@ -93,11 +93,11 @@ export default async function set(mac, ip, options = {}) {
 	// through stat/sta.
 	let records = [];
 	try {
-		records = await legacyRead("clients.records");
+		records = (await walkLegacyRows("clients.records")).data;
 	} catch (err) {
 		if (err?.status !== 404) throw err;
 	}
-	const staRows = await legacyRead("clients.list");
+	const staRows = (await walkLegacyRows("clients.list")).data;
 	const { clientId, networkId } = resolveWriteTarget(records, staRows, normalizedMac);
 	// dryRun is snapshotted once (review S-2, same getter-flip class).
 	const written = await writeFixedIp({ clientId, networkId, mac: normalizedMac, ip, dryRun: options?.dryRun === true });

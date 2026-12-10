@@ -513,12 +513,14 @@ const slotsOf = (vars) => ({ id: vars?.id, portIdx: vars?.portIdx });
  *   its own, like `admins.get@legacy:from-list`); without it derived rows are skipped. An error it throws has no `route`, so the walk
  *   treats it as terminal: a "not found" it raises is the answer and does not move the walk on
  * @param {(report: object) => Error} [options.unavailable] the leaf's own refusal, used when no row could be tried at all
+ * @param {boolean} [options.raw] answer the rows as the controller sent them, skipping the row's `normalise` (a leaf that works on the raw
+ *   `stat/sta` or `rest/user` fields, like the fixed-IP write's id resolution)
  * @returns {Promise<{ data: any, lane: "official"|"legacy", row: { id: string, reason: string }, attempts: object[], skipped: object[], order: string[] }>}
  *   `data` is the answer after the row's handler (a legacy envelope unwrapped to its data array, official pages joined); a row with no
- *   handler gives it as it came
+ *   handler, or a `raw` read, gives it as it came
  */
 export async function walkRead(op, options = {}) {
-	const { vars = {}, confine = null, paged = op.endsWith(".list"), idOf, unavailable, pin = null, derive = null } = options;
+	const { vars = {}, confine = null, paged = op.endsWith(".list"), idOf, unavailable, pin = null, derive = null, raw = false } = options;
 	const base = await walkContext(op);
 	const slots = slotsOf(vars);
 	const send = async (row) => {
@@ -547,7 +549,7 @@ export async function walkRead(op, options = {}) {
 	if (ID_LISTS.has(op)) {
 		for (const id of idsOf(unwrapped, row.lane)) idLanes.set(base.options.siteKey, collectionOf(op), id, row.lane);
 	}
-	const normalise = handlerFor(row.id)?.normalise;
+	const normalise = raw ? null : handlerFor(row.id)?.normalise;
 	return {
 		data: normalise ? normalise(unwrapped) : unwrapped,
 		lane: row.lane,
@@ -556,6 +558,24 @@ export async function walkRead(op, options = {}) {
 		skipped: result.skipped,
 		order: result.order
 	};
+}
+
+/**
+ * Reads a legacy collection's raw rows through the walk, confined to the legacy lane: the fixed-IP and device-IP leaves work on the
+ * controller's own fields (`user_id`, `config_network`), so the row's normaliser is skipped. With no legacy session, or a closed lane (a
+ * `"none"` clients verdict), it refuses with the legacy-only error the leaves have always given for the collection.
+ * @param {string} op the route-table leaf name, e.g. "clients.records"
+ * @param {{ pin?: string|null }} [options] `pin` walks that row only
+ * @returns {Promise<Awaited<ReturnType<typeof walkRead>>>}
+ */
+export function walkLegacyRows(op, options = {}) {
+	return walkRead(op, {
+		confine: { lane: "legacy" },
+		paged: false,
+		raw: true,
+		pin: options.pin ?? null,
+		unavailable: (report) => legacyOnly(collectionOf(op), report)
+	});
 }
 
 /**

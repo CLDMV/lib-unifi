@@ -14,7 +14,7 @@
  */
 
 import { self } from "@cldmv/slothlet/runtime";
-import { legacyRead } from "../../../lib/crud.mjs";
+import { walkLegacyRows } from "../../../lib/crud.mjs";
 import { normalizeRules } from "../../../lib/devices/rules.mjs";
 import { buildPlan, mergeRows, readPlanOptions } from "../../../lib/devices/ip-plan.mjs";
 
@@ -83,7 +83,7 @@ export default async function plan(rules, options = {}) {
 /** Reads a legacy list, answering `[]` (or null, with `unknown`) when the controller has no such collection. */
 async function readOrEmpty(leaf, unknown = false) {
 	try {
-		return await legacyRead(leaf);
+		return (await walkLegacyRows(leaf)).data;
 	} catch (err) {
 		if (err?.status !== 404) throw err;
 		return unknown ? null : [];

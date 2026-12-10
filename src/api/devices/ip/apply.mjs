@@ -18,7 +18,7 @@ import { CapabilityError, ValidationError, findTlsPinError } from "../../../lib/
 import { resolveWritableLane } from "../../../lib/ip-lane.mjs";
 import { writeDeviceConfig } from "../../../lib/device-config.mjs";
 import { canonicalIpv4, normalizeMac } from "../../../lib/normalize/client.mjs";
-import { legacyRead } from "../../../lib/crud.mjs";
+import { walkLegacyRows } from "../../../lib/crud.mjs";
 import { fixedIpUnavailable, resolveWriteTarget, writeFixedIp } from "../../../lib/fixed-ip.mjs";
 import { describeError, readApplyOptions, reservationIndex, validatePlan } from "../../../lib/devices/ip-plan.mjs";
 
@@ -102,10 +102,10 @@ export default async function apply(plan, options = {}) {
 	if (writeKind === "client-reservation" && caps.fixedIp !== "legacy") throw fixedIpUnavailable();
 	// A client reservation resolves each MAC in the client rows; a device-config write resolves it in the adopted device rows.
 	// (and, for the staleness checks of a device-config write, the live addresses of both lists).
-	const staRows = await legacyRead("clients.list");
+	const staRows = (await walkLegacyRows("clients.list")).data;
 	const deviceRows =
 		writeKind === "device-config"
-			? new Map((await legacyRead("devices.list")).map((row) => [normalizeMac(row?.mac ?? ""), row]).filter(([mac]) => mac))
+			? new Map((await walkLegacyRows("devices.list")).data.map((row) => [normalizeMac(row?.mac ?? ""), row]).filter(([mac]) => mac))
 			: null;
 	// Live and configured addresses, read once: who holds what on the controller right now (device-config staleness checks).
 	const addressesOf = (row) => ({
@@ -119,9 +119,15 @@ export default async function apply(plan, options = {}) {
 					...staRows.map((row) => [normalizeMac(row?.mac ?? ""), canonicalIpv4(row?.ip)])
 				].filter(([, address]) => address !== null)
 			: [];
+	// The records are read once per step. The first read walks; every later read is pinned to the row that answered it, so a step never
+	// reads another collection than the one the entries before it were resolved from (a second ready `clients.records` row must not
+	// answer for step 2 what `rest/user` answered for step 1).
+	let recordsRow = null;
 	const readRecords = async () => {
 		try {
-			return await legacyRead("clients.records");
+			const read = await walkLegacyRows("clients.records", { pin: recordsRow });
+			recordsRow ??= read.row.id;
+			return read.data;
 		} catch (err) {
 			if (err?.status !== 404) throw err;
 			return [];
