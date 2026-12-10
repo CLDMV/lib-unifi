@@ -260,8 +260,12 @@ describe("empty answers (Q5)", () => {
 		for (const body of [null, { meta: { rc: "ok" } }]) expect(classify({ body }, { row: LEGACY }).outcome).toBe("answered");
 	});
 
-	test("a non-list object with no envelope keys from an inconclusive row is still an answer", () => {
-		expect(classify({ body: { name: "doc-admin" } }, { row: ADMINS }).outcome).toBe("answered");
+	test("a non-list object with no envelope keys from an inconclusive row is empty: nothing readable came back", () => {
+		expect(classify({ body: { name: "doc-admin" } }, { row: ADMINS }).outcome).toBe("empty");
+		expect(classify({ body: {} }, { row: ADMINS }).outcome).toBe("empty");
+		expect(classify({ body: { error: { code: 1 } } }, { row: ADMINS }).outcome).toBe("empty");
+		// A conclusive row keeps a bare record as its answer.
+		expect(classify({ body: { name: "doc-admin" } }, { row: { ...ADMINS, empty: "conclusive" } }).outcome).toBe("answered");
 	});
 
 	test("only the admins.list rows of the real table are inconclusive", () => {
