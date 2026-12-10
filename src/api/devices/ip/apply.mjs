@@ -19,7 +19,7 @@ import { resolveWritableLane } from "../../../lib/ip-lane.mjs";
 import { writeDeviceConfig } from "../../../lib/device-config.mjs";
 import { canonicalIpv4, normalizeMac } from "../../../lib/normalize/client.mjs";
 import { legacyRead } from "../../../lib/crud.mjs";
-import { resolveWriteTarget, writeFixedIp } from "../../../lib/fixed-ip.mjs";
+import { fixedIpUnavailable, resolveWriteTarget, writeFixedIp } from "../../../lib/fixed-ip.mjs";
 import { describeError, readApplyOptions, reservationIndex, validatePlan } from "../../../lib/devices/ip-plan.mjs";
 
 /**
@@ -60,6 +60,8 @@ import { describeError, readApplyOptions, reservationIndex, validatePlan } from 
  * happened and it is never retried here; re-list the reservations before trying that entry again. A controller rejection is `failed`. A 5xx
  * on a write is reported as `failed` too (that is how `clients.fixed.ip.set` types it), but a gateway that timed out may have passed the write on, so
  * the state is unknown there as well: plan again before retrying that entry.
+ * Each reservation write runs on the shared walk, pinned to its one row (`clients.fixed.ip.set@legacy:rest-user-id`): the plan was read from
+ * `rest/user`, so an apply never tries another route, and a refused write is that entry's `failed`.
  * Nothing a single entry does throws out of the call; it is a result.
  * With `{ dryRun: true }` nothing with a side effect is sent. The answer is `{ dryRun: true, plan, requests }`: `plan` is the plan you passed,
  * untouched, and `requests` holds each `set` entry's `clients.fixed.ip.set` dry-run answer (the request it would send and the `payloadForm`),
@@ -96,16 +98,7 @@ export default async function apply(plan, options = {}) {
 			}
 		);
 	}
-	if (writeKind === "client-reservation" && caps.fixedIp !== "legacy") {
-		throw new CapabilityError(
-			"CAPABILITY_UNAVAILABLE",
-			"the fixed-IP write is a legacy controller API capability and the legacy path is unavailable",
-			{
-				capability: "fixedIp",
-				hint: "pass credentials.legacy to createUnifi; the official Integration API carries no client fixed-IP write"
-			}
-		);
-	}
+	if (writeKind === "client-reservation" && caps.fixedIp !== "legacy") throw fixedIpUnavailable();
 	// A client reservation resolves each MAC in the client rows; a device-config write resolves it in the adopted device rows.
 	// (and, for the staleness checks of a device-config write, the live addresses of both lists).
 	const staRows = await legacyRead("clients.list");
@@ -148,7 +141,7 @@ export default async function apply(plan, options = {}) {
 			return writeDeviceConfig({ row, ip: entry.target, dryRun: dry, lane, complete: true });
 		}
 		const { clientId, networkId } = resolveWriteTarget(records, staRows, entry.mac);
-		return { ...(await writeFixedIp({ clientId, networkId, mac: entry.mac, ip: entry.target, dryRun: dry })), ...route };
+		return { ...(await writeFixedIp({ clientId, networkId, mac: entry.mac, ip: entry.target, dryRun: dry, pinned: true })), ...route };
 	};
 	const chunks = (list) =>
 		Array.from({ length: Math.ceil(list.length / batchSize) }, (_, i) => list.slice(i * batchSize, (i + 1) * batchSize));

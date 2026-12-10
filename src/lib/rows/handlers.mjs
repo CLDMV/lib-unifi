@@ -19,7 +19,7 @@
  * - `normalise(data)` turns the answer of a read row (an array for a collection, a legacy envelope already unwrapped) into the shape the
  *   leaf returns. A row with no `normalise` answers as it came; a leaf that composes (the official `networks.list` overview, whose details
  *   are read one by one) leaves it out and does the composing itself.
- * - `build({ vars, input, read })` builds a write row's payload, or the command body of a `read-command` row. `read(op, vars)` reads another
+ * - `build({ vars, input, read, form })` builds a write row's payload (`form` is the payload form being sent, for a row with `forms`), or the command body of a `read-command` row. `read(op, vars)` reads another
  *   operation of the same lane through the walk (the official network update reads the stored network first).
  *
  * The table (`table.mjs`) stays pure data and the auth closures read only that table: nothing here is reachable from a closure, so a row
@@ -30,6 +30,7 @@ import { officialSiteFromRow, legacySiteFromRow } from "../normalize/site.mjs";
 import { officialNetworkUpdateBody, legacyNetworkUpdateBody, legacyNetworkFromRow } from "../normalize/network.mjs";
 import { officialClientFromRow, legacyClientFromStaRow } from "../normalize/client.mjs";
 import { ValidationError } from "../errors.mjs";
+import { fixedIpBody } from "../normalize/fixed-ip.mjs";
 import { radiusArrayBody, radiusObjectBodies, radiusObjectBody } from "../normalize/radius.mjs";
 import { officialPolicyFromRow, legacyStaticDnsFromRow, officialForwardPolicyBody, legacyForwardBody } from "../normalize/dns-record.mjs";
 
@@ -54,7 +55,7 @@ function sameId(body, id) {
 	return body;
 }
 
-/** @type {Readonly<Record<string, { normalise?: (data: any) => any, build?: (context: { vars: object, input: any, read: (op: string, vars?: object) => Promise<any> }) => any }>>} */
+/** @type {Readonly<Record<string, { normalise?: (data: any) => any, build?: (context: { vars: object, input: any, read: (op: string, vars?: object) => Promise<any>, form?: string|null }) => any }>>} */
 const HANDLERS = Object.freeze(
 	Object.assign(Object.create(null), {
 		"sites.list@official:sites": { normalise: each(officialSiteFromRow) },
@@ -83,6 +84,8 @@ const HANDLERS = Object.freeze(
 		"radius.users.update@legacy:v2-batch-update": { build: ({ input }) => radiusArrayBody(input) },
 		"radius.users.update@legacy:rest-radiususer-id": { build: ({ vars, input }) => sameId(radiusArrayBody(input), vars.id) },
 		"radius.users.update@legacy:rest-account-id": { build: ({ vars, input }) => sameId(radiusObjectBody(input), vars.id) },
+		// The fixed-IP write: the body depends on the payload form being sent (`with-network-id` first, then `without-network-id`, #34).
+		"clients.fixed.ip.set@legacy:rest-user-id": { build: ({ input, form }) => fixedIpBody(input, form) },
 		// A read that is a POST: the site's admin list is asked for with the `get-admins` command (Art-of-WiFi `list_admins`).
 		"admins.list@legacy:cmd-sitemgr": { build: () => ({ cmd: "get-admins" }) }
 	})

@@ -13,20 +13,36 @@
  *
  */
 
-import { ApiError, FixedIpWriteError, isUnifiError } from "./errors.mjs";
-import { transports } from "./crud.mjs";
+import { ApiError, CapabilityError, FixedIpWriteError, isUnifiError } from "./errors.mjs";
+import { walkWrite } from "./crud.mjs";
 import { canonicalIpv4, resolveClientId, resolveClientNetworkId } from "./normalize/client.mjs";
+import { FIXED_IP_FORMS } from "./normalize/fixed-ip.mjs";
 
 /**
  * @fileoverview The fixed-IP write, split out of `clients.fixed.ip.set` so that
  * `devices.ip.apply` can resolve many MACs from ONE read of the client lists instead
  * of two reads per entry. `clients.fixed.ip.set` reads the lists and calls these two
  * functions; its behaviour (the `network_id` first, old payload second fallback, the
- * typed errors, `{ dryRun: true }`) is the one specified in #15 and lives here.
+ * typed errors, `{ dryRun: true }`) is the one specified in #15 and #34, and it runs on the shared walk
+ * (`walk.mjs`): the row `clients.fixed.ip.set@legacy:rest-user-id` with its two payload forms. The classifier decides what a refusal is.
  */
 
-const WITH_NETWORK_ID = "with-network-id";
-const PLAIN = "without-network-id";
+const [WITH_NETWORK_ID, PLAIN] = FIXED_IP_FORMS;
+
+/** The row `devices.ip.apply` pins its writes to: a plan's ids and diff were computed against `rest/user`, so an apply never walks to another route. */
+export const FIXED_IP_ROW = "clients.fixed.ip.set@legacy:rest-user-id";
+
+/** The refusal of the fixed-IP write when the legacy path is unavailable, for the leaves and for a walk that found no row to try. */
+export function fixedIpUnavailable() {
+	return new CapabilityError(
+		"CAPABILITY_UNAVAILABLE",
+		"the fixed-IP write is a legacy controller API capability and the legacy path is unavailable",
+		{
+			capability: "fixedIp",
+			hint: "pass credentials.legacy to createUnifi; the official Integration API carries no client fixed-IP write"
+		}
+	);
+}
 
 /**
  * Resolves a MAC to the `rest/user` record id and the record's `network_id`.
@@ -46,66 +62,86 @@ export function resolveWriteTarget(records, staRows, mac) {
 
 /**
  * Writes (or, with `dryRun`, plans) one fixed IP for an already resolved client.
- * @param {{ clientId: string, networkId: string|null, mac: string, ip: string, dryRun: boolean }} input
+ *
+ * The `with-network-id` form is sent first when the record has a `network_id`, and the plain form only after the controller refused it
+ * (a 400, or a 2xx error envelope that is not a session or permission code: the classifier's reading of a refusal). Any other failure
+ * (403, 404, 405, 409, 422, 429, a 5xx, a timeout, a network or TLS failure) surfaces after that one request, and a 401 is replayed once by
+ * the transport, with the same body, after a re-login. The row is cached, never the form (#15 prefers `network_id`, and a refusal can be
+ * about one record).
+ * @param {{ clientId: string, networkId: string|null, mac: string, ip: string, dryRun: boolean, pinned?: boolean }} input `pinned` keeps the write
+ *   on the one row (`devices.ip.apply`: a plan-based apply never walks)
  * @returns {Promise<object>} what `clients.fixed.ip.set` answers
- * @throws {FixedIpWriteError} when the controller rejected both payload forms
- * @throws {ApiError|TransportError} as it came, when the first write failed in a way other than a refusal of the body
- *   (no request carrying the old payload is sent; a 401 is replayed once by the transport, with the same body, after a re-login)
+ * @throws {FixedIpWriteError} when the controller rejected both payload forms, or the plain form's answer after a refusal was not itself a refusal
+ * @throws {ApiError|TransportError} as it came, with `attempts` and `writeState`, when the first write failed in a way other than a refusal of the body
+ *   (no request carrying the old payload is sent)
  */
-export async function writeFixedIp({ clientId, networkId, mac, ip: given, dryRun }) {
+export async function writeFixedIp({ clientId, networkId, mac, ip: given, dryRun, pinned = false }) {
 	// What is sent and reported is the canonical address (trimmed, no leading zeros), never the string as typed.
-	const ip = canonicalIpv4(given) ?? given;
-	const oldBody = { fixed_ip: ip, use_fixedip: true };
-	const send = (data) => transports().call("clients.fixed.ip.set", { id: clientId, data, table: "legacy", dryRun });
+	const canonical = canonicalIpv4(given) ?? given;
+	// A record with no network_id has one form only: the plain payload.
+	const forms = networkId === null ? [PLAIN] : [WITH_NETWORK_ID, PLAIN];
+	/** The failed requests of this write, as they came, and how the classifier read each. */
+	const failed = [];
+	const options = {
+		vars: { id: clientId },
+		input: { ip: canonical, networkId },
+		confine: { lane: "legacy" },
+		forms,
+		...(pinned ? { pin: FIXED_IP_ROW } : {}),
+		observe: (event) => failed.push(event),
+		unavailable: fixedIpUnavailable
+	};
 
-	if (networkId === null) {
-		const plan = await send(oldBody);
-		if (dryRun) return { ...plan, mac, ip, id: clientId, payloadForm: PLAIN };
-		// A failed write threw in the transport, so a returned one succeeded.
-		return { ok: true, mac, ip, id: clientId, payloadForm: PLAIN, response: plan };
+	if (dryRun) {
+		const plan = await walkWrite("clients.fixed.ip.set", options, { dryRun: true });
+		return { ...plan, mac, ip: canonical, id: clientId, payloadForm: forms[0] };
 	}
 
-	const first = await send({ ...oldBody, network_id: networkId }).then(
-		(response) => ({ response }),
-		(error) => {
-			// Only a clear refusal of the body falls back; any other failure leaves the write state unknown.
-			if (dryRun || !refusedBody(error)) throw error;
-			return { error };
-		}
-	);
-	if (dryRun) return { ...first.response, mac, ip, id: clientId, payloadForm: WITH_NETWORK_ID };
-	if ("response" in first) {
-		return { ok: true, mac, ip, id: clientId, payloadForm: WITH_NETWORK_ID, response: first.response };
-	}
-
-	let response;
+	let done;
 	try {
-		response = await send(oldBody);
+		done = await walkWrite("clients.fixed.ip.set", options, { dryRun: false });
 	} catch (error) {
-		if (!isUnifiError(error, "API_ERROR")) throw error;
-		// A fallback answer that is not itself a refusal (a 5xx, say) leaves the second write's state unknown.
-		const message = refusedBody(error)
-			? `the controller rejected the fixed-IP write for ${mac} both with and without network_id`
-			: `the controller refused the fixed-IP write for ${mac} with network_id (${first.error.status}); the retry without network_id answered ${error.status}, so whether it was applied is unknown: re-read the client record before trying again`;
-		throw new FixedIpWriteError(message, {
-			attempts: [attemptOf(WITH_NETWORK_ID, first.error), attemptOf(PLAIN, error)],
-			cause: error
-		});
+		throw fixedIpError(error, failed, mac);
 	}
+	const answered = {
+		ok: true,
+		mac,
+		ip: canonical,
+		id: clientId,
+		payloadForm: done.form ?? PLAIN,
+		response: done.response,
+		row: done.row,
+		attempts: done.attempts
+	};
 	// The rejected first attempt rides along as data, so the fallback is visible in the result.
-	return { ok: true, mac, ip, id: clientId, payloadForm: PLAIN, rejected: attemptOf(WITH_NETWORK_ID, first.error), response };
+	return failed.length > 0 ? { ...answered, rejected: attemptOf(WITH_NETWORK_ID, failed[0].error) } : answered;
 }
 
 /**
- * True when the controller reported the request refused (an HTTP 400, or a 2xx `meta.rc: "error"` envelope).
- * A 401, 403, 404, 405, 5xx, a timeout or a transport error is not such a refusal: the write may have landed,
- * or a second request cannot do better (404 and 405 name the route or the record, the same for both payloads).
- * @param {unknown} error
- * @returns {boolean}
+ * The error a failed write leaves the caller with. Both forms were sent only when the first was refused; then the plain form's own answer
+ * decides: a refusal of it too is `FIXED_IP_WRITE_FAILED` (nothing applied), any other API answer is `FIXED_IP_WRITE_FAILED` that says the
+ * write's state is unknown, and a transport error is rethrown as it came. A failure of the first request alone is rethrown unchanged.
+ * @param {unknown} error what the walk threw (an ApiError, TransportError, ...)
+ * @param {{ error: unknown, classification: { outcome: string, status: number|null, writeState: string|null } }[]} failed the failed requests, in order
+ * @param {string} mac
+ * @returns {unknown}
  */
-function refusedBody(error) {
-	if (!isUnifiError(error, "API_ERROR")) return false;
-	return error.status === 400 || (error.status >= 200 && error.status < 300);
+function fixedIpError(error, failed, mac) {
+	if (failed.length !== 2 || !isUnifiError(error, "API_ERROR")) return error;
+	const [first, second] = failed;
+	// A 404 or 405 names the route or the record, which is no judgment of the body: it does not read as the controller rejecting both forms.
+	const bothRefused =
+		second.classification.outcome === "refused" && second.classification.status !== 404 && second.classification.status !== 405;
+	const message = bothRefused
+		? `the controller rejected the fixed-IP write for ${mac} both with and without network_id`
+		: `the controller refused the fixed-IP write for ${mac} with network_id (${first.error.status}); the retry without network_id answered ${error.status}, so whether it was applied is unknown: re-read the client record before trying again`;
+	return Object.assign(
+		new FixedIpWriteError(message, {
+			attempts: [attemptOf(WITH_NETWORK_ID, first.error), attemptOf(PLAIN, error)],
+			cause: error
+		}),
+		{ writeState: second.classification.writeState ?? "unknown" }
+	);
 }
 
 /** One attempt as plain data: the form and the rejection, never a request body. */

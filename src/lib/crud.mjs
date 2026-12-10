@@ -22,7 +22,7 @@ import { handlerFor } from "./rows/handlers.mjs";
 import { epochToken, idLanes, rowCache, walkLog } from "./session.mjs";
 import { lanesForOp } from "./lanes.mjs";
 import { currentEpochToken, loginEpoch } from "./epoch.mjs";
-import { walk } from "./walk.mjs";
+import { formsOf, walk } from "./walk.mjs";
 import { runProbe } from "./probe.mjs";
 
 /**
@@ -570,6 +570,9 @@ export async function walkRead(op, options = {}) {
  * @param {{ lane?: "official"|"legacy" }|null} [options.confine] the lane the write stays in
  * @param {string|null} [options.pin] walk this row only (a plan-based apply pinned to the collection its plan was read from)
  * @param {{ size: number, summarize?: (body: unknown, index: number) => object }|null} [options.batch] the number of requests a batch row sends
+ * @param {string[]|null} [options.forms] the payload forms the caller can build (see `formsOf` in `walk.mjs`); a row's handler builds the body for the
+ *   form being sent, and the answer's `form` names the one that answered
+ * @param {(event: object) => void} [options.observe] told the error of each failed request, as it came and as classified (see `walk.mjs`)
  * @param {(report: object) => Error} [options.unavailable] the leaf's own refusal, used when no row could be tried at all
  * @param {{ dryRun?: boolean }} [flags] `dryRun` is snapshotted once, so a getter that flips between reads cannot answer dry to the gate
  *   and real to the send
@@ -577,31 +580,39 @@ export async function walkRead(op, options = {}) {
  *   dry-run plan
  */
 export async function walkWrite(op, options = {}, flags = {}) {
-	const { vars = {}, input = {}, confine = null, pin = null, batch = null, unavailable } = options;
+	const { vars = {}, input = {}, confine = null, pin = null, batch = null, forms = null, observe, unavailable } = options;
 	const dryRun = flags?.dryRun === true;
 	const base = await walkContext(op);
 	const slots = slotsOf(vars);
 	const payloads = new Map();
-	/** The row's body, built once per row (the official update reads the stored network first). A batch row's is the list of its bodies. */
-	const payloadOf = async (row) => {
-		if (!payloads.has(row.id)) {
+	/** The row's body for one payload form, built once (the official update reads the stored network first). A batch row's is the list of its bodies. */
+	const payloadOf = async (row, form) => {
+		const key = `${row.id}|${form ?? ""}`;
+		if (!payloads.has(key)) {
 			const build = handlerFor(row.id)?.build;
 			const read = (readOp, readVars) => walkRead(readOp, { vars: readVars, confine: { lane: row.lane }, unavailable }).then((r) => r.data);
-			payloads.set(row.id, build ? await build({ vars, input, read }) : (input ?? null));
+			payloads.set(key, build ? await build({ vars, input, read, form }) : (input ?? null));
 		}
-		return payloads.get(row.id);
+		return payloads.get(key);
 	};
 	/** Whether a row sends its payload as a list of requests. */
 	const batched = (row) => row.batch === true && batch !== null;
 	/** The closure args that carry a row's payload on its lane (`index` picks the request of a batch row). */
-	const argsFor = async (row, extra, index = 0) => {
-		const payload = await payloadOf(row);
+	const argsFor = async (row, extra, index = 0, form = null) => {
+		const payload = await payloadOf(row, form);
 		const body = batched(row) ? payload[index] : payload;
 		return row.lane === "official"
 			? { ...slots, body, row: row.id, table: "official", ...extra }
 			: { id: slots.id, data: body, siteKey: base.options.siteKey, row: row.id, table: "legacy", ...extra };
 	};
-	const walkOptions = { ...base.options, confine, pin, ...(batch ? { batch } : {}) };
+	const walkOptions = {
+		...base.options,
+		confine,
+		pin,
+		...(batch ? { batch } : {}),
+		...(forms ? { forms } : {}),
+		...(observe ? { observe } : {})
+	};
 
 	if (dryRun) {
 		let first;
@@ -626,13 +637,13 @@ export async function walkWrite(op, options = {}, flags = {}) {
 			}
 			return { ...plans[0], row: first.row, candidates: first.order };
 		}
-		const plan = await transports().call(op, await argsFor(row, { dryRun: true }));
+		const plan = await transports().call(op, await argsFor(row, { dryRun: true }, 0, formsOf(row, forms)[0] ?? null));
 		return { ...plan, row: first.row, candidates: first.order };
 	}
 
-	const send = async (row, { index = 0 } = {}) => {
+	const send = async (row, { index = 0, form = null } = {}) => {
 		try {
-			return await transports().call(op, await argsFor(row, {}, index));
+			return await transports().call(op, await argsFor(row, {}, index, form));
 		} finally {
 			await base.refreshEpoch();
 		}
@@ -644,7 +655,13 @@ export async function walkWrite(op, options = {}, flags = {}) {
 		throw mapError(error, op, unavailable, base.report);
 	}
 	const row = rowById.get(result.row.id);
-	const answer = { ok: true, capability: row.lane, row: result.row, attempts: result.attempts };
+	const answer = {
+		ok: true,
+		capability: row.lane,
+		row: result.row,
+		attempts: result.attempts,
+		...(result.form ? { form: result.form } : {})
+	};
 	if (!batched(row)) return { ...answer, response: result.data };
 	return result.data.length > 1
 		? { ...answer, results: result.data.map((response, index) => ({ index, response })) }

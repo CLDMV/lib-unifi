@@ -47,6 +47,7 @@ export const MIGRATED = Object.freeze(
 		"clients.list",
 		"clients.get",
 		"clients.records",
+		"clients.fixed.ip.set",
 		"devices.list",
 		"devices.get",
 		"devices.statistics.list",
@@ -72,6 +73,7 @@ export const MIGRATED = Object.freeze(
 const LEGACY_CONFINED = Object.freeze(
 	new Set([
 		"clients.records",
+		"clients.fixed.ip.set",
 		"devices.statistics.list",
 		"devices.config.update",
 		"switching.ports.list",

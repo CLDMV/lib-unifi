@@ -14,9 +14,9 @@
  */
 
 import { self } from "@cldmv/slothlet/runtime";
-import { CapabilityError, ValidationError } from "../../../../lib/errors.mjs";
+import { ValidationError } from "../../../../lib/errors.mjs";
 import { legacyRead } from "../../../../lib/crud.mjs";
-import { resolveWriteTarget, writeFixedIp } from "../../../../lib/fixed-ip.mjs";
+import { fixedIpUnavailable, resolveWriteTarget, writeFixedIp } from "../../../../lib/fixed-ip.mjs";
 import { readVia, resolveWritableLane } from "../../../../lib/ip-lane.mjs";
 import { isIpv4, normalizeMac } from "../../../../lib/normalize/client.mjs";
 
@@ -34,8 +34,12 @@ import { isIpv4, normalizeMac } from "../../../../lib/normalize/client.mjs";
  * - `"without-network-id"`: `{ fixed_ip, use_fixedip: true }`, the original payload, sent when the
  *   record has no `network_id`.
  *
+ * The write runs on the shared walk (the row `clients.fixed.ip.set@legacy:rest-user-id`, its two forms tried inside the row), so the result carries
+ * `row` and `attempts`, and an error carries `attempts` and `writeState` (`"not-applied"`, or `"unknown"` after a 5xx or a transport failure: re-read the record
+ * before retrying). The row is remembered for the next call, never the form: a later write starts with `"with-network-id"` again.
+ *
  * When the controller clearly refuses the `"with-network-id"` body (an HTTP 400, or a 2xx `meta.rc`
- * error envelope, both an ApiError), the write is retried ONCE with the old payload; any other first
+ * error envelope that is not a session or permission code, both an ApiError), the write is retried ONCE with the old payload; any other first
  * answer (401, 403, 404, 405, a 5xx) is surfaced as it is with no request carrying the old payload
  * (a 401 is replayed once by the transport, with the same body, after a re-login), because the first
  * write may have landed (404 and 405 name the route or the record, the same for both payloads). The result's
@@ -81,16 +85,7 @@ export default async function set(mac, ip, options = {}) {
 	const via = readVia(options?.via);
 	const caps = await self.capabilities();
 	const lane = resolveWritableLane("client", caps, via);
-	if (caps.fixedIp !== "legacy") {
-		throw new CapabilityError(
-			"CAPABILITY_UNAVAILABLE",
-			"the fixed-IP write is a legacy controller API capability and the legacy path is unavailable",
-			{
-				capability: "fixedIp",
-				hint: "pass credentials.legacy to createUnifi; the official Integration API carries no client fixed-IP write"
-			}
-		);
-	}
+	if (caps.fixedIp !== "legacy") throw fixedIpUnavailable();
 
 	// The client config records carry the canonical id for the write; the
 	// connected-client rows are the fallback when a MAC has no record yet. A

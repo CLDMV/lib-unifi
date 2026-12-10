@@ -111,7 +111,8 @@ export class BatchError extends UnifiError {
  * `clients.fixed.ip.set` tried both payload forms and the controller rejected both (the second form is only tried after a 400 or an error envelope on the first). `attempts` lists
  * each try, in order, as plain data `{ form, code, status, controllerCode, message }` (`form` is
  * "with-network-id" or "without-network-id"); it never carries a request body. A transport error is
- * not collected here: the write state is unknown after one, so it is rethrown as it is.
+ * not collected here: the write state is unknown after one, so it is rethrown as it is. `writeState` is `"not-applied"` when both forms were
+ * refused, and `"unknown"` when the plain form's answer after the refusal was a 5xx (re-read the client record before retrying).
  */
 export class FixedIpWriteError extends UnifiError {
 	/**

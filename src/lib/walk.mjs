@@ -52,6 +52,19 @@ import { BatchError, CapabilityError, ValidationError } from "./errors.mjs";
 /** Whether a row is a read (anything else is a write whose state can be unknown after a failure). */
 const isRead = (row) => row.kind === "read" || row.kind === "read-command";
 
+/**
+ * The payload forms a row tries, in order. A row with no forms has one body form (`[null]`). `allowed` narrows a row's forms to the ones the
+ * caller can build (the fixed-IP write has no `with-network-id` form for a record with no `network_id`); it never adds or reorders one.
+ * @param {{ forms?: string[] }} row
+ * @param {string[]|null|undefined} [allowed]
+ * @returns {(string|null)[]}
+ */
+export function formsOf(row, allowed = null) {
+	const forms = Array.isArray(row.forms) ? row.forms : [];
+	if (forms.length === 0) return [null];
+	return Array.isArray(allowed) ? forms.filter((form) => allowed.includes(form)) : [...forms];
+}
+
 /** Adds plain data to an error without throwing when it cannot take it (a frozen or non-object throw). */
 function annotate(error, fields) {
 	if (error && typeof error === "object") {
@@ -86,6 +99,9 @@ const skippedEntry = (row, why) => ({ row: row.id, why, ...(why === "not-ready" 
  * @param {{ size: number, label?: string, summarize?: (body: unknown, index: number) => object }|null} [options.batch] the batch's request count, the name its `BatchError` message uses (default "batch") and what it keeps of each created row
  * @param {boolean} [options.officialUsable] the official lane is known to be usable (`/info` answered): its rows cover whatever Network
  *   version was read, so a cross-lane list read stays official-first when the version is unknown or below 9.0
+ * @param {string[]|null} [options.forms] the payload forms the caller can build: a row tries its own `forms` that are listed here, in the row's order
+ * @param {(event: { row: object, form: string|null, error: unknown, classification: object }) => void} [options.observe] called with the error of each
+ *   request that failed (or whose body was an error envelope), as it came and how it was classified, so a caller can report a refused first form
  * @param {boolean} [options.dryRun] send nothing: report the row the walk would try first
  * @param {(row: object, context: { form: string|null }) => unknown} [options.plan] builds the dry-run plan on the first row
  * @param {{ get(site: string, op: string): object|null, set(site: string, op: string, entry: object): void, delete(site: string, op: string): void, entries(site: string): [string, object][] }} [options.cache]
@@ -304,7 +320,7 @@ async function runWalk(op, options = {}) {
 			row: { id: row.id, reason: firstReason },
 			order,
 			skipped,
-			...(plan ? { plan: plan(row, { form: row.forms[0] ?? null }) } : {})
+			...(plan ? { plan: plan(row, { form: formsOf(row, options.forms)[0] ?? null }) } : {})
 		};
 	}
 
@@ -333,6 +349,7 @@ async function runWalk(op, options = {}) {
 			reason,
 			ms: now() - started
 		});
+		if (error != null) options.observe?.({ row, form, error, classification: c });
 		return { c, body, error };
 	}
 
@@ -340,8 +357,7 @@ async function runWalk(op, options = {}) {
 	let lastError = null;
 	for (const row of walkRows) {
 		const reason = attempts.length === 0 ? firstReason : "fallback";
-		const forms = row.forms.length > 0 ? row.forms : [null];
-		for (const form of forms) {
+		for (const form of formsOf(row, options.forms)) {
 			const { c, body, error } = await once(row, form, 0, reason);
 			if (c.outcome === "terminal") {
 				throw annotate(error, { attempts, skipped, ...(isRead(row) ? {} : { writeState: c.writeState }) });
