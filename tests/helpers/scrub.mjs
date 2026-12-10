@@ -593,17 +593,27 @@ const VERSION_KEYS = new Map([
 ]);
 
 /**
- * A plain version string: letters, digits and `. _ + ~ -` only. A value with anything else in it (a colon, a space, a host
- * name) still goes through the scrub, and so does one that is a dash-separated MAC or a uuid.
+ * A hostname-shaped tail: a label that starts with a letter, optionally dotted labels, then a dot and a letters-only TLD, at the
+ * start of the value or after a `+ ~ _ -` separator (`console-host.home.arpa`, `v7.5.187+console-host.home.arpa`).
+ */
+const HOSTNAME_TAIL = /(^|[+~_-])[A-Za-z][A-Za-z0-9-]*(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/;
+
+/**
+ * An allow-shape, not a deny-list: a version is digits and dots with an optional leading `v` and an optional short suffix of
+ * `[0-9A-Za-z.+-]`. The value is refused (so it goes through the ordinary scrub) when it has a hostname-shaped tail, is bare 12- or
+ * 24-hex, is a dash-separated MAC or a uuid, or is an IPv4 dotted quad of four 1-3 digit groups. A four-part numeric version such
+ * as `7.5.187.0` therefore IS scrubbed, as an IP address: an accepted trade-off (#33 Q10), as is a `build` that turns out to be bare
+ * hex. Over-scrubbing is the safe side.
  * @param {string} value
  * @returns {boolean}
  */
 function isPlainVersion(value) {
-	return (
-		/^[A-Za-z0-9._+~-]{1,64}$/.test(value) &&
-		!/^(?:[0-9a-f]{2}-){5}[0-9a-f]{2}$/i.test(value) &&
-		!new RegExp(UUID_PATTERN.source, "i").test(value)
-	);
+	if (!/^v?\d[0-9A-Za-z.+-]{0,63}$/.test(value)) return false;
+	if (HOSTNAME_TAIL.test(value)) return false;
+	if (/^(?:[0-9a-f]{12}|[0-9a-f]{24})$/i.test(value)) return false;
+	if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(value)) return false;
+	if (/^(?:[0-9a-f]{2}-){5}[0-9a-f]{2}$/i.test(value)) return false;
+	return !new RegExp(UUID_PATTERN.source, "i").test(value);
 }
 
 /** Keys whose string values carry names/labels worth scrubbing (substring match). */

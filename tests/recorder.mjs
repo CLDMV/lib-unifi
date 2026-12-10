@@ -54,7 +54,7 @@
  *
  * `--insecure-skip-pin` (command line only, never an environment variable) skips the check for one run: a warning is printed on
  * every run and the connection uses a recorder-local https.Agent with certificate checks off, so the process-wide TLS settings and
- * the global fetch are untouched. Prefer the pin.
+ * the global fetch are untouched. It is refused when UNIFI_SPKI_PIN is also set. Prefer the pin.
  *
  * `record()` is exported for the tests: it takes the `fetch` to use, so the suite drives it with a mock and never
  * reaches a network.
@@ -184,7 +184,11 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 			}
 		} catch (err) {
 			// A key that does not match the pin ends the run: it is not one more failed read.
-			if (findTlsPinError(err)) throw err;
+			if (findTlsPinError(err)) {
+				entry.status = "stopped";
+				entry.reason = "tls pin";
+				throw err;
+			}
 			// Only the error's class, never its message: a message can carry the URL or a controller answer.
 			entry.reason = err instanceof SyntaxError ? "not json" : `error ${err?.name ?? "Error"}`;
 		}
@@ -323,6 +327,34 @@ function arg(name, envName) {
 	return process.env[envName];
 }
 
+/** The options the CLI takes: those with a value, and the one without. */
+const VALUE_OPTIONS = new Set(["--site", "--base-url", "--out-dir"]);
+const FLAG_OPTIONS = new Set(["--insecure-skip-pin"]);
+
+/**
+ * Checks the command line: only the known options, each value option followed by a value that is not itself an option, and the
+ * flag without a value. Nothing else is taken from argv.
+ * @param {string[]} argv the arguments after the script
+ * @returns {string|null} the first offending option's name (never its value), or null
+ */
+export function badArgument(argv) {
+	for (let i = 0; i < argv.length; i++) {
+		const [name, ...rest] = argv[i].split("=");
+		if (FLAG_OPTIONS.has(name)) {
+			if (rest.length > 0) return name;
+		} else if (VALUE_OPTIONS.has(name)) {
+			if (rest.length === 0) {
+				const value = argv[i + 1];
+				if (value === undefined || value.startsWith("--")) return name;
+				i++;
+			}
+		} else {
+			return name.startsWith("--") ? name : "(value)";
+		}
+	}
+	return null;
+}
+
 /** The pins in `UNIFI_SPKI_PIN`: one, or a comma-separated list, in any spelling the library accepts. */
 function pinsOf(env) {
 	return String(env?.UNIFI_SPKI_PIN ?? "")
@@ -399,6 +431,11 @@ async function main() {
 	const password = process.env.PASSWORD ?? null;
 	const apiKey = process.env.API_KEY ?? null;
 	// The command line only: no environment variable can switch the check off.
+	const bad = badArgument(process.argv.slice(2));
+	if (bad) {
+		console.error(`unknown or malformed argument: ${bad}`);
+		process.exit(1);
+	}
 	const insecure = process.argv.slice(2).includes("--insecure-skip-pin");
 	const usage = () => {
 		console.error(
@@ -409,10 +446,13 @@ async function main() {
 	};
 	if (!baseUrl) usage();
 	if (insecure) {
+		if (pinsOf(process.env).length > 0) {
+			console.error("--insecure-skip-pin and UNIFI_SPKI_PIN are both set; remove one");
+			process.exit(1);
+		}
 		console.error(
 			"WARNING: --insecure-skip-pin: the console's TLS certificate is NOT checked. Anyone on the path can read the login and the answers. Pin the key with UNIFI_SPKI_PIN instead."
 		);
-		if (pinsOf(process.env).length > 0) console.error("WARNING: UNIFI_SPKI_PIN is set and is ignored in this run.");
 	} else if (pinsOf(process.env).length === 0) {
 		// Before the credentials are even looked at: the answer is the key to pin, and no request goes out.
 		process.exit(await printObservedPin(baseUrl));
@@ -436,10 +476,13 @@ async function main() {
 		});
 	} catch (err) {
 		const pinError = findTlsPinError(err);
-		if (pinError) {
+		if (pinError?.code === "TLS_PIN_MISMATCH") {
 			// One line, the key that was presented and never the host: the key is public, the host is not.
 			console.error(`TLS pin mismatch: the console presented ${pinError.observedPin ?? "no certificate"}`);
 			exitCode = 3;
+		} else if (pinError) {
+			console.error(`TLS check failed (${pinError.code}); nothing was sent`);
+			exitCode = 1;
 		} else {
 			console.error(err?.message ?? String(err));
 			exitCode = 1;
