@@ -17,6 +17,7 @@ import { ApiError, AuthError, CapabilityError, TransportError, ValidationError, 
 import { LEGACY_PREFIX, UNIFI_OS_PREFIX } from "./config.mjs";
 import { joinSiteUrl, resolveUrl } from "./url.mjs";
 import { fillTemplate } from "./endpoints.mjs";
+import { v2CodesOf } from "./classify.mjs";
 import { ROWS } from "./rows/table.mjs";
 
 /**
@@ -650,11 +651,17 @@ export function createLegacyAuth(auth) {
 		const body = await parseBody(res);
 		if (!res.ok) {
 			const message = body?.meta?.msg ?? body?.message ?? `${res.status} ${res.statusText ?? ""}`.trim();
+			// A /v2/api/ error body carries the controller's code in `code` (`api.err.NoPermission`) and a numeric `errorCode`.
+			const v2 = requestUrl.includes("/v2/api/") ? v2CodesOf(body) : { controllerCode: null, v2ErrorCode: null };
+			const shaped = typeof body?.code === "string" && v2.controllerCode === body.code ? body.code : null;
 			throw tagRoute(
-				new ApiError(res.status, body?.meta?.msg ?? null, `${plan.method} ${requestUrl} answered ${res.status}: ${message}`, {
-					method: plan.method,
-					url: requestUrl
-				}),
+				Object.assign(
+					new ApiError(res.status, body?.meta?.msg ?? shaped, `${plan.method} ${requestUrl} answered ${res.status}: ${message}`, {
+						method: plan.method,
+						url: requestUrl
+					}),
+					{ v2ErrorCode: v2.v2ErrorCode }
+				),
 				plan.routeId
 			);
 		}
@@ -678,12 +685,23 @@ export function createLegacyAuth(auth) {
 		// The v2 API reports some failures as a 2xx body carrying an errorCode
 		// (the Art-of-WiFi client treats a /v2/api/ body with errorCode as a failure).
 		if (requestUrl.includes("/v2/api/") && body && typeof body === "object" && !Array.isArray(body) && body.errorCode != null) {
+			const { controllerCode, v2ErrorCode } = v2CodesOf(body);
+			// A v2 errorCode of 401 (or the LoginRequired code) is an expired session, like an HTTP 401: one re-login and one replay.
+			if ((v2ErrorCode === 401 || controllerCode === "api.err.LoginRequired") && relogin) {
+				sessions.delete(site);
+				await login(site);
+				if (closed) throw shutdownRefusal();
+				return send(site, plan, args, false);
+			}
 			throw tagRoute(
-				new ApiError(
-					res.status,
-					String(body.errorCode),
-					`${plan.method} ${requestUrl} answered ${res.status} with errorCode ${body.errorCode}: ${body.message ?? ""}`.trimEnd(),
-					{ method: plan.method, url: requestUrl }
+				Object.assign(
+					new ApiError(
+						res.status,
+						controllerCode,
+						`${plan.method} ${requestUrl} answered ${res.status} with errorCode ${body.errorCode}: ${body.message ?? ""}`.trimEnd(),
+						{ method: plan.method, url: requestUrl }
+					),
+					{ v2ErrorCode }
 				),
 				plan.routeId
 			);

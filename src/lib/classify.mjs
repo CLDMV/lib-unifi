@@ -17,7 +17,7 @@
  * @fileoverview The refusal classifier: the one place that decides what an answer to one row's request means, for both lanes.
  *
  * - `answered`: a usable answer.
- * - `empty`: a 2xx empty list, or a body with no readable list (nothing, or an envelope with no `data` array), from a row whose empty answer is inconclusive (`row.empty === "inconclusive"`, set on the `admins.list` rows
+ * - `empty`: a 2xx empty list, or a body with no readable list (nothing, an envelope with no `data` array, or any other non-list object such as `{}`), from a row whose empty answer is inconclusive (`row.empty === "inconclusive"`, set on the `admins.list` rows
  *   only: a complete admin list contains at least the caller). The walk moves on.
  * - `refused`: this route is not served here (404, 405, 400, or a legacy 2xx error envelope with an `api.err.*` code that is not an auth or
  *   site code). The walk moves to the next row. A create (`row.kind === "create"`) is refused only by a 404 or 405: its 400 or error envelope
@@ -46,7 +46,21 @@ export const AUTH_CODES = Object.freeze(["api.err.LoginRequired", "api.err.NoPer
 const NO_SITE_CONTEXT = "api.err.NoSiteContext";
 
 /** A controller code is kept in an attempt record only when it has this shape; free text can carry names, tokens or ids. */
-const CODE_SHAPE = /^api\.[A-Za-z0-9_.-]{1,96}$/;
+export const CODE_SHAPE = /^api\.[A-Za-z0-9_.-]{1,96}$/;
+
+/**
+ * The controller code and numeric error code of a `/v2/api/` body: the body's own `code` string when it has the controller-code shape
+ * (`api.err.NoPermission`), else the `errorCode` as text; and the numeric `errorCode` apart, so a 401 or 403 in it is never lost.
+ * @param {any} body
+ * @returns {{ controllerCode: string|null, v2ErrorCode: number|null }}
+ */
+export function v2CodesOf(body) {
+	if (!body || typeof body !== "object" || Array.isArray(body)) return { controllerCode: null, v2ErrorCode: null };
+	const numeric = Number(body.errorCode);
+	const v2ErrorCode = body.errorCode != null && Number.isFinite(numeric) ? numeric : null;
+	const shaped = typeof body.code === "string" && CODE_SHAPE.test(body.code) ? body.code : null;
+	return { controllerCode: shaped ?? (body.errorCode != null ? String(body.errorCode) : null), v2ErrorCode };
+}
 
 const keepCode = (code) => (typeof code === "string" && CODE_SHAPE.test(code) ? code : null);
 
@@ -80,12 +94,14 @@ function listOf(body) {
 export function envelopeError(body, row) {
 	if (row.lane !== "legacy" || !body || typeof body !== "object") return null;
 	let code;
+	let v2ErrorCode = null;
 	if (body.meta?.rc === "error") code = typeof body.meta.msg === "string" ? body.meta.msg : null;
 	else if (typeof row.path === "string" && row.path.startsWith("v2/api/") && !Array.isArray(body) && body.errorCode != null)
-		code = String(body.errorCode);
+		({ controllerCode: code, v2ErrorCode } = v2CodesOf(body));
 	else return null;
 	return Object.assign(new ApiError(200, code, `${row.id} answered 200 with an error ${body.meta?.rc === "error" ? "envelope" : "code"}`), {
-		route: row.id
+		route: row.id,
+		v2ErrorCode
 	});
 }
 
@@ -104,8 +120,9 @@ function classifyStatus(error, row) {
 	const out = (outcome, writeState) => result(outcome, writeState, status ?? null, code, error.code);
 	if (typeof status !== "number" || !Number.isFinite(status)) return out("terminal", "unknown");
 	if (error.page > 1) return out("terminal", status >= 500 || status < 400 ? "unknown" : "not-applied");
-	// A legacy auth or site code means the session, permission or site is wrong, not the route: it surfaces on any status.
-	if (row.lane === "legacy" && isSessionCode(code))
+	// A legacy auth or site code means the session, permission or site is wrong, not the route: it surfaces on any status. So does a v2
+	// body's numeric errorCode of 401 or 403, whatever string code came with it.
+	if (row.lane === "legacy" && (isSessionCode(code) || error.v2ErrorCode === 401 || error.v2ErrorCode === 403))
 		return out("terminal", status >= 500 || (status >= 300 && status < 400) ? "unknown" : "not-applied");
 	// A create moves on only when the route is not here (404, 405). A 400 or an error envelope is the controller judging the request, and
 	// a create must not be repeated on another collection, so it surfaces as the controller's own answer.
@@ -152,6 +169,9 @@ export function classify(input, { row }) {
 	const body = input?.body;
 	const envelope = envelopeError(body, row);
 	if (envelope) return classifyError(envelope, row);
-	if (row.empty === "inconclusive" && (unreadable(body) || listOf(body)?.length === 0)) return result("empty", null, 200, null, null);
+	// On a row whose empty answer is inconclusive, a 2xx body that is not a list (nothing, an envelope with no `data` array, a bare object
+	// such as `{}` or `{ error: ... }`) is nothing read either, so it counts as empty.
+	if (row.empty === "inconclusive" && (unreadable(body) || listOf(body) === null || listOf(body).length === 0))
+		return result("empty", null, 200, null, null);
 	return result("answered", null, 200, null, null);
 }
