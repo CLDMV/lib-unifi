@@ -49,6 +49,7 @@ export function resolveWriteTarget(records, staRows, mac) {
  * @param {{ clientId: string, networkId: string|null, mac: string, ip: string, dryRun: boolean }} input
  * @returns {Promise<object>} what `clients.fixed.ip.set` answers
  * @throws {FixedIpWriteError} when the controller rejected both payload forms
+ * @throws {ApiError|TransportError} as it came, when the first write failed in a way other than a clear refusal of the body (no second request is sent)
  */
 export async function writeFixedIp({ clientId, networkId, mac, ip, dryRun }) {
 	const oldBody = { fixed_ip: ip, use_fixedip: true };
@@ -64,8 +65,8 @@ export async function writeFixedIp({ clientId, networkId, mac, ip, dryRun }) {
 	const first = await send({ ...oldBody, network_id: networkId }).then(
 		(response) => ({ response }),
 		(error) => {
-			// Only a controller rejection falls back; a transport error leaves the write state unknown.
-			if (dryRun || !isUnifiError(error, "API_ERROR")) throw error;
+			// Only a clear refusal of the body falls back; any other failure leaves the write state unknown.
+			if (dryRun || !refusedBody(error)) throw error;
 			return { error };
 		}
 	);
@@ -86,6 +87,19 @@ export async function writeFixedIp({ clientId, networkId, mac, ip, dryRun }) {
 	}
 	// The rejected first attempt rides along as data, so the fallback is visible in the result.
 	return { ok: true, mac, ip, id: clientId, payloadForm: PLAIN, rejected: attemptOf(WITH_NETWORK_ID, first.error), response };
+}
+
+/**
+ * True when the controller clearly refused the request body, so the write cannot have been applied: an HTTP 400,
+ * or a 2xx answer whose envelope reports an error (`meta.rc: "error"`). A 401, 403, 404, 405, 5xx, a timeout or a
+ * transport error is not a refusal of the body: the write may have landed, or a second request cannot do better
+ * (404 and 405 name the route or the record, which is the same for both payloads).
+ * @param {unknown} error
+ * @returns {boolean}
+ */
+function refusedBody(error) {
+	if (!isUnifiError(error, "API_ERROR")) return false;
+	return error.status === 400 || (error.status >= 200 && error.status < 300);
 }
 
 /** One attempt as plain data: the form and the rejection, never a request body. */
