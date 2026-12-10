@@ -84,7 +84,7 @@ export function operationNames(table = ROWS) {
  * @param {object} [options]
  * @param {ReadonlyArray<object>} [options.table] the rows (default: the real table); the injection point for tests
  * @param {string} [options.siteKey]
- * @param {string} [options.epoch] the session epoch token the row cache is keyed to
+ * @param {string} [options.epoch] the connection token the row cache is keyed to (`epochToken()`)
  * @param {{ get(site: string, op: string, token?: string): object|null }} [options.cache]
  * @param {{ get(site: string, op: string): object|null }} [options.log] the walk log
  * @param {ReadonlySet<string>} [options.migrated] the operations that go through the walk (default: `MIGRATED`)

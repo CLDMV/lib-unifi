@@ -21,7 +21,6 @@ import { ROWS } from "./rows/table.mjs";
 import { handlerFor } from "./rows/handlers.mjs";
 import { epochToken, idLanes, rowCache, walkLog } from "./session.mjs";
 import { lanesForOp } from "./lanes.mjs";
-import { currentEpochToken, loginEpoch } from "./epoch.mjs";
 import { formsOf, walk } from "./walk.mjs";
 import { runProbe } from "./probe.mjs";
 
@@ -347,7 +346,7 @@ const rowById = new Map(ROWS.map((row) => [row.id, row]));
  */
 export async function laneOf(listOp, probed, options = {}) {
 	const site = context.unifi.site;
-	const entry = rowCache.get(site, listOp, await currentEpochToken());
+	const entry = rowCache.get(site, listOp, epochToken());
 	const cached = entry ? rowById.get(entry.rowId) : null;
 	if (cached) return cached.lane;
 	const last = walkLog.get(site, listOp);
@@ -392,7 +391,7 @@ const OBJECT_ID = /^[0-9a-f]{24}$/i;
 
 /**
  * The lane an id-bearing operation uses for one id. The lane that returned the id wins (recorded from every list read, per instance, not
- * scoped to the session epoch, so a re-login or a transient refusal that moved the list reads to the other lane does not move the id).
+ * scoped to the connection token, so a re-login or a transient refusal that moved the list reads to the other lane does not move the id).
  * An id nothing remembers falls back to `laneOf`. Either way the lane then goes through a shape guard: a UUID is never sent to a legacy
  * id route, and a 24-hex ObjectId never to an official one (a `ValidationError` with code `VALIDATION_ID_LANE`, nothing sent). MACs are
  * not guarded (the legacy detail reads take them, as they always did).
@@ -474,12 +473,11 @@ function mapError(error, op, unavailable, report) {
 	return error;
 }
 
-/** Everything a walk needs that comes from the instance: the probed report, the lanes, the controller block, the site and the epoch. */
+/** Everything a walk needs that comes from the instance: the probed report, the lanes, the controller block, the site and the connection token. */
 async function walkContext(op) {
 	// The probed report itself: the walk needs the lanes and the controller block, not the `operations` block `capabilities()` adds (which
 	// costs a dry walk of every operation, once per call, and a leaf like networks.list makes one walk per network).
 	const report = await runProbe();
-	let token = epochToken(await loginEpoch());
 	// The probe's verdict for this operation's collection decides which lanes it may use at all (see lanes.mjs).
 	const lanes = lanesForOp(report, op);
 	return {
@@ -490,12 +488,9 @@ async function walkContext(op) {
 			// The official lane answered `/info`, so its rows cover whatever version was read: a list read stays official-first.
 			officialUsable: lanes.official,
 			siteKey: context.unifi.site,
-			// Read at every compare and every cache write; `send` refreshes it after each request, so an answer that arrived after a
-			// (re-)login is cached under the session that gave it.
-			epoch: () => token
-		},
-		refreshEpoch: async () => {
-			token = epochToken(await loginEpoch());
+			// Read at every compare and every cache write: the connection token changes only when the probe sees a different controller,
+			// never for a 401 re-login.
+			epoch: epochToken
 		}
 	};
 }
@@ -527,37 +522,23 @@ export async function walkRead(op, options = {}) {
 	const base = await walkContext(op);
 	const slots = slotsOf(vars);
 	const send = async (row) => {
-		try {
-			if (row.lane === "official") {
-				if (paged) return await officialPages(op, { idOf, row: row.id });
-				return await transports().call(op, { ...slots, row: row.id, table: "official" });
-			}
-			// A read that is a POST carries its command body from the row's handler (`admins.list@legacy:cmd-sitemgr`).
-			const command = row.kind === "read-command" ? handlerFor(row.id)?.build?.({ vars, input: null }) : undefined;
-			return await transports().call(op, {
-				id: slots.id,
-				siteKey: base.options.siteKey,
-				row: row.id,
-				table: "legacy",
-				...(command !== undefined ? { data: command } : {})
-			});
-		} finally {
-			await base.refreshEpoch();
+		if (row.lane === "official") {
+			if (paged) return await officialPages(op, { idOf, row: row.id });
+			return await transports().call(op, { ...slots, row: row.id, table: "official" });
 		}
+		// A read that is a POST carries its command body from the row's handler (`admins.list@legacy:cmd-sitemgr`).
+		const command = row.kind === "read-command" ? handlerFor(row.id)?.build?.({ vars, input: null }) : undefined;
+		return await transports().call(op, {
+			id: slots.id,
+			siteKey: base.options.siteKey,
+			row: row.id,
+			table: "legacy",
+			...(command !== undefined ? { data: command } : {})
+		});
 	};
-	// A derived row reads through other walks, which may have logged in again: the epoch is refreshed once it is done, as after a send.
-	const deriveRow = derive
-		? async (row, context) => {
-				try {
-					return await derive(row, context);
-				} finally {
-					await base.refreshEpoch();
-				}
-			}
-		: null;
 	let result;
 	try {
-		result = await walk(op, { ...base.options, confine, pin, send, ...(deriveRow ? { derive: deriveRow } : {}) });
+		result = await walk(op, { ...base.options, confine, pin, send, ...(derive ? { derive } : {}) });
 	} catch (error) {
 		throw mapError(error, op, unavailable, base.report);
 	}
@@ -665,13 +646,7 @@ export async function walkWrite(op, options = {}, flags = {}) {
 		return { ...plan, row: first.row, candidates: first.order };
 	}
 
-	const send = async (row, { index = 0, form = null } = {}) => {
-		try {
-			return await transports().call(op, await argsFor(row, {}, index, form));
-		} finally {
-			await base.refreshEpoch();
-		}
-	};
+	const send = async (row, { index = 0, form = null } = {}) => transports().call(op, await argsFor(row, {}, index, form));
 	let result;
 	try {
 		result = await walk(op, { ...walkOptions, send });

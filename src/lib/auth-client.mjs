@@ -306,8 +306,9 @@ export function createLegacyAuth(auth) {
 	// cannot refill the cleared session map either.
 	let closed = false;
 
-	// The login epoch: bumped on every successful login (the first one and every re-login after a 401) and on `clearAll`, so a route
-	// choice cached against an older session is not trusted. A bare counter: it carries nothing about the session.
+	// The login epoch: bumped on every successful login (the first one and every re-login after a 401) and on `clearAll`. It only counts
+	// sessions, for the reports that read `session.meta`; the row cache is NOT keyed to it (a re-login is the same connection to the same
+	// controller, so it keeps the cache). A bare counter: it carries nothing about the session.
 	let epoch = 0;
 
 	const session = (siteKey) => sessions.get(siteKey || auth.site) ?? null;

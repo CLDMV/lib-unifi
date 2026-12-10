@@ -14,7 +14,7 @@
  */
 
 import { ipCapabilities } from "./ip-lane.mjs";
-import { bumpEpoch, getProbeCache, setProbeCache } from "./session.mjs";
+import { adoptController, getProbeCache, setProbeCache } from "./session.mjs";
 import { buildController } from "./controller.mjs";
 import { OFFICIAL_BASE_PATH } from "./config.mjs";
 import { transports } from "./crud.mjs";
@@ -231,9 +231,6 @@ export async function runProbe(options = {}) {
 	if (!options.refresh) {
 		const cached = getProbeCache();
 		if (cached) return cached;
-	} else {
-		// A refresh starts a new epoch: no route choice cached before it is trusted after it.
-		bumpEpoch();
 	}
 	// The compose-time snapshot, never the call context: a context override changes neither the report nor the site probed.
 	const config = await transports().call("probe.inputs");
@@ -329,6 +326,8 @@ export async function runProbe(options = {}) {
 
 	// Which API carries each address write (a table decision, see ip-lane.mjs).
 	result.ip = ipCapabilities(result);
+	// A refresh keeps the row cache when the controller is the same one; a different controller drops it (the epoch bumps).
+	adoptController(result);
 	setProbeCache(result);
 	return result;
 }

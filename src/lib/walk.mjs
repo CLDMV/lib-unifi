@@ -36,7 +36,7 @@
  * When no row answers: two or more rows tried gives `CAPABILITY_UNAVAILABLE` carrying every attempt; exactly one row tried rethrows
  * that row's own error (with the attempts).
  *
- * The per-instance row cache holds only the row that answered, keyed to an epoch token; it is never written by a dry run or a terminal
+ * The per-instance row cache holds only the row that answered, keyed to the connection token (the controller the probe saw: a 401 re-login keeps it, a different controller drops it); it is never written by a dry run or a terminal
  * error, and a refusal from the cached row evicts it.
  *
  * @typedef {{ row: string, lane: string, method: string|null, path: string|null, form: string|null, outcome: string, status: number|null,
@@ -88,9 +88,9 @@ const skippedEntry = (row, why) => ({ row: row.id, why, ...(why === "not-ready" 
  * @param {import("./select.mjs").Controller|null} [options.controller] the report's `controller` block
  * @param {boolean} [options.readModifyWrite] the op reads then writes: confine it to one lane and allow family affinity
  * @param {string} [options.siteKey]
- * @param {string|(() => string)} [options.epoch] the session epoch token the cache is keyed to (`epochToken(loginEpoch)`). A function is read
- *   each time the token is compared or written, so an answer that arrives after a (re-)login is cached under the token of the session that
- *   answered it, not the one the walk started under
+ * @param {string|(() => string)} [options.epoch] the connection token the cache is keyed to (`epochToken()`). A function is read
+ *   each time the token is compared or written, so an answer that arrives after a probe saw a different controller is cached under the
+ *   token of the connection that answered it, not the one the walk started under
  * @param {(row: object, context: { form: string|null, index: number }) => Promise<unknown>} [options.send] required unless `dryRun`
  * @param {(row: object, context: { siteKey: string }) => Promise<unknown>} [options.derive] computes a derived row; without it derived rows are skipped (a dry run keeps them, so the plan lists what the real call computes)
  * @param {{ official?: boolean, legacy?: boolean }} [options.lanes] lanes usable on this instance
@@ -201,7 +201,7 @@ async function runWalk(op, options = {}) {
 		table = ROWS,
 		controller = null,
 		siteKey = "default",
-		epoch: epochOption = epochToken(null), // read at call time: the instance epoch, so a refresh invalidates the cache
+		epoch: epochOption = epochToken(), // read at call time: a different controller seen by the probe invalidates the cache
 		send,
 		derive = null,
 		lanes,
@@ -258,7 +258,7 @@ async function runWalk(op, options = {}) {
 		if (entry) {
 			const known = byId.get(entry.rowId);
 			if (entry.epoch !== epochNow() || !known) {
-				// A stale epoch or a row the table no longer has: not trusted, and gone (a dry run writes nothing).
+				// A token from another controller, or a row the table no longer has: not trusted, and gone (a dry run writes nothing).
 				if (!dryRun) cache.delete(siteKey, cacheOp);
 			} else if (walkRows.some((r) => r.id === entry.rowId)) {
 				cachedId = entry.rowId;

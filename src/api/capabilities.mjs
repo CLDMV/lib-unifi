@@ -16,7 +16,7 @@
 import { context } from "@cldmv/slothlet/runtime";
 import { runProbe } from "../lib/probe.mjs";
 import { buildOperations } from "../lib/operations.mjs";
-import { currentEpochToken } from "../lib/epoch.mjs";
+import { epochToken } from "../lib/session.mjs";
 import { laneOf } from "../lib/crud.mjs";
 
 /**
@@ -73,7 +73,7 @@ export async function capabilities(options = {}) {
 	}
 	const operations = await buildOperations(report, {
 		siteKey: context.unifi.site,
-		epoch: await currentEpochToken(),
+		epoch: epochToken(),
 		confine: (op) => confined[op] ?? null
 	});
 	// A copy all the way down: what a caller does to the report never reaches the cached probe the routing reads.

@@ -31,13 +31,17 @@
  */
 
 /**
- * The instance-level session epoch. It bumps on a refresh (`capabilities({ refresh: true })`); a restart or reload gives a fresh copy of this
- * module (so a fresh counter and an empty row cache) and nothing bumps the epoch for it. It combines with the legacy closure's own login
- * epoch (which bumps on every login, including a 401 re-login) into the token the row cache is keyed to: a cached route choice made before
- * either change is not trusted after it.
+ * The instance-level connection epoch. It bumps only when a probe sees a different controller than the one before it (see
+ * `adoptController`): a refresh against the same controller leaves it alone, and so does a 401 re-login (a re-login is the same
+ * connection). A restart or reload gives a fresh copy of this module (so a fresh counter and an empty row cache); nothing bumps the epoch
+ * for it. The row cache is keyed to the token built from it (`epochToken`): a cached route choice made for another controller is not
+ * trusted.
  * @type {number}
  */
 let epoch = 0;
+
+/** @type {string|null} the identity of the controller the last probe saw */
+let identity = null;
 
 /** @type {object|null} cached capability probe result */
 let probeCache = null;
@@ -63,7 +67,7 @@ export function getEpoch() {
 }
 
 /**
- * Bumps the instance-level session epoch: a refresh or a restart happened.
+ * Bumps the instance-level connection epoch: the controller changed.
  * @returns {number} the new epoch
  */
 export function bumpEpoch() {
@@ -72,19 +76,45 @@ export function bumpEpoch() {
 }
 
 /**
- * The token a cached route choice is keyed to: the instance epoch plus the legacy closure's login epoch (null when the instance has no
- * legacy credentials). Two tokens are equal only when neither half changed.
- * @param {number|null|undefined} [loginEpoch] `session.meta().epoch` of the legacy closure
+ * Who a probe report says the controller is: the surface, the Network and UniFi OS versions, and which lanes exist (the official API
+ * answered, a legacy login succeeded). Credentials and addresses are not part of it; both are fixed at compose time, so a change of either
+ * is a new instance.
+ * @param {{ controller?: { surface?: string|null, network?: { version?: string|null }, os?: { version?: string|null } }|null, official?: boolean, endpointVersion?: string|null }} report
  * @returns {string}
  */
-export function epochToken(loginEpoch) {
-	return `${epoch}:${loginEpoch ?? "-"}`;
+export function controllerIdentity(report) {
+	const c = report?.controller ?? {};
+	const lanes = [report?.official === true ? "official" : null, report?.endpointVersion ? "legacy" : null].filter(Boolean).join("+");
+	return JSON.stringify([c.surface ?? null, c.network?.version ?? null, c.os?.version ?? null, lanes]);
+}
+
+/**
+ * Records the controller a probe just saw. The first probe only records it. A later probe that sees a different controller bumps the
+ * epoch, which drops the row cache (the entries are keyed to the old token); one that sees the same controller leaves everything alone.
+ * @param {object} report the probe result
+ * @returns {boolean} true when the controller changed
+ */
+export function adoptController(report) {
+	const next = controllerIdentity(report);
+	const changed = identity !== null && identity !== next;
+	identity = next;
+	if (changed) bumpEpoch();
+	return changed;
+}
+
+/**
+ * The token a cached route choice is keyed to: the connection epoch plus the identity of the controller the last probe saw. A 401
+ * re-login does not change it; a different controller does.
+ * @returns {string}
+ */
+export function epochToken() {
+	return `${epoch}:${identity ?? "-"}`;
 }
 
 /**
  * The per-instance row cache: for each site and operation, the one row that last answered, so the next call starts there. Entries hold the
  * row id and why it was chosen, never a payload form (a refusal of one form can be specific to one record) and never a body. They are
- * keyed to the epoch token they were made under: an entry from another token is not trusted, and the walk deletes it.
+ * keyed to the connection token they were made under: an entry from another token (another controller) is not trusted, and the walk deletes it.
  *
  * `get(site, op, token?)` gives the entry, or null; with a token it also gives null for an entry made under another one (nothing is
  * deleted by a read). `entries(site, token?)` lists `[op, entry]` pairs. Per instance, like the rest of this module.
@@ -114,7 +144,7 @@ export const rowCache = Object.freeze({
 	entries(site, token) {
 		return [...(rowCaches.get(site)?.entries() ?? [])].filter(([, entry]) => token === undefined || entry.epoch === token);
 	},
-	/** Drops every entry (a re-login, refresh or restart would make them stale anyway). */
+	/** Drops every entry. */
 	clear() {
 		rowCaches.clear();
 	}
@@ -147,8 +177,8 @@ export const walkLog = Object.freeze({
 
 /**
  * Which lane returned each id, per site and collection: recorded from every answered list read, so an id-bearing operation can go back to
- * the lane its id came from however the list reads moved since (a transient refusal sending the next list to the other lane, a re-login).
- * Per instance like the rest of this module, and not scoped to the session epoch: an id does not change lanes because a session ended.
+ * the lane its id came from however the list reads moved since (a transient refusal sending the next list to the other lane).
+ * Per instance like the rest of this module, and not scoped to the connection token: an id does not change lanes because a session ended.
  * Bounded: past `MAX_IDS` per site the oldest entries go.
  */
 const MAX_IDS = 5000;
