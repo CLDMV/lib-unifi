@@ -1,0 +1,256 @@
+/**
+ * @fileoverview The refusal walk: runs one operation against its rows until one answers.
+ *
+ * Order: the cached row first, else a legacy row of the same family as a sibling operation's cached row, else the most specific covering
+ * row, else the newest row; then the rest, newest to oldest (see `select.mjs`). A refusal moves to the next row, a terminal error stops
+ * the walk and is rethrown as it came, with the attempts (and, for a write, `writeState`) added. The classifier (`classify.mjs`) decides
+ * which is which.
+ *
+ * The walk sends nothing itself: the caller passes `send(row, { form, index })`, which returns the answer's body or throws, and (for a
+ * derived row) `derive(row)`. Errors from `send` must be tagged with the row they belong to (`error.route = row.id`) to count as
+ * refusals. Nothing calls the walk yet.
+ *
+ * Inside one row, payload forms (`row.forms`) are tried in order: a 400 or an error envelope moves to the next form of the same row; a
+ * 404 or 405 skips the row's remaining forms. A batch row (`row.batch`, with `options.batch.size`) walks on its first request only; once
+ * one request answers the row is pinned, and any later failure is a `BatchError`. A row whose empty answer is inconclusive moves on when
+ * its 2xx list is empty, and the op is unavailable if no later row answers with data.
+ *
+ * When no row answers: two or more rows tried gives `CAPABILITY_UNAVAILABLE` carrying every attempt; exactly one row tried rethrows
+ * that row's own error (with the attempts).
+ *
+ * The per-instance row cache holds only the row that answered, keyed to an epoch token; it is never written by a dry run or a terminal
+ * error, and a refusal from the cached row evicts it.
+ *
+ * @typedef {{ row: string, lane: string, method: string|null, path: string|null, form: string|null, outcome: string, status: number|null,
+ *   controllerCode: string|null, errorCode: string|null, reason: string, ms: number }} Attempt
+ */
+
+import { ROWS } from "./rows/table.mjs";
+import { orderRows } from "./select.mjs";
+import { classify, envelopeError } from "./classify.mjs";
+import { epochToken, rowCache } from "./session.mjs";
+import { BatchError, CapabilityError, ValidationError } from "./errors.mjs";
+
+/** Whether a row is a read (anything else is a write whose state can be unknown after a failure). */
+const isRead = (row) => row.kind === "read" || row.kind === "read-command";
+
+/** Adds plain data to an error without throwing when it cannot take it (a frozen or non-object throw). */
+function annotate(error, fields) {
+	if (error && typeof error === "object") {
+		try {
+			Object.assign(error, fields);
+		} catch {
+			// A frozen error keeps what it has; the walk's own result still reports the attempts.
+		}
+	}
+	return error;
+}
+
+/** The skipped-row report entry. */
+const skippedEntry = (row, why) => ({ row: row.id, why, ...(why === "not-ready" ? { blockedBy: row.blockedBy ?? null } : {}) });
+
+/**
+ * Runs an operation's rows until one answers.
+ * @param {string} op the route-table leaf name
+ * @param {object} options
+ * @param {ReadonlyArray<object>} [options.table] the rows to walk (default: the real table); the injection point for tests
+ * @param {import("./select.mjs").Controller|null} [options.controller] the report's `controller` block
+ * @param {string} [options.siteKey]
+ * @param {string} [options.epoch] the session epoch token the cache is keyed to (`epochToken(loginEpoch)`)
+ * @param {(row: object, context: { form: string|null, index: number }) => Promise<unknown>} [options.send] required unless `dryRun`
+ * @param {(row: object, context: { siteKey: string }) => Promise<unknown>} [options.derive] computes a derived row; without it derived rows are skipped
+ * @param {{ official?: boolean, legacy?: boolean }} [options.lanes] lanes usable on this instance
+ * @param {{ lane?: string, family?: string }|null} [options.confine] stay in a lane, and (legacy rows only) a family
+ * @param {string|null} [options.pin] walk this row only (a plan-based apply pinned to the family its plan was read from)
+ * @param {{ size: number, summarize?: (body: unknown, index: number) => object }|null} [options.batch] the batch's request count
+ * @param {boolean} [options.dryRun] send nothing: report the row the walk would try first
+ * @param {(row: object, context: { form: string|null }) => unknown} [options.plan] builds the dry-run plan on the first row
+ * @param {object} [options.cache] the row cache (default: this instance's `rowCache`)
+ * @param {() => number} [options.now] clock in ms, for attempt durations
+ * @returns {Promise<object>} `{ data, row: { id, reason }, form, attempts, skipped, order }`, or the dry-run plan
+ * @throws {import("./errors.mjs").CapabilityError} CAPABILITY_UNAVAILABLE
+ */
+export async function walk(op, options = {}) {
+	const {
+		table = ROWS,
+		controller = null,
+		siteKey = "default",
+		epoch = epochToken(null),
+		send,
+		derive = null,
+		lanes,
+		confine = null,
+		pin = null,
+		dryRun = false,
+		plan = null,
+		cache = rowCache,
+		now = Date.now
+	} = options;
+	if (!dryRun && typeof send !== "function")
+		throw new ValidationError("VALIDATION_WALK_SEND", "walk needs a send function unless it is a dry run");
+	const batchSize = Number.isInteger(options.batch?.size) && options.batch.size > 0 ? options.batch.size : null;
+
+	const byId = new Map(table.map((r) => [r.id, r]));
+	const opRows = table.filter((r) => r.op === op);
+
+	// --- candidates: not-ready, unusable lane, lane confinement (orderRows), then derived and family confinement ---
+	const first = orderRows(opRows, controller, { lanes, confine: confine?.lane ? { lane: confine.lane } : null });
+	const skipped = first.skipped.map(({ id, reason }) => skippedEntry(byId.get(id), reason));
+	const skippedIds = new Set(first.skipped.map((s) => s.id));
+	let remaining = opRows.filter((r) => !skippedIds.has(r.id));
+	// Official families are coarse (the first path segment), so only legacy rows are confined by family.
+	if (confine?.family) {
+		const out = remaining.filter((r) => r.lane === "legacy" && r.family !== confine.family);
+		for (const r of out) skipped.push(skippedEntry(r, "lane-confined"));
+		remaining = remaining.filter((r) => !out.includes(r));
+	}
+	if (typeof derive !== "function") {
+		for (const r of remaining.filter((x) => x.derived)) skipped.push(skippedEntry(r, "derived"));
+		remaining = remaining.filter((r) => !r.derived);
+	}
+	if (pin) remaining = remaining.filter((r) => r.id === pin);
+	const ordered = orderRows(remaining, controller, { lanes: { official: true, legacy: true } });
+	let walkRows = ordered.walk;
+	let firstReason = pin ? "pinned" : ordered.reason;
+
+	// --- the cached row, else family affinity ---
+	let cachedId = null;
+	if (walkRows.length > 0) {
+		const entry = cache.get(siteKey, op);
+		if (entry) {
+			const known = byId.get(entry.rowId);
+			if (entry.epoch !== epoch || !known) {
+				// A stale epoch or a row the table no longer has: not trusted, and gone (a dry run writes nothing).
+				if (!dryRun) cache.delete(siteKey, op);
+			} else if (walkRows.some((r) => r.id === entry.rowId)) {
+				cachedId = entry.rowId;
+				walkRows = [known, ...walkRows.filter((r) => r !== known)];
+				firstReason = "cached";
+			}
+		}
+		if (cachedId === null) {
+			for (const [siblingOp, entry] of cache.entries(siteKey)) {
+				const sibling = siblingOp === op || entry.epoch !== epoch ? null : byId.get(entry.rowId);
+				if (sibling?.lane !== "legacy") continue;
+				const match = walkRows.find((r) => r.lane === "legacy" && r.family === sibling.family);
+				if (!match) continue;
+				walkRows = [match, ...walkRows.filter((r) => r !== match)];
+				firstReason = "family-affinity";
+				break;
+			}
+		}
+	}
+	const order = walkRows.map((r) => r.id);
+	const write = walkRows.length > 0 && !isRead(walkRows[0]);
+
+	/** @type {Attempt[]} */
+	const attempts = [];
+	const unavailable = (cause, hint) => {
+		const tried = attempts.map((a) => `${a.row} (${a.outcome === "empty" ? "empty" : (a.status ?? a.errorCode ?? "failed")})`);
+		const message = tried.length
+			? `${op} is unavailable: tried ${tried.join(", ")}`
+			: `${op} is unavailable: no usable row${skipped.length ? ` (${skipped.map((s) => `${s.row} ${s.why}`).join(", ")})` : ""}`;
+		const error = new CapabilityError("CAPABILITY_UNAVAILABLE", message, {
+			capability: op,
+			hint: hint ?? null,
+			...(cause ? { cause } : {})
+		});
+		return annotate(error, { attempts, skipped, ...(write ? { writeState: "not-applied" } : {}) });
+	};
+
+	if (walkRows.length === 0) throw unavailable(null, null);
+
+	if (dryRun) {
+		const row = walkRows[0];
+		return {
+			dryRun: true,
+			row: { id: row.id, reason: firstReason },
+			order,
+			skipped,
+			...(plan ? { plan: plan(row, { form: row.forms[0] ?? null }) } : {})
+		};
+	}
+
+	/** Sends one request for a row (or computes a derived row), classifies it, and records the attempt. */
+	async function once(row, form, index, reason) {
+		const started = now();
+		let body;
+		let error;
+		try {
+			body = row.derived ? await derive(row, { siteKey }) : await send(row, { form, index });
+			error = envelopeError(body, row);
+		} catch (caught) {
+			error = caught ?? new Error("the request failed with no error");
+		}
+		const c = error == null ? classify({ body }, { row }) : classify({ error }, { row });
+		attempts.push({
+			row: row.id,
+			lane: row.lane,
+			method: row.derived ? null : (row.method ?? null),
+			path: row.derived ? null : (row.path ?? null),
+			form,
+			outcome: c.outcome,
+			status: c.status,
+			controllerCode: c.controllerCode,
+			errorCode: c.errorCode,
+			reason,
+			ms: now() - started
+		});
+		return { c, body, error };
+	}
+
+	let firstError = null;
+	let lastError = null;
+	for (const row of walkRows) {
+		const reason = attempts.length === 0 ? firstReason : "fallback";
+		const forms = row.forms.length > 0 ? row.forms : [null];
+		for (const form of forms) {
+			const { c, body, error } = await once(row, form, 0, reason);
+			if (c.outcome === "terminal") {
+				throw annotate(error, { attempts, ...(isRead(row) ? {} : { writeState: c.writeState }) });
+			}
+			if (c.outcome === "answered") {
+				const entry = { rowId: row.id, epoch, reason, attempts: [...attempts], at: new Date().toISOString() };
+				cache.set(siteKey, op, entry);
+				const result = { row: { id: row.id, reason }, form, skipped, order };
+				if (!(row.batch && batchSize)) return { data: body, ...result, attempts };
+				// The first request answered: the row is pinned for the rest of the batch. A later failure never switches collection.
+				const bodies = [body];
+				for (let index = 1; index < batchSize; index += 1) {
+					const next = await once(row, form, index, reason);
+					if (next.c.outcome !== "answered" && next.c.outcome !== "empty") {
+						const created = bodies.map((b, i) => ({ index: i, ...(options.batch.summarize?.(b, i) ?? {}) }));
+						const batchError = new BatchError(`batch of ${batchSize} stopped at request ${index} of ${row.id}`, {
+							created,
+							failedIndex: index,
+							total: batchSize,
+							cause: next.error
+						});
+						throw annotate(batchError, { attempts });
+					}
+					bodies.push(next.body);
+				}
+				return { data: bodies, ...result, attempts };
+			}
+			if (c.outcome === "empty") break;
+			// A refusal. The cached row refusing evicts it before the walk goes on.
+			if (cachedId === row.id) {
+				cache.delete(siteKey, op);
+				cachedId = null;
+			}
+			firstError ??= error;
+			lastError = error;
+			// 404 and 405 say the route is not here: the row's other forms would say the same. A 400 or an envelope may be about the form.
+			if (c.status === 404 || c.status === 405) break;
+		}
+	}
+
+	// Nothing answered.
+	const tried = new Set(attempts.map((a) => a.row));
+	if (tried.size === 1 && lastError) {
+		throw annotate(lastError, { attempts, ...(write ? { writeState: "not-applied" } : {}) });
+	}
+	const idRoutes =
+		attempts.length > 0 && attempts.every((a) => a.outcome === "refused" && a.status === 404 && byId.get(a.row)?.path?.includes("{id}"));
+	throw unavailable(firstError, idRoutes ? "every route answered 404 for this id: the record may not exist" : null);
+}

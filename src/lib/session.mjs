@@ -79,3 +79,42 @@ export function bumpEpoch() {
 export function epochToken(loginEpoch) {
 	return `${epoch}:${loginEpoch ?? "-"}`;
 }
+
+/**
+ * The per-instance row cache: for each site and operation, the one row that last answered, so the next call starts there. Entries hold the
+ * row id and why it was chosen, never a payload form (a refusal of one form can be specific to one record) and never a body. They are
+ * keyed to the epoch token they were made under: an entry from another token is not trusted, and the walk deletes it.
+ *
+ * `get(site, op, token?)` gives the entry, or null; with a token it also gives null for an entry made under another one (nothing is
+ * deleted by a read). `entries(site, token?)` lists `[op, entry]` pairs. Per instance, like the rest of this module.
+ *
+ * @typedef {{ rowId: string, epoch: string, reason: string, attempts: object[], at: string }} RowCacheEntry
+ */
+const rowCaches = new Map();
+
+export const rowCache = Object.freeze({
+	/** @returns {RowCacheEntry|null} */
+	get(site, op, token) {
+		const entry = rowCaches.get(site)?.get(op) ?? null;
+		return entry && (token === undefined || entry.epoch === token) ? entry : null;
+	},
+	/** @param {RowCacheEntry} entry */
+	set(site, op, entry) {
+		if (!rowCaches.has(site)) rowCaches.set(site, new Map());
+		rowCaches.get(site).set(op, entry);
+	},
+	delete(site, op) {
+		const ops = rowCaches.get(site);
+		if (!ops) return;
+		ops.delete(op);
+		if (ops.size === 0) rowCaches.delete(site);
+	},
+	/** @returns {[string, RowCacheEntry][]} */
+	entries(site, token) {
+		return [...(rowCaches.get(site)?.entries() ?? [])].filter(([, entry]) => token === undefined || entry.epoch === token);
+	},
+	/** Drops every entry (a re-login, refresh or restart would make them stale anyway). */
+	clear() {
+		rowCaches.clear();
+	}
+});
