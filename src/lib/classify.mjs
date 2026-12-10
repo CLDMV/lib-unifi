@@ -28,7 +28,7 @@
  * Only an error that carries `route === row.id` counts as a refusal: the closure tags the errors of the row's own request, so a
  * configuration error that happens to be 404-shaped (the official site lookup, say) is terminal.
  *
- * `writeState` is `not-applied` when nothing was changed (a shutdown refusal before the request was dispatched included), `unknown` after a 5xx, a redirect, a timeout, a transport or TLS failure or a
+ * `writeState` is `not-applied` when nothing was changed (a shutdown refusal before the row's request was dispatched included), `unknown` after a 5xx, a redirect, a timeout, a transport or TLS failure or a
  * shutdown that landed after the dispatch (the controller may have applied the write), and null for an answer. It is only meaningful for writes.
  *
  * A later page of a paged official read tags its error with `page`, 1-based (stage 6 must tag pages 1-based), and must NOT tag it with
@@ -147,9 +147,10 @@ function classifyError(error, row) {
 	const name = error?.name;
 	const errorCode = error?.code;
 	if (name === "TransportError") {
-		// A shutdown refusal before the request was dispatched wrote nothing. One raised after the dispatch (`dispatched: true`, set by
-		// the closure) may have followed a write that landed, so it is unknown like any other transport failure.
-		const refusedBeforeSend = errorCode === "TRANSPORT_NOT_REGISTERED" && error.dispatched !== true;
+		// A shutdown refusal before the request was dispatched wrote nothing. One raised after the row's own request was dispatched
+		// (`dispatchedRoute === row.id`, set by the closure) may have followed a write that landed, so it is unknown like any other transport
+		// failure. A dispatch of another row (a read made to build the body) says nothing about this row's write.
+		const refusedBeforeSend = errorCode === "TRANSPORT_NOT_REGISTERED" && error.dispatchedRoute !== row.id;
 		return result("terminal", refusedBeforeSend ? "not-applied" : "unknown", null, null, errorCode);
 	}
 	if (name === "ValidationError" || name === "AuthError" || name === "CapabilityError")

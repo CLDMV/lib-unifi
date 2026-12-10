@@ -96,20 +96,21 @@ import { ROWS } from "./rows/table.mjs";
  * refuses an in-flight login, re-login, retry or session write. One factory,
  * one message — the entry in src/index.mjs imports it, so a caller catching
  * on the code or the message catches every refusal of a shut-down instance.
- * `dispatched` is true only for a refusal raised after the request was handed to fetch (the answer arrived after the shutdown): the
- * write may have landed, so the classifier reports `writeState: "unknown"` for it. Every refusal before the dispatch stays
- * `not-applied`.
- * @param {{ dispatched?: boolean }} [options]
+ * `dispatchedRoute` is set only for a refusal raised after a request was handed to fetch (the answer arrived after the shutdown), and
+ * names the row of that request. The classifier reads it for a write row only when it equals the row, so a read made on the way to a
+ * write (the official network update reads the stored network first) does not make the write look sent. The field is internal: it is not
+ * enumerable, so it never shows in a serialized error. Every refusal before a dispatch stays `not-applied`.
+ * @param {{ dispatchedRoute?: string|null }} [options]
  * @returns {TransportError}
  */
-export const shutdownRefusal = ({ dispatched = false } = {}) =>
-	Object.assign(
-		new TransportError(
-			"TRANSPORT_NOT_REGISTERED",
-			"the instance is shut down — its transports are closed and its credentials are gone; compose a fresh instance with createUnifi()"
-		),
-		dispatched ? { dispatched: true } : {}
+export const shutdownRefusal = ({ dispatchedRoute = null } = {}) => {
+	const error = new TransportError(
+		"TRANSPORT_NOT_REGISTERED",
+		"the instance is shut down — its transports are closed and its credentials are gone; compose a fresh instance with createUnifi()"
 	);
+	if (typeof dispatchedRoute === "string") Object.defineProperty(error, "dispatchedRoute", { value: dispatchedRoute, enumerable: false });
+	return error;
+};
 
 /** The Integration API's maximum page size; larger values are silently clamped. */
 export const PAGE_LIMIT = 200;
@@ -643,7 +644,7 @@ export function createLegacyAuth(auth) {
 
 		// r7 M-1, the fetch boundary: nothing further — least of all a
 		// re-login with the credentials — runs once the instance is closed. The request was already dispatched, so the refusal says so.
-		if (closed) throw shutdownRefusal({ dispatched: true });
+		if (closed) throw shutdownRefusal({ dispatchedRoute: plan.routeId });
 
 		if (res.status === 401 && relogin) {
 			// Session expired mid-flight: clear it, log in again, retry once.
@@ -1110,7 +1111,7 @@ export function createOfficialTransport(transport) {
 		// r8 M-1, the fetch boundary: an official answer that arrives after the
 		// shutdown stops here — no page walk, site-id walk or retry continues
 		// on it (the same boundary the legacy send has had since r7). The request was already dispatched, so the refusal says so.
-		if (closed) throw shutdownRefusal({ dispatched: true });
+		if (closed) throw shutdownRefusal({ dispatchedRoute: routeId });
 		const text = await readBodyText(res, MAX_BODY_BYTES);
 		if (!res.ok) {
 			const parsed = parseOfficialError(text);

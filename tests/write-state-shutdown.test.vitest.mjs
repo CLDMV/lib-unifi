@@ -25,7 +25,7 @@ import { TransportError } from "../src/lib/errors.mjs";
 import { classify } from "../src/lib/classify.mjs";
 import { shutdownRefusal } from "../src/lib/auth-client.mjs";
 import { idLanes, rowCache, walkLog } from "../src/lib/session.mjs";
-import { legacyRoutes, mockFetch, CONTROLLER } from "./helpers/routes.mjs";
+import { legacyRoutes, officialRoutes, mockFetch, CONTROLLER } from "./helpers/routes.mjs";
 
 const LEGACY_CREDS = { legacy: { username: "digby", password: "doc-password" } };
 const MAC = "00:00:5e:00:53:44";
@@ -109,11 +109,15 @@ describe("the classifier", () => {
 	});
 
 	test("a shutdown refusal after the request was dispatched is unknown", () => {
-		expect(shutdown({ dispatched: true })).toMatchObject({
+		expect(shutdown({ dispatchedRoute: WRITE_ROW.id })).toMatchObject({
 			outcome: "terminal",
 			writeState: "unknown",
 			errorCode: "TRANSPORT_NOT_REGISTERED"
 		});
+	});
+
+	test("a refusal after another row's request was dispatched (a read made to build the body) is not-applied", () => {
+		expect(shutdown({ dispatchedRoute: "doc-read-row" })).toMatchObject({ outcome: "terminal", writeState: "not-applied" });
 	});
 
 	test("an untagged TRANSPORT_NOT_REGISTERED error stays not-applied", () => {
@@ -143,5 +147,28 @@ describe.each([
 		const err = await shutDownDuring(unifi, fetch.gate(isLogin), write(unifi));
 		expect(err).toMatchObject({ name: "TransportError", code: "TRANSPORT_NOT_REGISTERED", writeState: "not-applied" });
 		expect(fetch.calls.filter(isWrite)).toHaveLength(1);
+	});
+});
+
+describe("an official network update", () => {
+	const NETWORK = "11111111-2222-4333-8444-555555555555";
+	const isNetworkGet = (call) => call.method === "GET" && call.pathname.endsWith(`/networks/${NETWORK}`);
+
+	test("a shutdown during the read that builds the body reports not-applied: the PUT was never sent", async () => {
+		const fetch = gatedFetch(officialRoutes());
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: { apiKey: "doc-api-key" } });
+		await unifi.capabilities();
+		const err = await shutDownDuring(unifi, fetch.gate(isNetworkGet), () => unifi.networks.update(NETWORK, { dns: ["192.0.2.166"] }));
+		expect(err).toMatchObject({ name: "TransportError", code: "TRANSPORT_NOT_REGISTERED", writeState: "not-applied" });
+		expect(fetch.calls.filter((call) => call.method === "PUT")).toHaveLength(0);
+	});
+
+	test("a shutdown after the PUT was dispatched reports unknown", async () => {
+		const fetch = gatedFetch(officialRoutes());
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: { apiKey: "doc-api-key" } });
+		await unifi.capabilities();
+		const err = await shutDownDuring(unifi, fetch.gate(isWrite), () => unifi.networks.update(NETWORK, { dns: ["192.0.2.166"] }));
+		expect(err).toMatchObject({ name: "TransportError", code: "TRANSPORT_NOT_REGISTERED", writeState: "unknown" });
+		expect(fetch.calls.filter((call) => call.method === "PUT")).toHaveLength(1);
 	});
 });
