@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T21:19:52-08:00 (1796879992)
+ *	@Last modified time: 2026-12-09T21:28:19-08:00 (1796880499)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -28,8 +28,8 @@ import { redactUserinfo } from "../redact.mjs";
 const DIGEST_BYTES = 32;
 /** The most pins one config may carry. */
 export const MAX_SPKI_PINS = 32;
-/** Standard base64 for 32 bytes: 43 characters and one `=`. */
-const BASE64_DIGEST = /^[A-Za-z0-9+/]{43}=$/;
+/** Standard base64 for 32 bytes: 43 characters, the one `=` of padding optional. */
+const BASE64_DIGEST = /^[A-Za-z0-9+/]{43}=?$/;
 /** 32 bytes of hex, optionally colon-separated (`openssl dgst` prints the colon form). */
 const HEX_DIGEST = /^(?:[0-9A-Fa-f]{2}:?){31}[0-9A-Fa-f]{2}$/;
 /** An optional `sha256/` or `sha256//` prefix (any case). */
@@ -53,8 +53,6 @@ export function parseSpkiPin(text) {
 	// Hex is accepted bare only: a hex digest behind `sha256/` is not a spelling anyone prints.
 	else if (!prefixed && HEX_DIGEST.test(body)) digest = Buffer.from(body.replaceAll(":", ""), "hex");
 	if (digest === null || digest.length !== DIGEST_BYTES) return null;
-	// Reject non-canonical trailing bits: the last base64 character carries two bits of padding that must be zero.
-	if (BASE64_DIGEST.test(body) && digest.toString("base64") !== body) return null;
 	return digest;
 }
 
