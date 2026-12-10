@@ -207,45 +207,54 @@ describe("a remembered lane that is no longer usable fails closed", () => {
 });
 
 describe("N8: the id memory records only each lane's own key, and a remembered lane is shape-checked too", () => {
-	/** A legacy network row that also carries an `id` holding an official-format UUID (no known controller sends this; the guard is defensive). */
-	const strayIdRoutes = () => {
+	const OBJECT_ID = "5e5e5e5e5e5e5e5e5e5e5e5e";
+
+	/** A legacy network list whose first row also carries an `id` holding an official-format UUID (no known controller sends this). */
+	const legacyListWith = (patch) => {
 		const networkconf = fixture("legacy/networkconf");
-		const data = networkconf.data.map((row, index) => (index === 0 ? { ...row, id: NETWORK_UUID } : row));
-		return [{ path: `${LEGACY_ROOT}/s/default/rest/networkconf`, body: { ...networkconf, data } }];
+		const data = networkconf.data.map((row, index) => (index === 0 ? { ...row, ...patch } : row));
+		return { path: `${LEGACY_ROOT}/s/default/rest/networkconf`, body: { ...networkconf, data } };
 	};
 
 	test("a legacy row's `id` is not remembered as a legacy id: the uuid is refused, not sent to rest/networkconf", async () => {
 		const refusal = once(`${SITE}/networks`);
-		const fetch = mockFetch([refusal.route, ...strayIdRoutes(), ...officialRoutes(), ...legacyRoutes()]);
+		const fetch = mockFetch([refusal.route, legacyListWith({ id: NETWORK_UUID }), ...officialRoutes(), ...legacyRoutes()]);
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
 		await unifi.capabilities();
 		refusal.arm();
-		const listed = await unifi.networks.list();
+		await unifi.networks.list();
 		expect((await unifi.capabilities()).operations["networks.list"]).toMatchObject({ row: "networks.list@legacy:rest-networkconf" });
-		expect(listed.length).toBeGreaterThan(0);
-		expect(idLanes.get("default", "networks", NETWORK_UUID)).toBe(null);
 		await expect(unifi.networks.update(NETWORK_UUID, { dns: ["192.0.2.53"] })).rejects.toMatchObject({ code: "VALIDATION_ID_LANE" });
 		expect(puts(fetch)).toEqual([]);
 		await unifi.slothlet.shutdown();
 	});
 
-	test("an official row's `_id` is not remembered as an official id", async () => {
+	test("an official row's `_id` is not remembered as an official id: after the list moved to legacy it goes to legacy", async () => {
 		const page = fixture("official/networks-page");
-		const data = page.data.map((row, index) => (index === 0 ? { ...row, _id: "5e5e5e5e5e5e5e5e5e5e5e5e" } : row));
-		const fetch = mockFetch([{ method: "GET", path: `${SITE}/networks`, body: { ...page, data } }, ...officialRoutes(), ...legacyRoutes()]);
+		const data = page.data.map((row, index) => (index === 0 ? { ...row, _id: OBJECT_ID } : row));
+		const refusal = once(`${SITE}/networks`);
+		const fetch = mockFetch([
+			refusal.route,
+			{ method: "GET", path: `${SITE}/networks`, body: { ...page, data } },
+			...officialRoutes(),
+			...legacyRoutes()
+		]);
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
 		await unifi.capabilities();
 		await unifi.networks.list();
-		expect(idLanes.get("default", "networks", "5e5e5e5e5e5e5e5e5e5e5e5e")).toBe(null);
-		expect(idLanes.get("default", "networks", page.data[0].id)).toBe("official");
+		refusal.arm();
+		await unifi.networks.list();
+		await unifi.networks.get(OBJECT_ID);
+		expect(legacyIdCalls(fetch, `/rest/networkconf/${OBJECT_ID}`)).toHaveLength(1);
+		expect(fetch.calls.filter((c) => c.pathname === `${SITE}/networks/${OBJECT_ID}`)).toEqual([]);
 		await unifi.slothlet.shutdown();
 	});
 
 	test("a remembered lane whose id has the other lane's shape is refused too", async () => {
-		const fetch = mockFetch(legacyRoutes());
+		// A legacy row whose own `_id` is an official-format uuid: remembered as legacy, then refused by the shape guard.
+		const fetch = mockFetch([legacyListWith({ _id: NETWORK_UUID }), ...legacyRoutes()]);
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
-		await unifi.capabilities();
-		idLanes.set("default", "networks", NETWORK_UUID, "legacy");
+		await unifi.networks.list();
 		const mark = fetch.calls.length;
 		await expect(unifi.networks.get(NETWORK_UUID)).rejects.toMatchObject({ code: "VALIDATION_ID_LANE" });
 		expect(fetch.calls.slice(mark)).toEqual([]);

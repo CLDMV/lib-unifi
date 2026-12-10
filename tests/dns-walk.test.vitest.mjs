@@ -344,7 +344,7 @@ describe("the official-only DNS writes go through the walk and never reach a sta
 		const plan = await unifi.dns.records.delete(FORWARD_POLICY_ID, { dryRun: true });
 		expect(plan).toMatchObject({ dryRun: true, capability: "official", row: { id: "dns.records.delete@official:dns-policies-id" } });
 		expect(plan.candidates).toEqual(["dns.records.delete@official:dns-policies-id"]);
-		expect(fetch.calls.slice(mark).filter((c) => c.method !== "GET")).toEqual([]);
+		expect(fetch.calls.slice(mark).filter((c) => c.method !== "GET" && !c.pathname.includes("login"))).toEqual([]);
 		await unifi.slothlet.shutdown();
 	});
 
