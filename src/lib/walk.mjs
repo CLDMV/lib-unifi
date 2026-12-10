@@ -263,7 +263,8 @@ async function runWalk(op, options = {}) {
 			} else if (walkRows.some((r) => r.id === entry.rowId)) {
 				cachedId = entry.rowId;
 				walkRows = [known, ...walkRows.filter((r) => r !== known)];
-				firstReason = "cached";
+				// A pinned walk keeps saying so: the pin, not the cache, is why it starts there.
+				if (!pin) firstReason = "cached";
 			}
 		}
 		// Family affinity is for id-bearing and read-then-write ops only: an id belongs to the collection it came from. An operation with no

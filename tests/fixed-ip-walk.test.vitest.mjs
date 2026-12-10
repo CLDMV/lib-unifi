@@ -231,6 +231,24 @@ describe("writeState on the errors", () => {
 		await unifi.slothlet.shutdown();
 	});
 
+	test.each([
+		["a 2xx NoPermission envelope", 200, "api.err.NoPermission"],
+		["a 400 LoginRequired", 400, "api.err.LoginRequired"],
+		["a 2xx NoSiteContext envelope", 200, "api.err.NoSiteContext"]
+	])("a refusal then %s on the plain form keeps the 'rejected both' wording and says nothing was applied", async (_label, status, msg) => {
+		const { unifi, fetch } = await open([
+			recordRoute(),
+			putRoute({ withNetworkId: true, status: 400, body: errorBody("api.err.InvalidPayload") }),
+			putRoute({ withNetworkId: false, status, body: errorBody(msg) })
+		]);
+		const err = await unifi.clients.fixed.ip.set(MAC, "192.0.2.91").catch((e) => e);
+		expect(err).toMatchObject({ code: "FIXED_IP_WRITE_FAILED", writeState: "not-applied" });
+		expect(err.message).toContain("both with and without network_id");
+		expect(err.message).not.toContain("unknown");
+		expect(putCalls(fetch)).toHaveLength(2);
+		await unifi.slothlet.shutdown();
+	});
+
 	test("a refusal then a 404 on the plain form keeps the 'unknown' wording of #34", async () => {
 		const { unifi, fetch } = await open([
 			recordRoute(),
@@ -240,6 +258,7 @@ describe("writeState on the errors", () => {
 		const err = await unifi.clients.fixed.ip.set(MAC, "192.0.2.91").catch((e) => e);
 		expect(err).toMatchObject({ code: "FIXED_IP_WRITE_FAILED" });
 		expect(err.message).toContain("whether it was applied is unknown");
+		expect(err.writeState).toBe("not-applied");
 		expect(putCalls(fetch)).toHaveLength(2);
 		await unifi.slothlet.shutdown();
 	});
@@ -283,6 +302,15 @@ describe("devices.ip.apply is pinned to the row", () => {
 		const result = await unifi.devices.ip.apply(plan);
 		expect(result.results[0]).toMatchObject({ status: "applied", payloadForm: "without-network-id" });
 		expect(putCalls(fetch)).toHaveLength(2);
+		const operation = (await unifi.capabilities()).operations["clients.fixed.ip.set"];
+		expect(operation).toMatchObject({ status: "answered", row: ROW, reason: "pinned" });
+		await unifi.slothlet.shutdown();
+	});
+
+	test("an apply after a set still reports the pinned row, not the cached one", async () => {
+		const { unifi } = await openDevices([putRoute({ withNetworkId: true })]);
+		await unifi.clients.fixed.ip.set(MAC, "192.0.2.91");
+		await unifi.devices.ip.apply(await unifi.devices.ip.plan(RULES));
 		const operation = (await unifi.capabilities()).operations["clients.fixed.ip.set"];
 		expect(operation).toMatchObject({ status: "answered", row: ROW, reason: "pinned" });
 		await unifi.slothlet.shutdown();

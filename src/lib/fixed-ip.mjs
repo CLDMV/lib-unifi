@@ -129,9 +129,9 @@ export async function writeFixedIp({ clientId, networkId, mac, ip: given, dryRun
 function fixedIpError(error, failed, mac) {
 	if (failed.length !== 2 || !isUnifiError(error, "API_ERROR")) return error;
 	const [first, second] = failed;
-	// A 404 or 405 names the route or the record, which is no judgment of the body: it does not read as the controller rejecting both forms.
-	const bothRefused =
-		second.classification.outcome === "refused" && second.classification.status !== 404 && second.classification.status !== 405;
+	// As #34 read it: the plain form's answer is "rejected both" when it is an API error with status 400 or 2xx (an error envelope), whatever its
+	// code. Any other answer (a 404, 405, 5xx) keeps the "unknown" wording; `writeState` is the classifier's either way.
+	const bothRefused = error.status === 400 || (error.status >= 200 && error.status < 300);
 	const message = bothRefused
 		? `the controller rejected the fixed-IP write for ${mac} both with and without network_id`
 		: `the controller refused the fixed-IP write for ${mac} with network_id (${first.error.status}); the retry without network_id answered ${error.status}, so whether it was applied is unknown: re-read the client record before trying again`;
