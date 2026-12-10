@@ -6,6 +6,8 @@ Scope decisions (the full-scope direction): the whole Network application is in 
 
 Fallback rule: a leaf prefers the official Integration API and falls back to the legacy controller API where unifi-cli covers the row; every dual-path leaf has official-absent / 401 / collection-404 → legacy tests (`tests/fallback.test.vitest.mjs`), and every write takes `{ dryRun: true }` (`tests/dryrun.test.vitest.mjs`).
 
+The row table and the full fallback rule (what counts as a refusal, which operations cross lanes, when a call is unavailable) are at the end of this file. They are generated from `src/lib/rows/table.mjs` by `npm run docs:coverage`; edit the table, not the generated section.
+
 Numbers: **73 official operations — 72 implemented, 1 skipped** (the reasons are on the rows); **20 legacy rows** — 18 implemented, 2 skipped.
 
 ## Sites
@@ -220,3 +222,261 @@ Not ported from unifi-cli: a check that runs before `createUnifi` and sends no c
 | Events / alarms         | **skipped**                  | No official endpoint in v11 and no unifi-cli row                                                                                                                                                                                                                                                                                                                                                                                                               |
 | DHCP (as its own area)  | **covered through networks** | DHCP has no dedicated endpoints on either surface: the DHCP server, range, leases and DNS overrides ride the network config (`rest/networkconf`'s `dhcpd_*` on legacy, `ipv4Configuration.dhcpConfiguration` on official) — all reachable through `networks.list` / `networks.update`. The official network `dhcpConfiguration` (`PUT networks`, 10.0.162 and later) has no static leases, reservations or MAC to IP mappings in any version 9.0.99 to 11.1.61 |
 | Protect (cameras, NVRs) | **skipped (later version)**  | The Protect application has its own API surface; the legacy `camera_*` rows stay in `src/lib/endpoints.mjs` per PLAN §6.2                                                                                                                                                                                                                                                                                                                                      |
+
+<!-- api-coverage:generated:begin (written by scripts/gen-api-coverage.mjs from src/lib/rows/table.mjs; run `npm run docs:coverage`) -->
+<!-- prettier-ignore-start -->
+
+## Fallback rule
+
+A leaf does not know which route a controller serves. Every operation has one or more rows in the table below, newest first, and one shared walk (`src/lib/walk.mjs`) sends them. It starts at the row that answered last on this instance, else the row whose version range covers the controller, else the newest row, and then tries the rest from newest to oldest. A row marked not ready is listed and reported but never sent.
+
+- **Refusal or terminal.** One classifier (`src/lib/classify.mjs`) decides, for both lanes. A refusal moves the walk to the next row: a 404 or 405, a legacy 400, an official 400 that is not a validation problem, and a legacy 2xx whose body is an error envelope (or a v2 body with an error code) that does not name the session, a permission or the site. Everything else is terminal and is rethrown as it came, with the attempts: a 401 after the one re-login, a 403, any other 4xx, a 5xx, a redirect, a network, timeout or TLS failure, and a shutdown. A later page of a paged read that fails is terminal too: the route has already answered.
+- **List reads go official first.** `networks.list`, `clients.list`, `devices.list`, `dns.records.list` and `sites.list` try the official row and then the legacy rows, per call.
+- **Id and read-modify-write operations stay in the lane that gave the id.** An official id is a UUID and a legacy one a MAC or an ObjectId, so `get`, `update` and `delete` by id, and the writes that read first, stay in the lane of the list that returned the id, and walk every row of that lane. An id in the other lane's format is refused before anything is sent.
+- **A create walks on only a 404 or 405.** A 400 or an error envelope on a create is the controller judging the body, so it is terminal and not applied; the create is never sent to another collection. Updates and deletes walk on a 400 as well.
+- **Payload forms and batches.** Inside one row a refused form moves to the next form of the same row (the fixed-IP write tries `with-network-id`, then `without-network-id`), and a 404 or 405 skips the row's remaining forms. A batch walks on its first request only: once one request has answered, the row is pinned, and a later failure is a `BatchError`, never a switch of collection.
+- **Empty answers.** On the `admins.list` rows an empty 2xx list is not an answer: the read is admin-only, so a complete list holds at least the caller, and the walk moves on. Every other empty list is a real empty list.
+- **Unavailable only after every row.** When two or more rows were tried and none answered, the call fails with `CAPABILITY_UNAVAILABLE`, carrying every attempt. When exactly one row was tried (every official-only operation has one), that row's own error is rethrown with the attempt. When no row could be tried at all, nothing is sent and the leaf's own refusal is raised.
+- **Writes.** A failed write carries `writeState`: `not-applied` after a refusal, a 4xx or a TLS pin failure, `unknown` after a 5xx, a redirect, a timeout or a transport failure, where the controller may have applied it. A write that answered carries `row` and `attempts`. `{ dryRun: true }` sends nothing; it names the row the walk would try first and the order of the rest (`candidates`).
+- **Not walked.** The login and detection routes, the probe's own `info` read and the Protect rows belong to the closures and are listed for the record.
+
+## Row table
+
+Every route the library can send, one row per operation, lane and route: 139 rows for 99 operations. Within an operation the rows are in walk order, newest first. **Network** is the version range the row is known to serve (`unknown` is reached only by the walk). **Ready** is `no` for a row that is kept for the record and not sent yet, with the issue that makes it ready. **Confidence** is the strongest source for the range: `rec` a recording, `doc` a documented route, `cli` unifi-cli's own check, `guess` unverified. **Verified** means a recording shows the row answering. Paths are relative to the session prefix (legacy) or the site (official), `root` meaning the Integration API root.
+
+### networks
+
+| Operation | # | Row | Request | Lane | Surface | Network | Ready | Confidence | Verified |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `networks.list` | 1 | `networks.list@official:networks` | `GET networks` | official | any | >=9.0 | yes | doc | yes |
+| `networks.list` | 2 | `networks.list@legacy:rest-networkconf` | `GET api/s/{site}/rest/networkconf` | legacy | any | any | yes | cli | yes |
+| `networks.get` | 1 | `networks.get@official:networks-id` | `GET networks/{id}` | official | any | >=9.0 | yes | doc | yes |
+| `networks.get` | 2 | `networks.get@legacy:rest-networkconf-id` | `GET api/s/{site}/rest/networkconf/{id}` | legacy | any | any | yes | doc | no |
+| `networks.update` | 1 | `networks.update@official:networks-id` | `PUT networks/{id}` | official | any | >=9.0 | yes | doc | no |
+| `networks.update` | 2 | `networks.update@legacy:rest-networkconf-id` | `PUT api/s/{site}/rest/networkconf/{id}` | legacy | any | any | yes | doc | no |
+| `networks.create` | 1 | `networks.create@official:networks` | `POST networks` | official | any | >=9.0 | yes | doc | no |
+| `networks.delete` | 1 | `networks.delete@official:networks-id` | `DELETE networks/{id}` | official | any | >=9.0 | yes | doc | no |
+
+### clients
+
+| Operation | # | Row | Request | Lane | Surface | Network | Ready | Confidence | Verified |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `clients.list` | 1 | `clients.list@official:clients` | `GET clients` | official | any | >=9.0 | yes | doc | yes |
+| `clients.list` | 2 | `clients.list@legacy:v2-clients-active` | `GET v2/api/site/{site}/clients/active` | legacy | unifi-os | unknown | no (needs a capture and a normaliser) | cli | no |
+| `clients.list` | 3 | `clients.list@legacy:stat-sta` | `GET api/s/{site}/stat/sta` | legacy | any | any | yes | cli | yes |
+| `clients.records` | 1 | `clients.records@legacy:v2-clients-history` | `GET v2/api/site/{site}/clients/history` | legacy | unifi-os | unknown | no (needs a capture and a normaliser) | cli | no |
+| `clients.records` | 2 | `clients.records@legacy:rest-user` | `GET api/s/{site}/rest/user` | legacy | any | any | yes | cli | yes |
+| `clients.records` | 3 | `clients.records@legacy:stat-alluser` | `GET api/s/{site}/stat/alluser` | legacy | any | unknown | no (needs a capture and a normaliser) | cli | no |
+| `clients.get` | 1 | `clients.get@official:clients-id` | `GET clients/{id}` | official | any | >=9.0 | yes | doc | yes |
+| `clients.get` | 2 | `clients.get@legacy:stat-user-mac` | `GET api/s/{site}/stat/user/{id}` | legacy | any | any | yes | cli | no |
+| `clients.fixed.ip.set` | 1 | `clients.fixed.ip.set@legacy:v2-client-patch` | `PATCH v2/api/site/{site}/client/{id}` | legacy | unifi-os | unknown | no (id semantics and body unknown (lib-unifi#33 Q3)) | cli | no |
+| `clients.fixed.ip.set` | 2 | `clients.fixed.ip.set@legacy:rest-user-id` | `PUT api/s/{site}/rest/user/{id}` | legacy | any | any | yes | cli | no |
+| `clients.guest.authorize` | 1 | `clients.guest.authorize@official:clients-id-actions` | `POST clients/{id}/actions` | official | any | >=9.0 | yes | doc | no |
+| `clients.guest.unauthorize` | 1 | `clients.guest.unauthorize@official:clients-id-actions` | `POST clients/{id}/actions` | official | any | >=9.0 | yes | doc | no |
+
+### devices
+
+| Operation | # | Row | Request | Lane | Surface | Network | Ready | Confidence | Verified |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `devices.list` | 1 | `devices.list@official:devices` | `GET devices` | official | any | >=9.0 | yes | doc | yes |
+| `devices.list` | 2 | `devices.list@legacy:v2-device` | `GET v2/api/site/{site}/device` | legacy | unifi-os | unknown | no (lib-unifi#38) | cli | no |
+| `devices.list` | 3 | `devices.list@legacy:v2-devices` | `GET v2/api/site/{site}/devices` | legacy | unifi-os | unknown | no (needs a capture and a normaliser) | cli | no |
+| `devices.list` | 4 | `devices.list@legacy:stat-device` | `GET api/s/{site}/stat/device` | legacy | any | any | yes | cli | yes |
+| `devices.get` | 1 | `devices.get@official:devices-id` | `GET devices/{id}` | official | any | >=9.0 | yes | doc | yes |
+| `devices.get` | 2 | `devices.get@legacy:stat-device-mac` | `GET api/s/{site}/stat/device/{id}` | legacy | any | any | yes | cli | yes |
+| `devices.statistics.list` | 1 | `devices.statistics.list@legacy:stat-device` | `GET api/s/{site}/stat/device` | legacy | any | any | yes | cli | yes |
+| `devices.config.update` | 1 | `devices.config.update@legacy:rest-device-id` | `PUT api/s/{site}/rest/device/{id}` | legacy | any | any | yes | doc | no |
+| `devices.adopt` | 1 | `devices.adopt@official:devices` | `POST devices` | official | any | >=9.0 | yes | doc | no |
+| `devices.forget` | 1 | `devices.forget@official:devices-id` | `DELETE devices/{id}` | official | any | >=9.0 | yes | doc | no |
+| `devices.action` | 1 | `devices.action@official:devices-id-actions` | `POST devices/{id}/actions` | official | any | >=9.0 | yes | doc | no |
+| `devices.port.action` | 1 | `devices.port.action@official:devices-id-interfaces-ports-portIdx-actions` | `POST devices/{id}/interfaces/ports/{portIdx}/actions` | official | any | >=9.0 | yes | doc | no |
+| `devices.tags.list` | 1 | `devices.tags.list@official:device-tags` | `GET device-tags` | official | any | >=9.0 | yes | doc | yes |
+| `devices.pending.list` | 1 | `devices.pending.list@official:pending-devices` | `GET root pending-devices` | official | any | >=9.0 | yes | doc | yes |
+| `devices.statistics.latest` | 1 | `devices.statistics.latest@official:devices-id-statistics-latest` | `GET devices/{id}/statistics/latest` | official | any | >=9.0 | yes | doc | yes |
+
+### dns
+
+| Operation | # | Row | Request | Lane | Surface | Network | Ready | Confidence | Verified |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `dns.records.list` | 1 | `dns.records.list@official:dns-policies` | `GET dns/policies` | official | any | >=9.0 | yes | doc | yes |
+| `dns.records.list` | 2 | `dns.records.list@legacy:v2-static-dns` | `GET v2/api/site/{site}/static-dns` | legacy | unifi-os | >=8.2 | yes | doc | yes |
+| `dns.records.list` | 3 | `dns.records.list@legacy:rest-static-dns` | `GET api/s/{site}/rest/static-dns` | legacy | any | any | yes | guess | no |
+| `dns.forward.create` | 1 | `dns.forward.create@official:dns-policies` | `POST dns/policies` | official | any | >=9.0 | yes | doc | no |
+| `dns.forward.create` | 2 | `dns.forward.create@legacy:v2-static-dns` | `POST v2/api/site/{site}/static-dns` | legacy | unifi-os | >=8.2 | yes | doc | no |
+| `dns.forward.create` | 3 | `dns.forward.create@legacy:rest-static-dns` | `POST api/s/{site}/rest/static-dns` | legacy | any | any | yes | guess | no |
+| `dns.forward.update` | 1 | `dns.forward.update@official:dns-policies-id` | `PUT dns/policies/{id}` | official | any | >=9.0 | yes | doc | no |
+| `dns.forward.update` | 2 | `dns.forward.update@legacy:v2-static-dns-id` | `PUT v2/api/site/{site}/static-dns/{id}` | legacy | unifi-os | >=8.2 | yes | doc | no |
+| `dns.forward.update` | 3 | `dns.forward.update@legacy:rest-static-dns-id` | `PUT api/s/{site}/rest/static-dns/{id}` | legacy | any | any | yes | guess | no |
+| `dns.records.delete` | 1 | `dns.records.delete@official:dns-policies-id` | `DELETE dns/policies/{id}` | official | any | >=9.0 | yes | doc | no |
+| `dns.records.delete` | 2 | `dns.records.delete@legacy:v2-static-dns-id` | `DELETE v2/api/site/{site}/static-dns/{id}` | legacy | unifi-os | >=8.2 | yes | doc | no |
+| `dns.records.delete` | 3 | `dns.records.delete@legacy:rest-static-dns-id` | `DELETE api/s/{site}/rest/static-dns/{id}` | legacy | any | any | yes | guess | no |
+| `dns.records.create` | 1 | `dns.records.create@official:dns-policies` | `POST dns/policies` | official | any | >=9.0 | yes | doc | no |
+| `dns.records.get` | 1 | `dns.records.get@official:dns-policies-id` | `GET dns/policies/{id}` | official | any | >=9.0 | yes | doc | no |
+| `dns.records.update` | 1 | `dns.records.update@official:dns-policies-id` | `PUT dns/policies/{id}` | official | any | >=9.0 | yes | doc | no |
+| `dns.forward.list` | 1 | `dns.forward.list@official:dns-policies` | `GET dns/policies` | official | any | >=9.0 | yes | doc | no |
+
+### sites
+
+| Operation | # | Row | Request | Lane | Surface | Network | Ready | Confidence | Verified |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `sites.list` | 1 | `sites.list@official:sites` | `GET root sites` | official | any | >=9.0 | yes | doc | yes |
+| `sites.list` | 2 | `sites.list@legacy:stat-sites` | `GET api/stat/sites` | legacy | any | any | yes | cli | yes |
+
+### switching
+
+| Operation | # | Row | Request | Lane | Surface | Network | Ready | Confidence | Verified |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `switching.ports.list` | 1 | `switching.ports.list@legacy:rest-portconf` | `GET api/s/{site}/rest/portconf` | legacy | any | any | yes | cli | yes |
+| `switching.lags.list` | 1 | `switching.lags.list@official:switching-lags` | `GET switching/lags` | official | any | >=9.0 | yes | doc | yes |
+| `switching.lags.get` | 1 | `switching.lags.get@official:switching-lags-id` | `GET switching/lags/{id}` | official | any | >=9.0 | yes | doc | no |
+| `switching.stacks.list` | 1 | `switching.stacks.list@official:switching-switch-stacks` | `GET switching/switch-stacks` | official | any | >=9.0 | yes | doc | yes |
+| `switching.stacks.get` | 1 | `switching.stacks.get@official:switching-switch-stacks-id` | `GET switching/switch-stacks/{id}` | official | any | >=9.0 | yes | doc | no |
+| `switching.mclag.list` | 1 | `switching.mclag.list@official:switching-mc-lag-domains` | `GET switching/mc-lag-domains` | official | any | >=9.0 | yes | doc | yes |
+| `switching.mclag.get` | 1 | `switching.mclag.get@official:switching-mc-lag-domains-id` | `GET switching/mc-lag-domains/{id}` | official | any | >=9.0 | yes | doc | no |
+
+### radius
+
+| Operation | # | Row | Request | Lane | Surface | Network | Ready | Confidence | Verified |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `radius.users.list` | 1 | `radius.users.list@legacy:v2-radius-users` | `GET v2/api/site/{site}/radius/users` | legacy | unifi-os | >=7.4 | yes | cli | yes |
+| `radius.users.list` | 2 | `radius.users.list@legacy:rest-radiususer` | `GET api/s/{site}/rest/radiususer` | legacy | unifi-os | <7.4 | yes | cli | no |
+| `radius.users.list` | 3 | `radius.users.list@legacy:rest-account` | `GET api/s/{site}/rest/account` | legacy | standalone | any | yes | doc | no |
+| `radius.users.create` | 1 | `radius.users.create@legacy:v2-batch-add` | `POST v2/api/site/{site}/radius/users/batch_add` | legacy | unifi-os | >=7.4 | yes | cli | no |
+| `radius.users.create` | 2 | `radius.users.create@legacy:rest-radiususer` | `POST api/s/{site}/rest/radiususer` | legacy | unifi-os | <7.4 | yes | cli | no |
+| `radius.users.create` | 3 | `radius.users.create@legacy:rest-account` | `POST api/s/{site}/rest/account` | legacy | standalone | any | yes | doc | no |
+| `radius.users.update` | 1 | `radius.users.update@legacy:v2-batch-update` | `PUT v2/api/site/{site}/radius/users/batch_update` | legacy | unifi-os | >=7.4 | yes | cli | no |
+| `radius.users.update` | 2 | `radius.users.update@legacy:rest-radiususer-id` | `PUT api/s/{site}/rest/radiususer/{id}` | legacy | unifi-os | <7.4 | yes | cli | no |
+| `radius.users.update` | 3 | `radius.users.update@legacy:rest-account-id` | `PUT api/s/{site}/rest/account/{id}` | legacy | standalone | any | yes | doc | no |
+| `radius.users.delete` | 1 | `radius.users.delete@legacy:v2-radius-users-id` | `DELETE v2/api/site/{site}/radius/users/{id}` | legacy | unifi-os | >=7.4 | yes | cli | no |
+| `radius.users.delete` | 2 | `radius.users.delete@legacy:rest-radiususer-id` | `DELETE api/s/{site}/rest/radiususer/{id}` | legacy | unifi-os | <7.4 | yes | cli | no |
+| `radius.users.delete` | 3 | `radius.users.delete@legacy:rest-account-id` | `DELETE api/s/{site}/rest/account/{id}` | legacy | standalone | any | yes | cli | no |
+| `radius.profiles.list` | 1 | `radius.profiles.list@official:radius-profiles` | `GET radius/profiles` | official | any | >=9.0 | yes | doc | yes |
+
+### admins
+
+| Operation | # | Row | Request | Lane | Surface | Network | Ready | Confidence | Verified |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `admins.list` | 1 | `admins.list@legacy:v2-user` | `GET v2/api/site/{site}/user` | legacy | unifi-os | >=7.4 | yes | guess | no |
+| `admins.list` | 2 | `admins.list@legacy:stat-admin` | `GET api/stat/admin` | legacy | any | any | yes | doc | yes |
+| `admins.list` | 3 | `admins.list@legacy:cmd-sitemgr` | `POST api/s/{site}/cmd/sitemgr` | legacy | any | any | yes | doc | no |
+| `admins.list` | 4 | `admins.list@legacy:rest-admin` | `GET api/s/{site}/rest/admin` | legacy | standalone | any | yes | guess | no |
+| `admins.list` | 5 | `admins.list@legacy:console-users` | no route known yet | legacy | unifi-os | unknown | no (lib-unifi#32) | guess | no |
+| `admins.get` | 1 | `admins.get@legacy:v2-user-id` | `GET v2/api/site/{site}/user/{id}` | legacy | unifi-os | >=7.4 | yes | guess | no |
+| `admins.get` | 2 | `admins.get@legacy:from-list` | derived from the list read | legacy | any | any | yes | guess | no |
+
+### info
+
+| Operation | # | Row | Request | Lane | Surface | Network | Ready | Confidence | Verified |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `info` | 1 | `info@official:info` | `GET root info` | official | any | >=9.0 | yes | doc | yes |
+
+### firewall
+
+| Operation | # | Row | Request | Lane | Surface | Network | Ready | Confidence | Verified |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `firewall.policies.list` | 1 | `firewall.policies.list@official:firewall-policies` | `GET firewall/policies` | official | any | >=9.0 | yes | doc | no |
+| `firewall.policies.create` | 1 | `firewall.policies.create@official:firewall-policies` | `POST firewall/policies` | official | any | >=9.0 | yes | doc | no |
+| `firewall.policies.get` | 1 | `firewall.policies.get@official:firewall-policies-id` | `GET firewall/policies/{id}` | official | any | >=9.0 | yes | doc | no |
+| `firewall.policies.update` | 1 | `firewall.policies.update@official:firewall-policies-id` | `PUT firewall/policies/{id}` | official | any | >=9.0 | yes | doc | no |
+| `firewall.policies.patch` | 1 | `firewall.policies.patch@official:firewall-policies-id` | `PATCH firewall/policies/{id}` | official | any | >=9.0 | yes | doc | no |
+| `firewall.policies.delete` | 1 | `firewall.policies.delete@official:firewall-policies-id` | `DELETE firewall/policies/{id}` | official | any | >=9.0 | yes | doc | no |
+| `firewall.policies.ordering.get` | 1 | `firewall.policies.ordering.get@official:firewall-policies-ordering` | `GET firewall/policies/ordering` | official | any | >=9.0 | yes | doc | no |
+| `firewall.policies.ordering.set` | 1 | `firewall.policies.ordering.set@official:firewall-policies-ordering` | `PUT firewall/policies/ordering` | official | any | >=9.0 | yes | doc | no |
+| `firewall.zones.list` | 1 | `firewall.zones.list@official:firewall-zones` | `GET firewall/zones` | official | any | >=9.0 | yes | doc | yes |
+| `firewall.zones.create` | 1 | `firewall.zones.create@official:firewall-zones` | `POST firewall/zones` | official | any | >=9.0 | yes | doc | no |
+| `firewall.zones.get` | 1 | `firewall.zones.get@official:firewall-zones-id` | `GET firewall/zones/{id}` | official | any | >=9.0 | yes | doc | no |
+| `firewall.zones.update` | 1 | `firewall.zones.update@official:firewall-zones-id` | `PUT firewall/zones/{id}` | official | any | >=9.0 | yes | doc | no |
+| `firewall.zones.delete` | 1 | `firewall.zones.delete@official:firewall-zones-id` | `DELETE firewall/zones/{id}` | official | any | >=9.0 | yes | doc | no |
+| `firewall.acl.list` | 1 | `firewall.acl.list@official:acl-rules` | `GET acl-rules` | official | any | >=9.0 | yes | doc | yes |
+| `firewall.acl.create` | 1 | `firewall.acl.create@official:acl-rules` | `POST acl-rules` | official | any | >=9.0 | yes | doc | no |
+| `firewall.acl.get` | 1 | `firewall.acl.get@official:acl-rules-id` | `GET acl-rules/{id}` | official | any | >=9.0 | yes | doc | no |
+| `firewall.acl.update` | 1 | `firewall.acl.update@official:acl-rules-id` | `PUT acl-rules/{id}` | official | any | >=9.0 | yes | doc | no |
+| `firewall.acl.delete` | 1 | `firewall.acl.delete@official:acl-rules-id` | `DELETE acl-rules/{id}` | official | any | >=9.0 | yes | doc | no |
+| `firewall.acl.ordering.get` | 1 | `firewall.acl.ordering.get@official:acl-rules-ordering` | `GET acl-rules/ordering` | official | any | >=9.0 | yes | doc | yes |
+| `firewall.acl.ordering.set` | 1 | `firewall.acl.ordering.set@official:acl-rules-ordering` | `PUT acl-rules/ordering` | official | any | >=9.0 | yes | doc | no |
+| `firewall.matching.list` | 1 | `firewall.matching.list@official:traffic-matching-lists` | `GET traffic-matching-lists` | official | any | >=9.0 | yes | doc | yes |
+| `firewall.matching.create` | 1 | `firewall.matching.create@official:traffic-matching-lists` | `POST traffic-matching-lists` | official | any | >=9.0 | yes | doc | no |
+| `firewall.matching.get` | 1 | `firewall.matching.get@official:traffic-matching-lists-id` | `GET traffic-matching-lists/{id}` | official | any | >=9.0 | yes | doc | no |
+| `firewall.matching.update` | 1 | `firewall.matching.update@official:traffic-matching-lists-id` | `PUT traffic-matching-lists/{id}` | official | any | >=9.0 | yes | doc | no |
+| `firewall.matching.delete` | 1 | `firewall.matching.delete@official:traffic-matching-lists-id` | `DELETE traffic-matching-lists/{id}` | official | any | >=9.0 | yes | doc | no |
+
+### wlans
+
+| Operation | # | Row | Request | Lane | Surface | Network | Ready | Confidence | Verified |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `wlans.list` | 1 | `wlans.list@official:wifi-broadcasts` | `GET wifi/broadcasts` | official | any | >=9.0 | yes | doc | yes |
+| `wlans.create` | 1 | `wlans.create@official:wifi-broadcasts` | `POST wifi/broadcasts` | official | any | >=9.0 | yes | doc | no |
+| `wlans.get` | 1 | `wlans.get@official:wifi-broadcasts-id` | `GET wifi/broadcasts/{id}` | official | any | >=9.0 | yes | doc | yes |
+| `wlans.update` | 1 | `wlans.update@official:wifi-broadcasts-id` | `PUT wifi/broadcasts/{id}` | official | any | >=9.0 | yes | doc | no |
+| `wlans.delete` | 1 | `wlans.delete@official:wifi-broadcasts-id` | `DELETE wifi/broadcasts/{id}` | official | any | >=9.0 | yes | doc | no |
+
+### hotspot
+
+| Operation | # | Row | Request | Lane | Surface | Network | Ready | Confidence | Verified |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `hotspot.vouchers.list` | 1 | `hotspot.vouchers.list@official:hotspot-vouchers` | `GET hotspot/vouchers` | official | any | >=9.0 | yes | doc | yes |
+| `hotspot.vouchers.create` | 1 | `hotspot.vouchers.create@official:hotspot-vouchers` | `POST hotspot/vouchers` | official | any | >=9.0 | yes | doc | no |
+| `hotspot.vouchers.get` | 1 | `hotspot.vouchers.get@official:hotspot-vouchers-id` | `GET hotspot/vouchers/{id}` | official | any | >=9.0 | yes | doc | no |
+| `hotspot.vouchers.delete` | 1 | `hotspot.vouchers.delete@official:hotspot-vouchers-id` | `DELETE hotspot/vouchers/{id}` | official | any | >=9.0 | yes | doc | no |
+| `hotspot.vouchers.purge` | 1 | `hotspot.vouchers.purge@official:hotspot-vouchers` | `DELETE hotspot/vouchers` | official | any | >=9.0 | yes | doc | no |
+
+### vpn
+
+| Operation | # | Row | Request | Lane | Surface | Network | Ready | Confidence | Verified |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `vpn.servers.list` | 1 | `vpn.servers.list@official:vpn-servers` | `GET vpn/servers` | official | any | >=9.0 | yes | doc | yes |
+| `vpn.tunnels.list` | 1 | `vpn.tunnels.list@official:vpn-site-to-site-tunnels` | `GET vpn/site-to-site-tunnels` | official | any | >=9.0 | yes | doc | yes |
+
+### wan
+
+| Operation | # | Row | Request | Lane | Surface | Network | Ready | Confidence | Verified |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `wan.list` | 1 | `wan.list@official:wans` | `GET wans` | official | any | >=9.0 | yes | doc | yes |
+
+### dpi
+
+| Operation | # | Row | Request | Lane | Surface | Network | Ready | Confidence | Verified |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `dpi.applications.list` | 1 | `dpi.applications.list@official:dpi-applications` | `GET root dpi/applications` | official | any | >=9.0 | yes | doc | yes |
+| `dpi.categories.list` | 1 | `dpi.categories.list@official:dpi-categories` | `GET root dpi/categories` | official | any | >=9.0 | yes | doc | yes |
+
+### countries
+
+| Operation | # | Row | Request | Lane | Surface | Network | Ready | Confidence | Verified |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `countries.list` | 1 | `countries.list@official:countries` | `GET root countries` | official | any | >=9.0 | yes | doc | no |
+
+### session
+
+| Operation | # | Row | Request | Lane | Surface | Network | Ready | Confidence | Verified |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `session.login` | 1 | `session.login@legacy:unifi-os` | `POST /api/auth/login` | legacy | unifi-os | any | yes | rec | yes |
+| `session.login` | 2 | `session.login@legacy:standalone` | `POST /api/login` | legacy | standalone | any | yes | doc | no |
+| `session.login` | 3 | `session.login@legacy:body-token` | `POST /api/auth/login` | legacy | unifi-os | unknown | no (lib-unifi#39) | cli | no |
+
+### detect
+
+| Operation | # | Row | Request | Lane | Surface | Network | Ready | Confidence | Verified |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `detect.sysinfo` | 1 | `detect.sysinfo@legacy:stat-sysinfo` | `GET api/s/{site}/stat/sysinfo` | legacy | any | any | yes | cli | yes |
+| `detect.sites` | 1 | `detect.sites@legacy:stat-sites` | `GET api/stat/sites` | legacy | any | any | yes | cli | yes |
+| `detect.host` | 1 | `detect.host@legacy:proxy-network` | `GET /proxy/network/api` | legacy | unifi-os | any | yes | cli | yes |
+| `detect.host` | 2 | `detect.host@legacy:proxy-protect` | `GET /proxy/protect/api` | legacy | unifi-os | any | yes | cli | no |
+| `detect.info` | 1 | `detect.info@legacy:proxy-api-info` | `GET /proxy/network/api/info` | legacy | unifi-os | unknown | no (needs a standalone capture first) | cli | no |
+| `detect.info` | 2 | `detect.info@legacy:api-info` | `GET /api/info` | legacy | standalone | unknown | no (needs a standalone capture first) | cli | no |
+| `detect.bootstrap` | 1 | `detect.bootstrap@legacy:bootstrap` | `GET api/bootstrap` | legacy | any | any | yes | cli | no |
+
+### protect
+
+| Operation | # | Row | Request | Lane | Surface | Network | Ready | Confidence | Verified |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `protect.info` | 1 | `protect.info@legacy:bootstrap` | `GET api/bootstrap` | legacy | any | any | no (out of scope (Protect, served under /proxy/protect/ rather than the session prefix); kept so a later version lifts the row) | cli | no |
+| `protect.info` | 2 | `protect.info@legacy:v2-info` | `GET v2/api/site/{site}/info` | legacy | any | any | no (out of scope (Protect, served under /proxy/protect/ rather than the session prefix); kept so a later version lifts the row) | cli | no |
+| `protect.camera.patch` | 1 | `protect.camera.patch@legacy:cameras-id` | `PATCH api/cameras/{id}` | legacy | any | any | no (out of scope (Protect, served under /proxy/protect/ rather than the session prefix); kept so a later version lifts the row) | cli | no |
+| `protect.camera.reboot` | 1 | `protect.camera.reboot@legacy:cameras-id-reboot` | `POST api/cameras/{id}/reboot` | legacy | any | any | no (out of scope (Protect, served under /proxy/protect/ rather than the session prefix); kept so a later version lifts the row) | cli | no |
+| `protect.camera.scale.hd` | 1 | `protect.camera.scale.hd@legacy:cameras-id-hd` | `POST api/cameras/{id}/resolutionScale/HD` | legacy | any | any | no (out of scope (Protect, served under /proxy/protect/ rather than the session prefix); kept so a later version lifts the row) | cli | no |
+| `protect.camera.scale.2k` | 1 | `protect.camera.scale.2k@legacy:cameras-id-2k` | `POST api/cameras/{id}/resolutionScale/2K` | legacy | any | any | no (out of scope (Protect, served under /proxy/protect/ rather than the session prefix); kept so a later version lifts the row) | cli | no |
+| `protect.camera.scale.4k` | 1 | `protect.camera.scale.4k@legacy:cameras-id-4k` | `POST api/cameras/{id}/resolutionScale/4K` | legacy | any | any | no (out of scope (Protect, served under /proxy/protect/ rather than the session prefix); kept so a later version lifts the row) | cli | no |
+
+<!-- prettier-ignore-end -->
+<!-- api-coverage:generated:end -->

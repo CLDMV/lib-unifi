@@ -91,7 +91,8 @@
 		"format": "prettier --config .configs/.prettierrc --write .",
 		"format:check": "prettier --config .configs/.prettierrc --check .",
 		"fix:headers": "fix-headers --config .configs/fix-headers.json",
-		"record": "sh scripts/record.sh"
+		"record": "sh scripts/record.sh",
+		"docs:coverage": "node scripts/gen-api-coverage.mjs"
 	},
 	"dependencies": {
 		"@cldmv/slothlet": ">=3.22.1 <3.24.0"
