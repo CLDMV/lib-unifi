@@ -22,7 +22,7 @@
  * (tests/helpers/scrub.mjs, against that endpoint's allow-list) and writes the scrubbed JSON to `tmp/fixtures-recorded/`,
  * a gitignored scratch directory. Nothing recorded is ever committed: the committed fixtures stay hand-written; the
  * recorded output exists so the maintainer can eyeball real response shapes (field presence, envelope variants) against
- * the hand-written ones. `index.json` in the same directory lists every read with `recorded` or `failed` (and why).
+ * the hand-written ones. `index.json` in the same directory lists every read with `recorded`, `failed`, `skipped` or `stopped` (and why).
  *
  * The two lanes authenticate separately (a console answers a request carrying both the session and the API key with a 401): legacy
  * reads send only the cookie and CSRF token, official reads only X-API-KEY, and without an API_KEY the official reads are skipped.
@@ -349,7 +349,8 @@ export function badArgument(argv) {
 				i++;
 			}
 		} else {
-			return name.startsWith("--") ? name : "(value)";
+			// Echo only what is plainly an option name: anything else could be a value (a host name, say).
+			return /^--[a-z][a-z-]{0,31}$/.test(name) ? name : "(unknown option)";
 		}
 	}
 	return null;
@@ -481,7 +482,7 @@ async function main() {
 			console.error(`TLS pin mismatch: the console presented ${pinError.observedPin ?? "no certificate"}`);
 			exitCode = 3;
 		} else if (pinError) {
-			console.error(`TLS check failed (${pinError.code}); nothing was sent`);
+			console.error(`TLS check failed (${pinError.code}); the run stopped`);
 			exitCode = 1;
 		} else {
 			console.error(err?.message ?? String(err));

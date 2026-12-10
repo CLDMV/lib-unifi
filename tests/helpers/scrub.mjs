@@ -583,38 +583,12 @@ ALLOWED_KEYS["legacy-device-detail"] = [
 /** The allow-list per endpoint, with the envelope keys merged in, as Sets. */
 const ALLOWED = new Map(Object.entries(ALLOWED_KEYS).map(([endpoint, keys]) => [endpoint, new Set([...BASE_KEYS, ...keys])]));
 
-/**
- * The Network and OS version strings the recorder keeps as written (CLDMV/lib-unifi#29): they say which release a shape came
- * from and are not network identifiers. Per endpoint, so a `version` key anywhere else keeps the ordinary scrub.
+/*
+ * Version strings (sysinfo `version`, `previous_version`, `console_display_version`, `udm_version`, `build`; official
+ * `applicationVersion`) get no special handling: the ordinary scrub below leaves version text alone, and anything identifier-shaped
+ * in those fields is scrubbed like anywhere else. A four-part numeric version such as `7.5.187.0` is an IPv4-shaped value and is
+ * scrubbed as an IP address, as is a `build` that is bare hex: an accepted trade-off (#33 Q10).
  */
-const VERSION_KEYS = new Map([
-	["legacy-sysinfo", new Set(["version", "previous_version", "console_display_version", "udm_version", "build"])],
-	["official-info", new Set(["applicationVersion"])]
-]);
-
-/**
- * A hostname-shaped tail: a label that starts with a letter, optionally dotted labels, then a dot and a letters-only TLD, at the
- * start of the value or after a `+ ~ _ -` separator (`console-host.home.arpa`, `v7.5.187+console-host.home.arpa`).
- */
-const HOSTNAME_TAIL = /(^|[+~_-])[A-Za-z][A-Za-z0-9-]*(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/;
-
-/**
- * An allow-shape, not a deny-list: a version is digits and dots with an optional leading `v` and an optional short suffix of
- * `[0-9A-Za-z.+-]`. The value is refused (so it goes through the ordinary scrub) when it has a hostname-shaped tail, is bare 12- or
- * 24-hex, is a dash-separated MAC or a uuid, or is an IPv4 dotted quad of four 1-3 digit groups. A four-part numeric version such
- * as `7.5.187.0` therefore IS scrubbed, as an IP address: an accepted trade-off (#33 Q10), as is a `build` that turns out to be bare
- * hex. Over-scrubbing is the safe side.
- * @param {string} value
- * @returns {boolean}
- */
-function isPlainVersion(value) {
-	if (!/^v?\d[0-9A-Za-z.+-]{0,63}$/.test(value)) return false;
-	if (HOSTNAME_TAIL.test(value)) return false;
-	if (/^(?:[0-9a-f]{12}|[0-9a-f]{24})$/i.test(value)) return false;
-	if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(value)) return false;
-	if (/^(?:[0-9a-f]{2}-){5}[0-9a-f]{2}$/i.test(value)) return false;
-	return !new RegExp(UUID_PATTERN.source, "i").test(value);
-}
 
 /** Keys whose string values carry names/labels worth scrubbing (substring match). */
 const NAME_KEYS = /(name|hostname|user|email|comment|note|ssid|location|desc|domain|key)/i;
@@ -868,11 +842,9 @@ export function scrub(value, scrubber = createScrubber(), endpoint = "") {
 	if (!allowed) {
 		throw new Error(`scrub() needs a recorder endpoint the allow-list knows, got ${JSON.stringify(endpoint)}`);
 	}
-	const versionKeys = VERSION_KEYS.get(endpoint);
 	const walk = (node, key) => {
 		if (typeof node === "string") {
 			let out = node;
-			if (versionKeys?.has(key) && isPlainVersion(out)) return out;
 			if (isSecretKey(key)) return scrubber.number(out);
 			// Fields that hold an address OR a host name (a static-dns `value` is an IP for A/AAAA/forward rows and a name or free
 			// text for CNAME/MX/NS/SRV/TXT): a bare IPv4/IPv6 keeps its shape through the pattern pass below, anything else is a name.
