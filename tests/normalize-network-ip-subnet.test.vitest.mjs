@@ -2,6 +2,14 @@
  *
  *	@Project: @cldmv/lib-unifi
  *	@Filename: tests/normalize-network-ip-subnet.test.vitest.mjs
+ *	@Date: 2026-12-09T21:28:10-08:00 (1796880490)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-09T21:32:02-08:00 (1796880722)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
