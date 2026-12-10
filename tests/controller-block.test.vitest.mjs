@@ -23,7 +23,7 @@ import { buildController } from "../src/lib/controller.mjs";
 
 const CONSOLE = {
 	version: "9.3.43",
-	ubnt_device_type: "UDMPRO",
+	ubnt_device_type: "EXAMPLE-CONSOLE",
 	udm_version: "4.1.13.0000000",
 	console_display_version: "4.1.13"
 };
@@ -55,7 +55,7 @@ describe("surface", () => {
 	});
 
 	test("console-only fields set unifi-os when there is no login", () => {
-		const c = buildController({ loginType: null, sysinfo: { ubnt_device_type: "UDMPRO" }, hostKind: null, official: null });
+		const c = buildController({ loginType: null, sysinfo: { ubnt_device_type: "EXAMPLE-CONSOLE" }, hostKind: null, official: null });
 		expect(c.surface).toBe("unifi-os");
 		expect(c.surfaceFrom).toEqual(["sysinfo:console-fields"]);
 	});
@@ -233,9 +233,13 @@ describe("OS version and model", () => {
 
 	test("model is ubnt_device_type, else device_type", () => {
 		expect(
-			buildController({ loginType: null, sysinfo: { ubnt_device_type: "UDMPRO", device_type: "other" }, hostKind: null, official: null })
-				.model
-		).toBe("UDMPRO");
+			buildController({
+				loginType: null,
+				sysinfo: { ubnt_device_type: "EXAMPLE-CONSOLE", device_type: "other" },
+				hostKind: null,
+				official: null
+			}).model
+		).toBe("EXAMPLE-CONSOLE");
 		expect(buildController({ loginType: null, sysinfo: { device_type: "UCK" }, hostKind: null, official: null }).model).toBe("UCK");
 		expect(buildController({ loginType: null, sysinfo: {}, hostKind: null, official: null }).model).toBe(null);
 	});

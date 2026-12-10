@@ -184,7 +184,7 @@ describe("refusal walks on, terminal never does", () => {
 		["500", () => fail(OFF, 500), "unknown"],
 		["503", () => fail(OFF, 503), "unknown"],
 		["a timeout", () => Object.assign(new TransportError("TRANSPORT_REQUEST_FAILED", "timed out"), { route: OFF.id }), "unknown"],
-		["a TLS pin failure", () => new TlsPinError("TLS_PIN_MISMATCH", "no pin matched", { host: "192.0.2.1", port: 443 }), "unknown"],
+		["a TLS pin failure", () => new TlsPinError("TLS_PIN_MISMATCH", "no pin matched", { host: "192.0.2.1", port: 443 }), "not-applied"],
 		["the shutdown refusal", () => new TransportError("TRANSPORT_NOT_REGISTERED", "the instance is shut down"), "not-applied"],
 		["a 404 with no route tag", () => new ApiError(404, null, "no site matching"), "not-applied"],
 		["a 404 tagged for another row", () => fail(LEG_A, 404), "not-applied"],
@@ -379,39 +379,80 @@ describe("the per-instance row cache", () => {
 		expect(rowCache.get("default", "x.list", "e1")).toBe(null);
 	});
 
-	test("family affinity: a legacy sibling op's cached row sets the first row, reason family-affinity", async () => {
-		const radiusList = mk("r.list@legacy:b", { op: "r.list", family: "b" });
-		rowCache.set("default", "r.list", {
-			rowId: radiusList.id,
-			epoch: "e1",
-			reason: "newest",
-			attempts: [],
-			at: "2026-01-01T00:00:00.000Z"
-		});
+	/** The x.list rows as id-bearing rows: only id-bearing, write and confined ops use family affinity (Q6). */
+	const idRows = (rows) => rows.map((r) => ({ ...r, path: `${r.path}/{id}` }));
+	const sibling = (id, over = {}) => mk(id, { op: "r.get", family: "b", path: "api/s/{site}/rest/r/{id}", ...over });
+	const entryFor = (row, over = {}) => ({
+		rowId: row.id,
+		epoch: "e1",
+		reason: "newest",
+		attempts: [],
+		at: "2026-01-01T00:00:00.000Z",
+		...over
+	});
+
+	test("family affinity: a legacy sibling op's cached row sets the first row of an id-bearing op, reason family-affinity", async () => {
+		const radius = sibling("r.get@legacy:b");
+		rowCache.set("default", "r.get", entryFor(radius));
 		const send = fakeSend({ [LEG_B.id]: { data: [1] } });
-		const out = await walk("x.list", baseOptions(send, { table: [...TABLE, radiusList] }));
+		const out = await walk("x.list", baseOptions(send, { table: [...idRows(TABLE), radius] }));
 		expect(send.calls.map((c) => c.id)).toEqual([LEG_B.id]);
 		expect(out.row).toEqual({ id: LEG_B.id, reason: "family-affinity" });
 	});
 
+	test("a list read ignores family affinity: an unrelated legacy answer does not move it off official-first (Q6)", async () => {
+		const stats = mk("s.list@legacy:b", { op: "s.list", family: "b" });
+		rowCache.set("default", "s.list", entryFor(stats));
+		const send = fakeSend({ [OFF.id]: { data: [1] } });
+		const out = await walk("x.list", baseOptions(send, { table: [...TABLE, stats] }));
+		expect(send.calls.map((c) => c.id)).toEqual([OFF.id]);
+		expect(out.row).toEqual({ id: OFF.id, reason: "newest" });
+	});
+
+	test("a write op uses family affinity even without an id in its path", async () => {
+		const radius = sibling("r.get@legacy:b");
+		rowCache.set("default", "r.get", entryFor(radius));
+		const write = (r) => ({ ...r, kind: "create", method: "POST" });
+		const send = fakeSend({ [LEG_B.id]: { data: [1] } });
+		const out = await walk("x.list", baseOptions(send, { table: [...TABLE.map(write), radius] }));
+		expect(out.row).toEqual({ id: LEG_B.id, reason: "family-affinity" });
+	});
+
+	test("a confined op uses family affinity", async () => {
+		const radius = sibling("r.get@legacy:b");
+		rowCache.set("default", "r.get", entryFor(radius));
+		const send = fakeSend({ [LEG_B.id]: { data: [1] } });
+		const out = await walk("x.list", baseOptions(send, { table: [...TABLE, radius], confine: { lane: "legacy" } }));
+		expect(out.row).toEqual({ id: LEG_B.id, reason: "family-affinity" });
+	});
+
+	test("affinity follows the newest matching sibling entry by time", async () => {
+		const a = sibling("r.get@legacy:a", { family: "a" });
+		const b = sibling("r.get@legacy:b2", { op: "r.put", family: "b" });
+		rowCache.set("default", "r.get", entryFor(a, { at: "2026-01-02T00:00:00.000Z" }));
+		rowCache.set("default", "r.put", entryFor(b, { at: "2026-01-03T00:00:00.000Z" }));
+		const send = fakeSend({ [LEG_B.id]: { data: [1] } });
+		const out = await walk("x.list", baseOptions(send, { table: [...idRows(TABLE), a, b] }));
+		expect(out.row).toEqual({ id: LEG_B.id, reason: "family-affinity" });
+		rowCache.set("default", "r.get", entryFor(a, { at: "2026-01-04T00:00:00.000Z" }));
+		rowCache.delete("default", "x.list");
+		const send2 = fakeSend({ [LEG_A.id]: { data: [1] } });
+		const out2 = await walk("x.list", baseOptions(send2, { table: [...idRows(TABLE), a, b] }));
+		expect(out2.row).toEqual({ id: LEG_A.id, reason: "family-affinity" });
+	});
+
 	test("a sibling's cached official row never creates affinity (official families are coarse)", async () => {
-		const sibling = mk("r.list@official:x", { op: "r.list", family: "x", lane: "official" });
-		rowCache.set("default", "r.list", { rowId: sibling.id, epoch: "e1", reason: "newest", attempts: [], at: "2026-01-01T00:00:00.000Z" });
+		const official = sibling("r.get@official:x", { family: "x", lane: "official" });
+		rowCache.set("default", "r.get", entryFor(official));
 		const send = fakeSend({ [LEG_A.id]: { data: [1] }, [OFF.id]: refused(OFF) });
-		const out = await walk("x.list", baseOptions(send, { table: [LEG_A, OFF, sibling] }));
+		const out = await walk("x.list", baseOptions(send, { table: [...idRows([LEG_A, OFF]), official] }));
 		expect(out.row.reason).not.toBe("family-affinity");
 	});
 
 	test("a stale-epoch sibling gives no affinity", async () => {
-		const radiusList = mk("r.list@legacy:b", { op: "r.list", family: "b" });
-		rowCache.set("default", "r.list", {
-			rowId: radiusList.id,
-			epoch: "old",
-			reason: "newest",
-			attempts: [],
-			at: "2026-01-01T00:00:00.000Z"
-		});
-		const out = await walk("x.list", baseOptions(fakeSend({ [OFF.id]: { data: [1] } }), { table: [...TABLE, radiusList] }));
+		const radius = sibling("r.get@legacy:b");
+		rowCache.set("default", "r.get", entryFor(radius, { epoch: "old" }));
+		const out = await walk("x.list", baseOptions(fakeSend({ [OFF.id]: { data: [1] } }), { table: [...idRows(TABLE), radius] }));
 		expect(out.row.reason).toBe("newest");
 	});
 });
@@ -541,6 +582,19 @@ describe("batches", () => {
 		expect(caught).toMatchObject({ failedIndex: 2, total: 3, created: [{ index: 0 }, { index: 1 }] });
 		expect(caught.cause).toBeInstanceOf(TransportError);
 		expect(caught.attempts.at(-1).outcome).toBe("terminal");
+		expect(caught.writeState).toBe("unknown");
+	});
+
+	test("a 5xx mid-batch is a BatchError with writeState unknown; a refusal mid-batch is not-applied", async () => {
+		const send5 = fakeSend({ [OTHER.id]: (row, ctx) => (ctx.index === 1 ? fail(row, 502) : { data: [1] }) });
+		expect(await walk("b.create", options(send5)).catch((e) => e)).toMatchObject({
+			code: "BATCH_PARTIAL",
+			writeState: "unknown",
+			failedIndex: 1
+		});
+		rowCache.clear();
+		const send4 = fakeSend({ [OTHER.id]: (row, ctx) => (ctx.index === 1 ? refused(row) : { data: [1] }) });
+		expect(await walk("b.create", options(send4)).catch((e) => e)).toMatchObject({ code: "BATCH_PARTIAL", writeState: "not-applied" });
 	});
 
 	test("a failure on the first request is the plain error, not a BatchError (today's contract)", async () => {
@@ -649,14 +703,14 @@ describe("exhausted walks (Q1)", () => {
 	});
 
 	test("an id route where every attempt was a 404 says the record may not exist", async () => {
-		const byId = (row) => ({ ...row, path: `${row.path}/{id}` });
+		const byId = (row) => ({ ...row, lane: "legacy", path: `${row.path}/{id}` });
 		const send = fakeSend({ [OFF.id]: refused(OFF), [LEG_A.id]: refused(LEG_A), [LEG_B.id]: refused(LEG_B) });
 		const caught = await walk("x.list", baseOptions(send, { table: [OFF, LEG_A, LEG_B].map(byId) })).catch((e) => e);
 		expect(caught.hint).toMatch(/record may not exist/i);
 	});
 
 	test("an id route that saw a 400 among the 404s gives no such hint", async () => {
-		const byId = (row) => ({ ...row, path: `${row.path}/{id}` });
+		const byId = (row) => ({ ...row, lane: "legacy", path: `${row.path}/{id}` });
 		const send = fakeSend({ [OFF.id]: refused(OFF), [LEG_A.id]: fail(LEG_A, 400), [LEG_B.id]: refused(LEG_B) });
 		const caught = await walk("x.list", baseOptions(send, { table: [OFF, LEG_A, LEG_B].map(byId) })).catch((e) => e);
 		expect(caught.hint ?? "").not.toMatch(/record may not exist/i);
@@ -910,5 +964,78 @@ describe("against the real table", () => {
 		const caught = await walk("admins.get", { controller: TEN, siteKey: "default", epoch: "e1", send }).catch((e) => e);
 		expect(send.calls).toHaveLength(1);
 		expect(caught.status).toBe(404);
+	});
+});
+
+describe("lane confinement fails closed (S2)", () => {
+	const idRow = (id, over = {}) => mk(id, { path: "api/s/{site}/rest/x/{id}", ...over });
+	const O = idRow("x.get@official:new", { family: "x", network: { min: "9.0", max: null }, path: "x/{id}" });
+	const L1 = idRow("x.get@legacy:a", { family: "a", network: { min: "7.0", max: "9.0" } });
+	const L2 = idRow("x.get@legacy:b", { family: "b", network: { min: "6.0", max: "7.0" } });
+	const table = [O, L1, L2];
+	const opts = (send, extra = {}) => baseOptions(send, { table, ...extra });
+
+	test("an id-bearing op with no confine stays in the lane of the first row tried", async () => {
+		const error = fail(O, 404);
+		const send = fakeSend({ [O.id]: error, [L1.id]: { data: [1] } });
+		const caught = await walk("x.get", opts(send)).catch((e) => e);
+		expect(send.calls.map((c) => c.id)).toEqual([O.id]);
+		expect(caught).toBe(error);
+	});
+
+	test("the lane is the first row's: legacy first stays legacy and walks every family", async () => {
+		const send = fakeSend({ [L1.id]: refused(L1), [L2.id]: { data: [1] }, [O.id]: { data: [2] } });
+		const out = await walk("x.get", opts(send, { controller: EIGHT }));
+		expect(send.calls.map((c) => c.id)).toEqual([L1.id, L2.id]);
+		expect(out.skipped).toEqual([{ row: O.id, why: "lane-confined" }]);
+		expect(out.order).toEqual([L1.id, L2.id]);
+	});
+
+	test("the lane of a cached row decides", async () => {
+		rowCache.set("default", "x.get", { rowId: L2.id, epoch: "e1", reason: "newest", attempts: [], at: "2026-01-01T00:00:00.000Z" });
+		const send = fakeSend({ [L2.id]: refused(L2), [L1.id]: { data: [1] } });
+		await walk("x.get", opts(send));
+		expect(send.calls.map((c) => c.id)).toEqual([L2.id, L1.id]);
+	});
+
+	test("a read-modify-write op is confined even without an id in its path", async () => {
+		const plain = (r) => ({ ...r, path: r.path.replace("/{id}", "") });
+		const send = fakeSend({ [O.id]: refused(O), [L1.id]: { data: [1] } });
+		await walk("x.get", opts(send, { table: table.map(plain), readModifyWrite: true })).catch(() => {});
+		expect(send.calls.map((c) => c.id)).toEqual([O.id]);
+	});
+
+	test("a plain list read with no id still crosses lanes", async () => {
+		const plain = (r) => ({ ...r, path: r.path.replace("/{id}", "") });
+		const send = fakeSend({ [O.id]: refused(O), [L1.id]: { data: [1] } });
+		const out = await walk("x.get", opts(send, { table: table.map(plain) }));
+		expect(out.row.id).toBe(L1.id);
+	});
+
+	test("a caller's confine is not overridden", async () => {
+		const send = fakeSend({ [L1.id]: refused(L1), [L2.id]: { data: [1] } });
+		const out = await walk("x.get", opts(send, { confine: { lane: "legacy" } }));
+		expect(out.row.id).toBe(L2.id);
+	});
+});
+
+describe("skipped and epoch details", () => {
+	test("rows dropped by a pin are listed as skipped with why pinned", async () => {
+		const out = await walk("x.list", baseOptions(fakeSend({ [LEG_B.id]: { data: [1] } }), { pin: LEG_B.id }));
+		expect(out.skipped).toEqual([
+			{ row: OFF.id, why: "pinned" },
+			{ row: LEG_A.id, why: "pinned" }
+		]);
+	});
+
+	test("without an epoch option the walk reads the instance epoch itself, so a refresh invalidates the cache", async () => {
+		const rest = baseOptions(fakeSend({ [OFF.id]: refused(OFF), [LEG_A.id]: { data: [1] } }));
+		delete rest.epoch;
+		await walk("x.list", rest);
+		const cached = await walk("x.list", { ...rest, send: fakeSend({ [LEG_A.id]: { data: [1] } }) });
+		expect(cached.row.reason).toBe("cached");
+		bumpEpoch();
+		const fresh = await walk("x.list", { ...rest, send: fakeSend({ [OFF.id]: { data: [1] } }) });
+		expect(fresh.row.reason).toBe("newest");
 	});
 });

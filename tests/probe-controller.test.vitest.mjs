@@ -43,7 +43,7 @@ describe("probe controller block: legacy", () => {
 			surfaceFrom: ["login:unifi-os", "sysinfo:console-fields", "host:proxy-network"],
 			network: { version: "9.3.43", from: "sysinfo.version", raw: "9.3.43" },
 			os: { version: "4.1.13", from: "sysinfo.console_display_version" },
-			model: "UDMPRO",
+			model: "EXAMPLE-CONSOLE",
 			conflicts: []
 		});
 	});

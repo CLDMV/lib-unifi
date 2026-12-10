@@ -8,7 +8,7 @@
 			"update_available": false,
 			"hostname": "udm",
 			"name": "udm",
-			"ubnt_device_type": "UDMPRO",
+			"ubnt_device_type": "EXAMPLE-CONSOLE",
 			"udm_version": "4.1.13.0000000",
 			"console_display_version": "4.1.13",
 			"timezone": "Etc/UTC"

@@ -144,8 +144,23 @@ describe("400 edge cases (Q4)", () => {
 		expect(err(api(400, "api.err.Invalid")).outcome).toBe("refused");
 	});
 
-	test("the auth-code rule does not turn a 404 into terminal", () => {
-		expect(err(api(404, "api.err.LoginRequired")).outcome).toBe("refused");
+	test.each([404, 405])("a legacy %i carrying an auth code or NoSiteContext is terminal, not a refusal (S3)", (status) => {
+		for (const code of [...AUTH_CODES, "api.err.NoSiteContext"]) {
+			expect(err(api(status, code)), `${status} ${code}`).toMatchObject({ outcome: "terminal", writeState: "not-applied" });
+		}
+	});
+
+	test("a legacy 404 or 405 with any other code is still a refusal", () => {
+		expect(err(api(404, "api.err.NotFound")).outcome).toBe("refused");
+		expect(err(api(405, null)).outcome).toBe("refused");
+	});
+
+	test("the session-code rule is legacy-only: an official 404 with that text still walks", () => {
+		expect(err(api(404, "api.err.LoginRequired", OFFICIAL), OFFICIAL).outcome).toBe("refused");
+	});
+
+	test("a session code on a 5xx keeps writeState unknown", () => {
+		expect(err(api(503, "api.err.LoginRequired"))).toMatchObject({ outcome: "terminal", writeState: "unknown" });
 	});
 });
 
@@ -162,13 +177,13 @@ describe("errors that are never refusals", () => {
 	test("a later-page failure of an official list is terminal, whatever its status", () => {
 		const page = Object.assign(new TransportError("TRANSPORT_PAGE_DRIFT", "totalCount changed"), { route: OFFICIAL.id });
 		expect(err(page, OFFICIAL)).toMatchObject({ outcome: "terminal" });
-		const paged404 = Object.assign(new ApiError(404, null, "page 2 gone"), { route: OFFICIAL.id, page: 2 });
+		const paged404 = Object.assign(new ApiError(404, null, "page 2 gone"), { page: 2 });
 		expect(err(paged404, OFFICIAL).outcome).toBe("terminal");
 	});
 
 	test("a TLS pin failure is terminal, and so is one wrapped as a cause", () => {
 		const pin = new TlsPinError("TLS_PIN_MISMATCH", "no pin matched", { host: "192.0.2.1", port: 443 });
-		expect(err(pin)).toMatchObject({ outcome: "terminal", writeState: "unknown" });
+		expect(err(pin)).toMatchObject({ outcome: "terminal", writeState: "not-applied" });
 		expect(err(new TransportError("TRANSPORT_REQUEST_FAILED", "wrapped", { cause: pin }))).toMatchObject({ outcome: "terminal" });
 		expect(err(Object.assign(new ApiError(404, null, "x", { cause: pin }), { route: LEGACY.id })).outcome).toBe("terminal");
 	});
@@ -235,9 +250,18 @@ describe("empty answers (Q5)", () => {
 		expect(classify({ body: [{ name: "doc-admin" }] }, { row: ADMINS }).outcome).toBe("answered");
 	});
 
-	test("a non-list body from an inconclusive row is answered, not empty", () => {
+	test("a body with no readable list from an inconclusive row is empty (S6)", () => {
+		for (const body of [null, undefined, { meta: { rc: "ok" } }, { meta: { rc: "ok" }, data: null }, { data: "x" }]) {
+			expect(classify({ body }, { row: ADMINS }).outcome, JSON.stringify(body)).toBe("empty");
+		}
+	});
+
+	test("the same unreadable bodies from a conclusive row are answered", () => {
+		for (const body of [null, { meta: { rc: "ok" } }]) expect(classify({ body }, { row: LEGACY }).outcome).toBe("answered");
+	});
+
+	test("a non-list object with no envelope keys from an inconclusive row is still an answer", () => {
 		expect(classify({ body: { name: "doc-admin" } }, { row: ADMINS }).outcome).toBe("answered");
-		expect(classify({ body: null }, { row: ADMINS }).outcome).toBe("answered");
 	});
 
 	test("only the admins.list rows of the real table are inconclusive", () => {
