@@ -37,9 +37,24 @@
  *   npm run record                      # reads ~/.config/lib-unifi/recorder.env (override: LIB_UNIFI_RECORDER_ENV=<file>)
  *   npm run record -- --site <site>     # a site other than "default"
  *
- * The env file holds BASE_URL, UNIFI_USERNAME, PASSWORD and (for the official reads) API_KEY, one `NAME=value` per line.
+ * The env file holds BASE_URL, UNIFI_USERNAME, PASSWORD, UNIFI_SPKI_PIN and (for the official reads) API_KEY, one `NAME=value` per line.
  * BASE_URL and SITE may also arrive as --base-url / --site arguments; the credentials come from the environment ONLY,
  * never argv, where they would show in `ps` (review N-B). They are used in memory only.
+ *
+ * TLS trust. The console's certificate is self-signed, so the connection is pinned to its key, not to a CA chain. UNIFI_SPKI_PIN is
+ * one pin or a comma-separated list (any spelling `createPinnedFetch` accepts); with it, every request goes through the library's
+ * pinned fetch, and a key that matches no pin exits 3 with one line naming the presented key (never the host) before any credential
+ * is sent. First run, with no pin yet:
+ *
+ *   1. `npm run record` with no UNIFI_SPKI_PIN: the recorder reads the key the console presents (a handshake only: no HTTP request,
+ *      the credentials are never looked at), prints the pin, the certificate fingerprint and the line to add, and exits 2.
+ *   2. Compare the fingerprint with the certificate the console itself shows, out of band.
+ *   3. Add `UNIFI_SPKI_PIN=sha256/...` to the env file.
+ *   4. `npm run record` again: it records.
+ *
+ * `--insecure-skip-pin` (command line only, never an environment variable) skips the check for one run: a warning is printed on
+ * every run and the connection uses a recorder-local https.Agent with certificate checks off, so the process-wide TLS settings and
+ * the global fetch are untouched. Prefer the pin.
  *
  * `record()` is exported for the tests: it takes the `fetch` to use, so the suite drives it with a mock and never
  * reaches a network.

@@ -6,8 +6,8 @@
 # reads or prints it (Node's --env-file loads it). Arguments after `npm run record --` replace the default `--site default`.
 #
 # The env file is the ONLY source of those settings: Node's --env-file does not override variables already in the environment, so
-# the recorder's variables are removed from the environment first. An exported BASE_URL, API_KEY or PASSWORD from another project
-# can then never decide where the controller login goes.
+# the recorder's variables are removed from the environment first. An exported BASE_URL, API_KEY, PASSWORD or UNIFI_SPKI_PIN from
+# another project can then never decide where the controller login goes or which key it trusts.
 
 env_file="${LIB_UNIFI_RECORDER_ENV:-$HOME/.config/lib-unifi/recorder.env}"
 
