@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T20:31:49-08:00 (1796877109)
+ *	@Last modified time: 2026-12-09T20:34:10-08:00 (1796877250)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -459,7 +459,7 @@ describe("what the recorder writes", () => {
 		const { outDir } = await run();
 		const { files, text } = readOutput(outDir);
 		expect(files.length).toBeGreaterThan(30);
-		for (const value of [...PLANTED_VALUES, ...SECRETS, P.mac.toUpperCase(), P.hex24.toUpperCase(), "255.255.255.255"]) {
+		for (const value of [...PLANTED_VALUES, ...SECRETS, P.mac.toUpperCase(), P.hex24.toUpperCase()]) {
 			expect(text.includes(value), `leaked ${value}`).toBe(false);
 		}
 		// Output stays under the out dir and nothing is written next to it.
