@@ -82,8 +82,6 @@ export class PinnedAgent extends https.Agent {
 	#connectTimeoutMs;
 	/** Sockets still handshaking inside `createConnection`, each with the function that fails its request. */
 	#pending = new Map();
-	/** Requests handed to this agent and not yet closed, so `close()` can keep their errors from going unhandled. */
-	#requests = new Set();
 	#closed = false;
 
 	/**
@@ -98,17 +96,14 @@ export class PinnedAgent extends https.Agent {
 
 	/**
 	 * Remembers the request behind a connection. `createConnection` only sees the agent's options, and it needs to know
-	 * whether the request was already destroyed (an abort before it had a socket): such a request is not told about a
-	 * later failure of its connection, because the error would reach it with nobody listening. (Slothlet removes the
-	 * listeners a composed instance added, at shutdown; an 'error' emitted after that is thrown as unhandled.)
+	 * whether the request was already destroyed (an abort before it had a socket): such a request has been answered, so a
+	 * later failure of its connection is not passed on to it.
 	 *
 	 * @param {import("node:http").ClientRequest} req
 	 * @param {object} options
 	 * @param  {...unknown} rest
 	 */
 	addRequest(req, options, ...rest) {
-		this.#requests.add(req);
-		req.once("close", () => this.#requests.delete(req));
 		return super.addRequest(req, { ...options, [REQUEST]: req }, ...rest);
 	}
 
@@ -151,7 +146,11 @@ export class PinnedAgent extends https.Agent {
 			if (request?.destroyed) return;
 			callback(err);
 		};
-		this.#pending.set(socket, fail);
+		// `close()` abandons a handshake without calling back: the fetch that owns the request settles it itself (see https-fetch.mjs).
+		this.#pending.set(socket, () => {
+			settled = true;
+			socket.destroy();
+		});
 		socket.once("error", fail);
 		socket.once("close", () => fail(new Error("the connection closed before the TLS handshake finished")));
 		socket.once("timeout", () =>
@@ -177,12 +176,15 @@ export class PinnedAgent extends https.Agent {
 		});
 	}
 
-	/** Closes the agent: destroys the sockets still handshaking (failing their requests), then the pooled and active ones. */
+	/**
+	 * Closes the agent: destroys the sockets still handshaking and then the pooled and active ones. It never calls back for a
+	 * handshake it abandons, so no 'error' event is raised on a request afterwards: `createHttpsFetch`'s `abortAll` settles the
+	 * calls first. (Slothlet removes the listeners of the emitters a composed instance used when it shuts down, so an event
+	 * emitted on a later tick would reach nobody and be thrown as unhandled.)
+	 */
 	close() {
 		this.#closed = true;
-		// Keep an error on a request that is still running from being unhandled, should its listeners already be gone.
-		for (const req of this.#requests) req.on("error", () => {});
-		for (const fail of [...this.#pending.values()]) fail(closedError());
+		for (const abandon of [...this.#pending.values()]) abandon();
 		this.#pending.clear();
 		this.destroy();
 	}

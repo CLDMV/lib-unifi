@@ -7,12 +7,13 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T21:19:52-08:00 (1796879992)
+ *	@Last modified time: 2026-12-09T22:34:23-08:00 (1796884463)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { TransportError } from "../errors.mjs";
 import { normalizeTimeout } from "../config.mjs";
 import { PinnedAgent } from "./pinned-agent.mjs";
 import { createHttpsFetch } from "./https-fetch.mjs";
@@ -38,6 +39,8 @@ export function pinnedFetchFor(digests, connectTimeoutMs) {
 	const close = () => {
 		if (closed) return;
 		closed = true;
+		// The calls first: each settles itself, so nothing depends on a Node 'error' event reaching a listener after a shutdown.
+		fetch.abortAll(new TransportError("TRANSPORT_PINNED_FETCH_CLOSED", "the pinned fetch was closed"));
 		agent.close();
 	};
 	return Object.freeze({ fetch, close });

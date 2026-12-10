@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T21:47:00-08:00 (1796881620)
+ *	@Last modified time: 2026-12-09T22:34:23-08:00 (1796884463)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -70,7 +70,25 @@ function failureFor(err) {
  * @returns {(input: string|URL, init?: object) => Promise<Response>}
  */
 export function createHttpsFetch(agent, { isClosed = () => false } = {}) {
-	return function pinnedFetch(input, init) {
+	/**
+	 * The calls that have not finished: each one can be ended from outside by `abortAll`, because nothing may depend on a Node
+	 * 'error' event reaching a listener once the instance has been shut down (slothlet removes those listeners).
+	 * @type {Set<(err: Error) => void>}
+	 */
+	const inFlight = new Set();
+
+	/**
+	 * Ends every call that is still running: a pending promise rejects with `TypeError("fetch failed")`, a body that is being read
+	 * errors with `TypeError("terminated")`, both carrying `err` as the cause, and the request and response are destroyed with no
+	 * error argument. Call it before closing the agent.
+	 * @param {Error} err
+	 */
+	function abortAll(err) {
+		for (const abort of [...inFlight]) abort(err);
+		inFlight.clear();
+	}
+
+	function pinnedFetch(input, init) {
 		return new Promise((resolve, reject) => {
 			if (isClosed()) {
 				reject(new TransportError("TRANSPORT_PINNED_FETCH_CLOSED", "the pinned fetch was closed"));
@@ -92,6 +110,7 @@ export function createHttpsFetch(agent, { isClosed = () => false } = {}) {
 			let settled = false;
 			let response = null;
 			let request = null;
+			let bodyHandle = null;
 			const settle = (action, value) => {
 				if (settled) return false;
 				settled = true;
@@ -104,7 +123,21 @@ export function createHttpsFetch(agent, { isClosed = () => false } = {}) {
 				if (settle(reject, reason)) request?.destroy(reason);
 				else response?.destroy(reason);
 			};
-			const cleanup = () => signal?.removeEventListener("abort", onAbort);
+			const abortCall = (err) => {
+				settle(reject, failed(err));
+				bodyHandle?.fail(new TypeError("terminated", { cause: err }));
+				cleanup();
+				// A request that has been sent and not answered reports "socket hang up" when its socket closes; that event would reach no
+				// listener after a shutdown. Marking the socket as errored suppresses it (Node checks this flag before emitting).
+				if (request?.socket) request.socket._hadError = true;
+				request?.destroy();
+				response?.destroy();
+			};
+			const cleanup = () => {
+				signal?.removeEventListener("abort", onAbort);
+				inFlight.delete(abortCall);
+			};
+			inFlight.add(abortCall);
 
 			// Registered before the request exists, so nothing can throw after it does.
 			signal?.addEventListener("abort", onAbort, { once: true });
@@ -127,7 +160,9 @@ export function createHttpsFetch(agent, { isClosed = () => false } = {}) {
 					return;
 				}
 				try {
-					settle(resolve, buildResponse(res, method, redirect, signal));
+					const built = buildResponse(res, method, redirect, signal);
+					bodyHandle = built.handle;
+					settle(resolve, built.response);
 				} catch (err) {
 					res.destroy();
 					settle(reject, err instanceof TypeError ? err : failed(err));
@@ -139,7 +174,9 @@ export function createHttpsFetch(agent, { isClosed = () => false } = {}) {
 			});
 			request.end(body ?? undefined);
 		});
-	};
+	}
+	pinnedFetch.abortAll = abortAll;
+	return pinnedFetch;
 }
 
 /**
@@ -202,10 +239,11 @@ function prepare(input, init) {
  * @param {string} method
  * @param {"manual"|"error"} redirect
  * @param {AbortSignal|null} signal
- * @returns {Response}
+ * @returns {{ response: Response, handle: { fail: (err: Error) => void }|null }} `handle.fail` errors the body from outside
  * @throws {TypeError} an unusable status, a redirect under `redirect: "error"`, or an encoding it cannot decode
  */
 function buildResponse(res, method, redirect, signal) {
+	let handle = null;
 	const status = res.statusCode;
 	// `Response` takes 200-599 only (a 1xx never reaches here: Node hands those to its own events).
 	if (!(status >= 200 && status <= 599)) throw failed(new RangeError(`unusable status ${status}`));
@@ -233,39 +271,59 @@ function buildResponse(res, method, redirect, signal) {
 			// pipeline() carries a destroy-with-error on `res` to the decoder, and a cancel on the decoder back to `res`.
 			source = pipeline(res, make(), () => {});
 		}
-		body = Readable.toWeb(terminatedOnError(source, signal));
+		({ stream: body, handle } = bodyStream(source, signal));
 	}
 	try {
-		return new Response(body, { status, statusText: res.statusMessage ?? "", headers });
+		return { response: new Response(body, { status, statusText: res.statusMessage ?? "", headers }), handle };
 	} catch {
 		// A reason phrase the constructor refuses is dropped.
-		return new Response(body, { status, statusText: "", headers });
+		return { response: new Response(body, { status, statusText: "", headers }), handle };
 	}
 }
 
 /**
- * Wraps a body stream so a failure of the connection reads as real fetch's `TypeError("terminated")`, with the original error
- * as its `cause`. An abort is the exception: the signal's own reason passes through, so an `AbortSignal.timeout` still reads
- * as a `TimeoutError`. Backpressure and cancel carry through to `source`.
+ * The response body: a pull-based web stream over `Readable.toWeb(source)`. A failure of the connection reads as real fetch's
+ * `TypeError("terminated")`, with the original error as its `cause`; an abort is the exception, the signal's own reason passes
+ * through, so an `AbortSignal.timeout` still reads as a `TimeoutError`. Backpressure holds (a chunk is read only when the
+ * consumer asks), and `cancel()` carries through to the source, also before anything was read. `handle.fail(err)` errors the
+ * stream from outside, through its controller.
  *
  * @param {import("node:stream").Readable} source
  * @param {AbortSignal|null} signal
- * @returns {Readable}
+ * @returns {{ stream: ReadableStream<Uint8Array>, handle: { fail: (err: Error) => void } }}
  */
-function terminatedOnError(source, signal) {
-	const out = new Readable({
-		read() {
-			source.resume();
+function bodyStream(source, signal) {
+	const reader = Readable.toWeb(source).getReader();
+	let controller = null;
+	let finished = false;
+	/** Runs a controller operation unless the stream already ended (a cancel or an error races a read that is still pending). */
+	const settleWith = (operation) => {
+		if (finished) return;
+		finished = true;
+		try {
+			operation();
+		} catch {
+			// The controller was closed or errored by someone else first: nothing is left to tell it.
+		}
+	};
+	const stream = new ReadableStream({
+		start(c) {
+			controller = c;
 		},
-		destroy(err, callback) {
-			source.destroy();
-			callback(err);
+		async pull(c) {
+			try {
+				const { done, value } = await reader.read();
+				if (finished) return;
+				if (done) settleWith(() => c.close());
+				else c.enqueue(value);
+			} catch (err) {
+				settleWith(() => c.error(signal && err === signal.reason ? err : new TypeError("terminated", { cause: err })));
+			}
+		},
+		cancel(reason) {
+			finished = true;
+			return reader.cancel(reason);
 		}
 	});
-	source.on("data", (chunk) => {
-		if (!out.push(chunk)) source.pause();
-	});
-	source.on("end", () => out.push(null));
-	source.on("error", (err) => out.destroy(signal && err === signal.reason ? err : new TypeError("terminated", { cause: err })));
-	return out;
+	return { stream, handle: { fail: (err) => settleWith(() => controller.error(err)) } };
 }
