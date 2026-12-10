@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T00:31:00-08:00 (1796891460)
+ *	@Last modified time: 2026-12-10T10:59:47-08:00 (1796929187)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -31,7 +31,7 @@ import { enrichReport } from "../lib/enrich/index.mjs";
  *   //   clients: "official" | "legacy" | "none",
  *   //   fixedIp: "legacy" | "none",
  *   //   ip: { device: "official" | "legacy" | "none", client: "official" | "legacy" | "none" }, // which API carries the address writes
- *   //   dns: { records: "official" | "legacy" | "none", forward: "official" | "legacy" | "none" },
+ *   //   dns: { records: "official" | "legacy" | "none", forward: "official" | "legacy" | "none", family: "static-dns:v2" | "static-dns:rest" | null }, // family: the legacy static-DNS collection that answered the probe
  *   //   version: "10.2.105" | null, applicationVersion: string | null,
  *   //   updateAvailable: boolean | null, site: <official site uuid> | null,
  *   //   endpointVersion: "unifi_os_v2" | "unifi_os_v1" | "legacy" | null, // DEPRECATED, see below

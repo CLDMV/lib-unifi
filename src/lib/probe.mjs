@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T00:31:06-08:00 (1796891466)
+ *	@Last modified time: 2026-12-10T10:59:55-08:00 (1796929195)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,6 +20,9 @@ import { OFFICIAL_BASE_PATH } from "./config.mjs";
 import { transports } from "./crud.mjs";
 import { officialInfo, resolveOfficialSiteId } from "./transport/official.mjs";
 import { findTlsPinError } from "./errors.mjs";
+import { ROWS } from "./rows/table.mjs";
+import { orderRows } from "./select.mjs";
+import { classify, envelopeError } from "./classify.mjs";
 
 /**
  * @fileoverview The capability probe — the port of unifi-cli's endpoint-type
@@ -40,8 +43,9 @@ import { findTlsPinError } from "./errors.mjs";
  *    and `/proxy/protect/api`. `rest/networkconf` and `stat/sta` prove the
  *    networks/clients reads, `rest/user/{id}` the fixed-IP write. Static DNS
  *    records live on `v2/api/site/{site}/static-dns` (UniFi OS) or
- *    `api/s/{site}/rest/static-dns` (older) — a reachable static-dns
- *    collection classifies `dns.records: "legacy"`, and classifies
+ *    `api/s/{site}/rest/static-dns` (older). Each ready family is tried
+ *    in the walk's order and the first to answer is named in `dns.family`; a reachable static-dns collection classifies
+ *    `dns.records: "legacy"`, and classifies
  *    `dns.forward: "legacy"` only when the Network application version is
  *    known to carry Forward Domain (>= 9), else `"none"`.
  * 3. **None**: neither surface answered, or no credentials were given.
@@ -87,6 +91,41 @@ async function legacyProbe(leafName, siteKey) {
 }
 
 /**
+ * The legacy static-DNS check: tries each ready legacy `dns.records.list` row in the order the walk would (`select.mjs`, for the
+ * controller block built so far), sends it by row id, and stops at the first row that answers. A refusal (the classifier's word, the one
+ * the walk uses) moves to the next row; a terminal error (401, 403, 5xx, a network or TLS failure) stops the check with no family, as a
+ * lone row's failure always did. An over-limit body means the route answered. This reads outside the walk (no cache, no walk log, no
+ * report entry), so the probe stays off it (#29 Q4); it sends at most one extra GET per refused row, at probe time only.
+ * @param {string} siteKey
+ * @param {import("./select.mjs").Controller} controller the `controller` block from what the probe has read so far
+ * @returns {Promise<string|null>} the family of the row that answered (`static-dns:v2`, `static-dns:rest`), or null when none did
+ */
+async function legacyStaticDns(siteKey, controller) {
+	const rows = ROWS.filter((row) => row.op === "dns.records.list");
+	const { walk } = orderRows(rows, controller, { lanes: { official: false, legacy: true }, confine: { lane: "legacy" } });
+	for (const row of walk) {
+		let body;
+		let error = null;
+		try {
+			body = await transports().call("dns.records.list", { table: "legacy", siteKey, relogin: false, row: row.id });
+		} catch (err) {
+			// A pin mismatch fails the probe: it is not "this capability is absent".
+			const pinFailure = findTlsPinError(err);
+			if (pinFailure) throw pinFailure;
+			// An over-limit body means the route answered: the capability exists and the leaf reports the real error.
+			if (err?.code === "TRANSPORT_BODY_TOO_LARGE") return row.family;
+			error = err;
+		}
+		if (error === null) error = envelopeError(body, row);
+		const outcome = (error === null ? classify({ body }, { row }) : classify({ error }, { row })).outcome;
+		if (outcome === "terminal") return null;
+		// A 2xx with no body says nothing about the family: not an answer, and not a refusal worth stopping on.
+		if (outcome === "answered" && body !== null && body !== undefined) return row.family;
+	}
+	return null;
+}
+
+/**
  * True when an official list route answered 2xx (one row page, through the
  * closure — the site id is the closure's own resolved one).
  */
@@ -118,10 +157,11 @@ async function legacyCheck(route, siteKey) {
  * detection chain: sysinfo -> sites -> protect bootstrap -> legacy fallback),
  * and classify the legacy capabilities.
  * @param {string} siteKey
+ * @param {object|null} official what the official half read for the `controller` block (its `info`), when it ran
  * @returns {Promise<{ legacy: object, version: string|null, updateAvailable: boolean|null, endpointVersion: string }|null>}
  *   null when the login fails.
  */
-async function probeLegacy(siteKey) {
+async function probeLegacy(siteKey, official = null) {
 	const entry = transports();
 	let loginType;
 	try {
@@ -190,7 +230,12 @@ async function probeLegacy(siteKey) {
 	if (detectedType !== "unknown") await entry.call("session.setMeta", { table: "legacy", siteKey, patch: { deviceType: detectedType } });
 
 	// --- legacy capability reads ---
-	const staticDnsReachable = await legacyProbe("dns.records.list", siteKey);
+	// The static-DNS collection is tried family by family in the walk's order for the controller read so far.
+	const staticDnsFamily = await legacyStaticDns(
+		siteKey,
+		buildController({ loginType, sysinfo: sysinfo?.data ?? null, hostKind: detectedType, official })
+	);
+	const staticDnsReachable = staticDnsFamily !== null;
 	return {
 		endpointVersion,
 		version,
@@ -204,6 +249,8 @@ async function probeLegacy(siteKey) {
 			// session works; it cannot be probed read-only.
 			fixedIp: true,
 			dns: {
+				// The family that answered (`static-dns:v2` or `static-dns:rest`), or null.
+				family: staticDnsFamily,
 				records: staticDnsReachable,
 				// Forward Domain needs a 9.x Network application (plan §1); when the
 				// version is unreadable the probe refuses to claim it.
@@ -240,7 +287,8 @@ export async function runProbe(options = {}) {
 		clients: "none",
 		devices: "none",
 		fixedIp: "none",
-		dns: { records: "none", forward: "none" },
+		// `family` names the legacy static-DNS collection that answered (`static-dns:v2`, `static-dns:rest`); null when the verdict is not legacy.
+		dns: { records: "none", forward: "none", family: null },
 		version: null,
 		applicationVersion: null,
 		updateAvailable: null,
@@ -305,7 +353,7 @@ export async function runProbe(options = {}) {
 		// The legacy probe logs in; clear any half-written session state first so
 		// the login result is the only thing in the session.
 		await transports().call("session.clearAll", { table: "legacy" });
-		const probed = await probeLegacy(siteKey);
+		const probed = await probeLegacy(siteKey, controllerInputs.official);
 		if (probed?.authError) {
 			result.authError = probed.authError;
 		}
@@ -315,7 +363,10 @@ export async function runProbe(options = {}) {
 			if (result.networks === "none" && probed.legacy.networks) result.networks = "legacy";
 			if (result.clients === "none" && probed.legacy.clients) result.clients = "legacy";
 			if (result.fixedIp === "none" && probed.legacy.fixedIp) result.fixedIp = "legacy";
-			if (result.dns.records === "none" && probed.legacy.dns.records) result.dns.records = "legacy";
+			if (result.dns.records === "none" && probed.legacy.dns.records) {
+				result.dns.records = "legacy";
+				result.dns.family = probed.legacy.dns.family;
+			}
 			if (result.dns.forward === "none" && probed.legacy.dns.forward) result.dns.forward = "legacy";
 			if (result.version === null && probed.version) result.version = probed.version;
 			if (result.updateAvailable === null && probed.updateAvailable !== null) result.updateAvailable = probed.updateAvailable;
