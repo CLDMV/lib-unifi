@@ -1,0 +1,17 @@
+{
+	"_source": "GET api/s/{site}/stat/sysinfo response for a Network 10.x application on a UniFi OS console, with the console-only keys. Hand-written; every value is a documentation example, not a capture.",
+	"meta": { "rc": "ok" },
+	"data": [
+		{
+			"version": "10.0.162",
+			"build": "atag_10.0.162_00000",
+			"update_available": false,
+			"hostname": "udm",
+			"name": "udm",
+			"ubnt_device_type": "EXAMPLE-CONSOLE",
+			"udm_version": "5.0.0.0000000",
+			"console_display_version": "5.0.0",
+			"timezone": "Etc/UTC"
+		}
+	]
+}
