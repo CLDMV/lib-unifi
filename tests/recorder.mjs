@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T20:47:41-08:00 (1796878061)
+ *	@Last modified time: 2026-12-09T20:51:02-08:00 (1796878262)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -23,6 +23,9 @@
  * a gitignored scratch directory. Nothing recorded is ever committed: the committed fixtures stay hand-written; the
  * recorded output exists so the maintainer can eyeball real response shapes (field presence, envelope variants) against
  * the hand-written ones. `index.json` in the same directory lists every read with `recorded` or `failed` (and why).
+ *
+ * The two lanes authenticate separately (a console answers a request carrying both the session and the API key with a 401): legacy
+ * reads send only the cookie and CSRF token, official reads only X-API-KEY, and without an API_KEY the official reads are skipped.
  *
  * The recorder sends GETs and the one login POST (`/api/auth/login`), and nothing else. It never writes to the controller;
  * it does not send the `cmd/sitemgr` get-admins command, which is a POST. Every read is a fixed path from the table in
