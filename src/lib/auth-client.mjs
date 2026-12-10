@@ -295,9 +295,9 @@ function cookieHeader(cookies) {
 		.join("; ");
 }
 
-/** The most a legacy data answer may hold: well above the largest real list a controller sends, far below what could exhaust memory. */
-const MAX_BODY_BYTES = 16 * 1024 * 1024;
-/** The most a host detection answer may hold: the answers read are a few bytes ("Cannot GET /api"). */
+/** The most a data answer may hold (legacy and official): above the largest real list a controller sends (a device row runs to tens of KB), far below what could exhaust memory. Not configurable. */
+const MAX_BODY_BYTES = 64 * 1024 * 1024;
+/** The most of a host detection answer that is read: the marker ("Cannot GET /api") is a few bytes; the rest is dropped. */
 const MAX_DETECT_BODY_BYTES = 65536;
 
 /**
@@ -319,20 +319,24 @@ function dropBody(res) {
  * such a fetch buffers. The request's own timeout bounds how long the read can take.
  * @param {Response} res
  * @param {number} limit bytes
+ * @param {{ truncate?: boolean }} [options] `truncate`: past the limit, cancel the rest and return what was read instead of failing
  * @returns {Promise<string>}
  * @throws {TransportError} TRANSPORT_BODY_TOO_LARGE
  */
-async function readBodyText(res, limit) {
+async function readBodyText(res, limit, { truncate = false } = {}) {
 	const tooLarge = () => new TransportError("TRANSPORT_BODY_TOO_LARGE", `response body is over ${limit} bytes`);
 	const declared = Number(res.headers?.get?.("content-length"));
-	if (Number.isFinite(declared) && declared > limit) {
+	if (!truncate && Number.isFinite(declared) && declared > limit) {
 		dropBody(res);
 		throw tooLarge();
 	}
 	const body = res.body;
 	if (!body || typeof body.getReader !== "function") {
 		const text = typeof res.text === "function" ? String((await res.text()) ?? "") : "";
-		if (Buffer.byteLength(text) > limit) throw tooLarge();
+		if (Buffer.byteLength(text) > limit) {
+			if (truncate) return text.slice(0, limit);
+			throw tooLarge();
+		}
 		return text;
 	}
 	const reader = body.getReader();
@@ -342,11 +346,14 @@ async function readBodyText(res, limit) {
 	for (;;) {
 		const { done, value } = await reader.read();
 		if (done) break;
-		size += value.byteLength;
-		if (size > limit) {
+		const room = limit - size;
+		if (value.byteLength > room) {
+			text += decoder.decode(value.subarray(0, room));
 			reader.cancel().catch(() => {});
+			if (truncate) return text;
 			throw tooLarge();
 		}
+		size += value.byteLength;
 		text += decoder.decode(value, { stream: true });
 	}
 	return text + decoder.decode();
@@ -842,8 +849,8 @@ export function createLegacyAuth(auth) {
 					dropBody(res);
 					return kind;
 				}
-				// Over the limit the read fails and, like any failure here, only means "not this device type".
-				const text = await readBodyText(res, MAX_DETECT_BODY_BYTES);
+				// Read up to the limit and scan that; the rest is dropped.
+				const text = await readBodyText(res, MAX_DETECT_BODY_BYTES, { truncate: true });
 				if (text.includes("Cannot GET /api")) return kind;
 			} catch (err) {
 				// A pin mismatch ends the detection; any other failure only means "not this device type".
@@ -1079,7 +1086,7 @@ export function createOfficialTransport(transport) {
 		// shutdown stops here — no page walk, site-id walk or retry continues
 		// on it (the same boundary the legacy send has had since r7).
 		if (closed) throw shutdownRefusal();
-		const text = await res.text();
+		const text = await readBodyText(res, MAX_BODY_BYTES);
 		if (!res.ok) {
 			const parsed = parseOfficialError(text);
 			throw tagRoute(
