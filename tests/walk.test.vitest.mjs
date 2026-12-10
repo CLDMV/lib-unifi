@@ -321,10 +321,10 @@ describe("the per-instance row cache", () => {
 		expect(rowCache.get("default", "x.list", "e2").rowId).toBe(OFF.id);
 	});
 
-	test("a different controller (the connection token changes) invalidates; a re-login does not", async () => {
+	test("a different controller invalidates, through the real token", async () => {
 		const before = epochToken();
 		await walk("x.list", baseOptions(fakeSend({ [OFF.id]: refused(OFF), [LEG_A.id]: { data: [1] } }), { epoch: before }));
-		// The token carries nothing of a login, so the same token after a re-login still trusts the row.
+		// The same token still trusts the row.
 		expect(await walk("x.list", baseOptions(fakeSend({ [LEG_A.id]: { data: [1] } }), { epoch: epochToken() }))).toMatchObject({
 			row: { reason: "cached" }
 		});
@@ -1026,7 +1026,7 @@ describe("skipped and epoch details", () => {
 		]);
 	});
 
-	test("without an epoch option the walk reads the instance epoch itself, so a refresh invalidates the cache", async () => {
+	test("without an epoch option the walk reads the instance epoch itself, so a bumped epoch invalidates the cache", async () => {
 		const rest = baseOptions(fakeSend({ [OFF.id]: refused(OFF), [LEG_A.id]: { data: [1] } }));
 		delete rest.epoch;
 		await walk("x.list", rest);
