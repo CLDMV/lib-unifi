@@ -200,6 +200,11 @@ describe("onlineOf", () => {
 		expect(onlineOf(row, 1_000 * 1000 + 600_000)).toBe(false);
 	});
 
+	test("a last_seen that is not a finite number is absent, not offline", () => {
+		expect(onlineOf({ last_seen: NaN }, NOW)).toBeUndefined();
+		expect(onlineOf({ last_seen: Infinity }, NOW)).toBeUndefined();
+	});
+
 	test("no state and no numeric last_seen is undefined", () => {
 		expect(onlineOf({}, NOW)).toBeUndefined();
 		expect(onlineOf({ last_seen: "2026-01-01" }, NOW)).toBeUndefined();
