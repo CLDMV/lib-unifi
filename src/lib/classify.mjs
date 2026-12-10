@@ -28,8 +28,8 @@
  * Only an error that carries `route === row.id` counts as a refusal: the closure tags the errors of the row's own request, so a
  * configuration error that happens to be 404-shaped (the official site lookup, say) is terminal.
  *
- * `writeState` is `not-applied` when nothing was changed, `unknown` after a 5xx, a redirect, a timeout or a transport or TLS failure (the
- * controller may have applied the write), and null for an answer. It is only meaningful for writes.
+ * `writeState` is `not-applied` when nothing was changed (a shutdown refusal before the request was dispatched included), `unknown` after a 5xx, a redirect, a timeout, a transport or TLS failure or a
+ * shutdown that landed after the dispatch (the controller may have applied the write), and null for an answer. It is only meaningful for writes.
  *
  * A later page of a paged official read tags its error with `page`, 1-based (stage 6 must tag pages 1-based), and must NOT tag it with
  * `route`: a failure past the first page is terminal, because the route clearly exists, and an error with no `route` is terminal already.
@@ -146,8 +146,12 @@ function classifyError(error, row) {
 	if (pin) return result("terminal", "not-applied", null, null, pin.code);
 	const name = error?.name;
 	const errorCode = error?.code;
-	if (name === "TransportError")
-		return result("terminal", errorCode === "TRANSPORT_NOT_REGISTERED" ? "not-applied" : "unknown", null, null, errorCode);
+	if (name === "TransportError") {
+		// A shutdown refusal before the request was dispatched wrote nothing. One raised after the dispatch (`dispatched: true`, set by
+		// the closure) may have followed a write that landed, so it is unknown like any other transport failure.
+		const refusedBeforeSend = errorCode === "TRANSPORT_NOT_REGISTERED" && error.dispatched !== true;
+		return result("terminal", refusedBeforeSend ? "not-applied" : "unknown", null, null, errorCode);
+	}
 	if (name === "ValidationError" || name === "AuthError" || name === "CapabilityError")
 		return result("terminal", "not-applied", null, null, errorCode);
 	if (name === "ApiError") {
