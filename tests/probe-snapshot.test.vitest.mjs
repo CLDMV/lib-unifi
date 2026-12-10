@@ -21,6 +21,7 @@
 
 import { describe, expect, test } from "vitest";
 import { createUnifi } from "@cldmv/lib-unifi";
+import { transportsFor } from "../src/lib/registry.mjs";
 import { legacyRoutes, officialRoutes, mockFetch, CONTROLLER } from "./helpers/routes.mjs";
 
 const LEGACY_CREDS = { username: "digby", password: "doc-password" };
@@ -64,5 +65,21 @@ describe("the probe takes its inputs from a snapshot captured at compose time", 
 		expect(report.officialError).toBe(null);
 		expect(urlsOf(fetch).filter((url) => url.includes("/integration/"))).toEqual([]);
 		await unifi.slothlet.shutdown();
+	});
+});
+
+describe("the probe.inputs answer", () => {
+	test("holds the non-secret snapshot only, and is refused after shutdown", async () => {
+		const fetch = mockFetch([...officialRoutes(), ...legacyRoutes()]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: { apiKey: "doc-api-key", legacy: LEGACY_CREDS } });
+		const ctx = await unifi.slothlet.context.get();
+		const entry = transportsFor(ctx.unifi.handle);
+		const inputs = await entry.call("probe.inputs");
+		expect(Object.keys(inputs).sort()).toEqual(["hasApiKey", "hasLegacy", "officialBase", "site", "tls"]);
+		expect(inputs).toMatchObject({ site: "default", hasApiKey: true, hasLegacy: true, tls: { spkiPins: null, pinned: false } });
+		const text = JSON.stringify(inputs);
+		for (const secret of ["doc-api-key", "doc-password", "digby", "Cookie", "password", "apiKey"]) expect(text).not.toContain(secret);
+		await unifi.slothlet.shutdown();
+		await expect(entry.call("probe.inputs")).rejects.toMatchObject({ code: "TRANSPORT_NOT_REGISTERED" });
 	});
 });

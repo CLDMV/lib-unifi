@@ -67,4 +67,34 @@ describe("canonical IPv4 on the wire", () => {
 		expect(JSON.parse(post.body).ipAddress).toBe("198.51.100.53");
 		await unifi.slothlet.shutdown();
 	});
+
+	test("dns.forward.set sends an IPv6 target as given", async () => {
+		const fetch = mockFetch(officialRoutes());
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: { apiKey: "doc-api-key" } });
+		const plan = await unifi.dns.forward.set({ domain: "host.example.net", target: " 2001:db8::53 " }, { dryRun: true });
+		expect(plan.request.body.ipAddress).toBe("2001:db8::53");
+		await unifi.slothlet.shutdown();
+	});
+
+	test("networks.update on the legacy lane sends canonical DNS servers", async () => {
+		const fetch = mockFetch(legacyRoutes());
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
+		const plan = await unifi.networks.update(
+			"11111111222243338444555555555555",
+			{ dns: [" 192.0.2.066 ", "192.0.2.007"] },
+			{ dryRun: true }
+		);
+		expect(plan.capability).toBe("legacy");
+		expect(plan.request.body).toMatchObject({ dhcpd_dns_1: "192.0.2.66", dhcpd_dns_2: "192.0.2.7" });
+		await unifi.slothlet.shutdown();
+	});
+
+	test("dns.forward.set on the legacy lane sends the canonical target", async () => {
+		const fetch = mockFetch(legacyRoutes());
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
+		const plan = await unifi.dns.forward.set({ domain: "host.example.net", target: " 198.51.100.053 " }, { dryRun: true });
+		expect(plan.capability).toBe("legacy");
+		expect(plan.request.body.value).toBe("198.51.100.53");
+		await unifi.slothlet.shutdown();
+	});
 });
