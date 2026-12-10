@@ -13,7 +13,7 @@
  *
  */
 
-import { officialOnly, walkWrite } from "../../../lib/crud.mjs";
+import { officialIdGuard, officialOnly, walkWrite } from "../../../lib/crud.mjs";
 import { ValidationError } from "../../../lib/errors.mjs";
 
 /**
@@ -32,6 +32,7 @@ export default async function run(id, options = {}) {
 	if (typeof id !== "string" || id.trim() === "") {
 		throw new ValidationError("VALIDATION_ID_REQUIRED", "the resource id is required");
 	}
+	officialIdGuard(id);
 	// dryRun is snapshotted once (review S-2): a getter that flips between reads cannot answer dry to the gate and real to the send.
 	const dryRun = options?.dryRun === true;
 	// Official-only: the table's static-DNS delete rows are not reached, and a refused delete is never repeated against them.

@@ -13,7 +13,7 @@
  *
  */
 
-import { officialOnly, walkWrite } from "../../../lib/crud.mjs";
+import { officialIdGuard, officialOnly, walkWrite } from "../../../lib/crud.mjs";
 import { ValidationError } from "../../../lib/errors.mjs";
 
 /**
@@ -35,6 +35,7 @@ export default async function run(id, body, options = {}) {
 	if (typeof id !== "string" || id.trim() === "") {
 		throw new ValidationError("VALIDATION_ID_REQUIRED", "the resource id is required");
 	}
+	officialIdGuard(id);
 	// dryRun is snapshotted once (review S-2): a getter that flips between reads cannot answer dry to the gate and real to the send.
 	const dryRun = options?.dryRun === true;
 	// Official-only: the walk is confined to the official lane, so a refused update is never repeated against a static-DNS collection.

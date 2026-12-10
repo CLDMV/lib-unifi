@@ -393,6 +393,16 @@ export async function laneForId(listOp, probed, id, options = {}) {
 }
 
 /**
+ * The shape guard for an id bound for an official-only id route (no lane choice to make): an ObjectId-format id is refused with
+ * `VALIDATION_ID_LANE` before any request.
+ * @param {string} id
+ * @throws {ValidationError} VALIDATION_ID_LANE
+ */
+export function officialIdGuard(id) {
+	if (OBJECT_ID.test(String(id).trim())) throw idLaneError("legacy", "official");
+}
+
+/**
  * The refusal of an id that is in one lane's format when the call is bound for the other lane. It names the id's format and the route, not
  * the surface (the surface may be fine), and nothing is sent.
  * @param {"official"|"legacy"} format the lane whose format the id has

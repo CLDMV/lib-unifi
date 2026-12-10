@@ -56,6 +56,7 @@ export const MIGRATED = Object.freeze(
 		"dns.records.create",
 		"dns.records.update",
 		"dns.records.delete",
+		"dns.forward.list",
 		"dns.forward.create",
 		"dns.forward.update"
 	])

@@ -61,14 +61,15 @@ export async function capabilities(options = {}) {
 		"networks.get": ["networks.list", report.networks, false],
 		"networks.update": ["networks.list", report.networks, false],
 		"clients.get": ["clients.list", report.clients, session],
-		"devices.get": ["devices.list", report.devices, session],
-		// The forward writes stay in the lane of the record read their ids come from.
-		"dns.forward.create": ["dns.records.list", report.dns?.forward, false],
-		"dns.forward.update": ["dns.records.list", report.dns?.forward, false]
+		"devices.get": ["devices.list", report.devices, session]
 	};
 	const confined = {};
 	for (const [op, [listOp, verdict, legacySession]] of Object.entries(idOps)) {
 		confined[op] = { lane: (await laneOf(listOp, verdict, { legacySession })) ?? "none" };
+	}
+	// The forward writes take their lane from the probe verdict alone, so the plan does too.
+	for (const op of ["dns.forward.create", "dns.forward.update"]) {
+		confined[op] = { lane: report.dns?.forward === "official" || report.dns?.forward === "legacy" ? report.dns.forward : "none" };
 	}
 	const operations = await buildOperations(report, {
 		siteKey: context.unifi.site,
