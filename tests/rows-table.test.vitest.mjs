@@ -101,7 +101,8 @@ describe("row table: shape", () => {
 			expect(row.network === null || (typeof row.network === "object" && "min" in row.network && "max" in row.network), where).toBe(true);
 			expect(row.os === null || (typeof row.os === "object" && "min" in row.os && "max" in row.os), where).toBe(true);
 			// A path may be absent only while the row is not ready (it holds a gap) or when the row is derived (it sends no request of its own).
-			if (row.path === null) expect(!row.ready || row.sources.some((s) => s.startsWith("derived")), where).toBe(true);
+			expect(typeof row.derived, where).toBe("boolean");
+			if (row.path === null) expect(!row.ready || row.derived, where).toBe(true);
 			else expect(typeof row.path, where).toBe("string");
 		}
 	});
@@ -211,6 +212,29 @@ describe("row table: provenance", () => {
 		for (const row of ROWS) {
 			if (NON_LEAF.test(row.op)) continue;
 			expect(row.op, row.id).toMatch(/^[a-z]+(\.[a-z]+)*$/);
+		}
+	});
+});
+
+describe("row table: derived and protect rows", () => {
+	test("a derived row sends no request of its own: no path, a read kind, and a confidence that is not doc", () => {
+		const derived = ROWS.filter((r) => r.derived);
+		expect(derived.map((r) => r.id)).toEqual(["admins.get@legacy:from-list"]);
+		for (const row of derived) {
+			expect(row.path, row.id).toBe(null);
+			expect(row.kind, row.id).toBe("read");
+			expect(row.confidence, row.id).not.toBe("doc");
+		}
+		for (const row of ROWS.filter((r) => !r.derived)) expect(row.path === null && row.ready, row.id).toBe(false);
+	});
+
+	test("protect rows: a PATCH is an update, and each says Protect is served under /proxy/protect/, not the session prefix", () => {
+		const protect = ROWS.filter((r) => r.op.startsWith("protect."));
+		expect(protect).toHaveLength(7);
+		expect(ROWS_BY_ID["protect.camera.patch@legacy:cameras-id"].kind).toBe("update");
+		for (const row of protect) {
+			expect(row.ready, row.id).toBe(false);
+			expect(row.blockedBy, row.id).toMatch(/\/proxy\/protect\//);
 		}
 	});
 });

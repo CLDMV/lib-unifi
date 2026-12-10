@@ -104,11 +104,23 @@ describe("the endpoint table is a view generated from the rows", () => {
 		expect(ENDPOINT_VERSIONS).toEqual(SNAPSHOT_VERSIONS);
 	});
 
-	test("type and bucket order match the snapshot, so resolveEndpoint falls back in the same order", () => {
+	test("type, bucket and key order match the snapshot, so JSON.stringify and resolveEndpoint behave as they did", () => {
 		expect(Object.keys(endpoints)).toEqual(Object.keys(SNAPSHOT_ENDPOINTS));
 		for (const type of Object.keys(SNAPSHOT_ENDPOINTS)) {
 			expect(Object.keys(endpoints[type])).toEqual(Object.keys(SNAPSHOT_ENDPOINTS[type]));
+			for (const bucket of Object.keys(SNAPSHOT_ENDPOINTS[type])) {
+				expect(Object.keys(endpoints[type][bucket]), `${type}/${bucket}`).toEqual(Object.keys(SNAPSHOT_ENDPOINTS[type][bucket]));
+			}
 		}
+		expect(JSON.stringify(endpoints)).toBe(JSON.stringify(SNAPSHOT_ENDPOINTS));
+		expect(JSON.stringify(deriveCompat(ROWS).endpoints)).toBe(JSON.stringify(SNAPSHOT_ENDPOINTS));
+	});
+
+	test("a compat key that is not in the bucket's key list throws instead of being added in table order", () => {
+		const stray = { ...ROWS[0], compat: [{ type: "network", bucket: "legacy", key: "not_a_key" }] };
+		expect(() => deriveCompat([stray])).toThrow(/not_a_key/);
+		const badBucket = { ...ROWS[0], compat: [{ type: "network", bucket: "no_bucket", key: "radius_list" }] };
+		expect(() => deriveCompat([badBucket])).toThrow(/no_bucket/);
 	});
 
 	test("every snapshot key maps to a row, and a key shared by two buckets is one row with two compat entries", () => {

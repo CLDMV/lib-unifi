@@ -51,6 +51,18 @@ describe("version parsing and comparison", () => {
 		expect(parseFloat("7.10") < parseFloat("7.4")).toBe(true);
 	});
 
+	test("a pre-release suffix sorts just below the release it precedes", () => {
+		expect(compareVersions("7.4.0-rc1", "7.4.0")).toBeLessThan(0);
+		expect(compareVersions("7.4.0-rc1", "7.4")).toBeLessThan(0);
+		expect(compareVersions("7.4.0", "7.4.0-rc1")).toBeGreaterThan(0);
+		expect(compareVersions("7.4.0-rc1", "7.3.99")).toBeGreaterThan(0);
+		expect(compareVersions("7.4.0-rc1", "7.4.0-rc2")).toBe(0);
+		expect(inRange("7.4.0-rc1", { min: "7.4", max: null })).toBe(false);
+		expect(inRange("7.4.0", { min: "7.4", max: null })).toBe(true);
+		expect(inRange("7.4.0-rc1", { min: null, max: "7.4" })).toBe(true);
+		expect(inRange("7.4.0-rc1", { min: "7.3", max: "7.4" })).toBe(true);
+	});
+
 	test("missing segments are zero", () => {
 		expect(compareVersions("7.4", "7.4.0")).toBe(0);
 		expect(compareVersions("10", "9.99.99")).toBeGreaterThan(0);
@@ -161,12 +173,45 @@ describe("orderRows", () => {
 		expect(orderRows([narrow, wide], ctl({ network: { version: "8.5" } })).first.id).toBe("narrow");
 	});
 
-	test("tie-break: equally specific covering rows go by table order", () => {
-		const first = row("first", { network: { min: "7.0", max: null } });
-		const second = row("second", { network: { min: "7.2", max: null } });
-		// Both one-bounded on the same side; neither nests the other the way a two-bounded pair does, so table order decides.
-		expect(orderRows([first, second], ctl({ network: { version: "8.0" } })).first.id).toBe("first");
-		expect(orderRows([second, first], ctl({ network: { version: "8.0" } })).first.id).toBe("second");
+	test("a min-only range nested in another min-only range wins, in either table order", () => {
+		const wide = row("wide", { network: { min: "7.0", max: null } });
+		const narrow = row("narrow", { network: { min: "7.2", max: null } });
+		expect(orderRows([wide, narrow], ctl({ network: { version: "8.0" } })).first.id).toBe("narrow");
+		expect(orderRows([narrow, wide], ctl({ network: { version: "8.0" } })).first.id).toBe("narrow");
+	});
+
+	test("a max-only range nested in another max-only range wins, in either table order", () => {
+		const wide = row("wide", { network: { min: null, max: "9.0" } });
+		const narrow = row("narrow", { network: { min: null, max: "8.0" } });
+		expect(orderRows([wide, narrow], ctl({ network: { version: "7.0" } })).first.id).toBe("narrow");
+		expect(orderRows([narrow, wide], ctl({ network: { version: "7.0" } })).first.id).toBe("narrow");
+	});
+
+	test("a null min is minus infinity and a null max is plus infinity: a bounded range nests inside a half-bounded one", () => {
+		const half = row("half", { network: { min: "7.0", max: null } });
+		const full = row("full", { network: { min: "7.2", max: "9.0" } });
+		expect(orderRows([half, full], ctl({ network: { version: "8.0" } })).first.id).toBe("full");
+		const halfMax = row("halfMax", { network: { min: null, max: "9.0" } });
+		expect(orderRows([halfMax, full], ctl({ network: { version: "8.0" } })).first.id).toBe("full");
+	});
+
+	test("ranges that do not nest fall back to more bounds, then to table order", () => {
+		// (7.0, 8.5) and (>=8.0) overlap at 8.2 but neither lies inside the other: two bounds beat one.
+		const two = row("two", { network: { min: "7.0", max: "8.5" } });
+		const one = row("one", { network: { min: "8.0", max: null } });
+		expect(orderRows([one, two], ctl({ network: { version: "8.2" } })).first.id).toBe("two");
+		// A min-only and a max-only range have one bound each and nest in neither direction: table order decides.
+		const lo = row("lo", { network: { min: "7.0", max: null } });
+		const hi = row("hi", { network: { min: null, max: "9.0" } });
+		expect(orderRows([lo, hi], ctl({ network: { version: "8.0" } })).first.id).toBe("lo");
+		expect(orderRows([hi, lo], ctl({ network: { version: "8.0" } })).first.id).toBe("hi");
+	});
+
+	test("tie-break: identical ranges go by table order", () => {
+		const a = row("a", { network: { min: "7.0", max: null } });
+		const b = row("b", { network: { min: "7.0", max: null } });
+		expect(orderRows([a, b], ctl({ network: { version: "8.0" } })).first.id).toBe("a");
+		expect(orderRows([b, a], ctl({ network: { version: "8.0" } })).first.id).toBe("b");
 		const x = row("x");
 		const y = row("y");
 		expect(orderRows([x, y], ctl()).first.id).toBe("x");
@@ -250,7 +295,7 @@ describe("orderRows", () => {
 		expect(t).toEqual(copy);
 	});
 
-	test("the design example: an admins-style pair, v2 ranged >=7.4 <10.0 beats an any-version row on 9.3, and loses to it on 10.0", () => {
+	test("a two-bounded row (7.4 up to 10.0) beats an any-version row inside its range and loses to it at the exclusive max", () => {
 		const v2 = row("v2", { network: { min: "7.4", max: "10.0" }, surface: "unifi-os" });
 		const stat = row("stat");
 		expect(orderRows([v2, stat], ctl({ network: { version: "9.3" } })).first.id).toBe("v2");
@@ -261,12 +306,24 @@ describe("orderRows", () => {
 });
 
 describe("selection over the real table", () => {
-	test("admins.list on Network 9.3 / UniFi OS starts at the v2 row; with no version it starts at the newest row (table order)", () => {
+	test("admins.list on Network 9.3 / UniFi OS starts at the v2 row; with no version the any-version rows cover, so table order picks stat-admin", () => {
 		const known = orderRows(rowsForOp("admins.list"), ctl({ network: { version: "9.3" } }));
 		expect(known.first.id).toBe("admins.list@legacy:v2-user");
 		const unknown = orderRows(rowsForOp("admins.list"), ctl());
 		expect(unknown.first.id).toBe("admins.list@legacy:stat-admin");
 		expect(unknown.skipped.map((s) => s.id)).toEqual(["admins.list@legacy:console-users"]);
+	});
+
+	test("admins.list on 10.x / UniFi OS still starts at v2-user (ranges are never narrowed from a refusal), then walks stat-admin, sitemgr, rest-admin", () => {
+		const r = orderRows(rowsForOp("admins.list"), ctl({ network: { version: "10.0.162" } }));
+		expect(r.first.id).toBe("admins.list@legacy:v2-user");
+		expect(r.reason).toBe("range-match");
+		expect(ids(r.walk)).toEqual([
+			"admins.list@legacy:v2-user",
+			"admins.list@legacy:stat-admin",
+			"admins.list@legacy:cmd-sitemgr",
+			"admins.list@legacy:rest-admin"
+		]);
 	});
 
 	test("radius.users.list picks the row by surface and the 7.4 floor", () => {
