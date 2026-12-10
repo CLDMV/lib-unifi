@@ -211,6 +211,15 @@ describe("a batch pins to its row after the first answer", () => {
 		await unifi.slothlet.shutdown();
 	});
 
+	test("the BatchError message numbers the rows from 1 and names the rows created before the failure", async () => {
+		const { unifi } = await open(STANDALONE, [second(400, BAD)]);
+		const err = await unifi.radius.users.create(ROWS).catch((caught) => caught);
+		expect(err.message).toContain("row 2 of 3");
+		expect(err.message).toContain("created before it: device-auth-1");
+		expect(err.message).not.toContain("doc-radius-pass-");
+		await unifi.slothlet.shutdown();
+	});
+
 	test("a 5xx on the second row is a BatchError with writeState unknown", async () => {
 		const { unifi } = await open(STANDALONE, [second(502, { meta: { rc: "error", msg: "api.err.Down" } })]);
 		const err = await unifi.radius.users.create(ROWS).catch((caught) => caught);
@@ -360,6 +369,57 @@ describe("dns.forward.list mirrors dns.records.list in the operations report", (
 		const operations = (await unifi.capabilities()).operations;
 		expect(operations["dns.records.list"].status).toBe("answered");
 		expect(operations["dns.forward.list"]).toEqual(operations["dns.records.list"]);
+		await unifi.slothlet.shutdown();
+	});
+});
+
+describe("one refused write does not move the rest of the RADIUS surface", () => {
+	test("a 400 on a create falls back once; the next list, create and sync.plan are back on v2", async () => {
+		const state = { refused: 0 };
+		const refuseOnce = {
+			method: "POST",
+			path: V2_ADD,
+			status: 400,
+			body: BAD,
+			match: () => {
+				state.refused += 1;
+				return state.refused === 1;
+			}
+		};
+		const { unifi, fetch } = await open({}, [refuseOnce]);
+		const first = await unifi.radius.users.create(ROWS);
+		expect(first.row).toEqual({ id: "radius.users.create@legacy:rest-radiususer", reason: "fallback" });
+		fetch.calls.length = 0;
+		await unifi.radius.users.list();
+		await unifi.radius.users.sync.plan([{ name: "device-auth-1", password: "example-pass-a" }]);
+		const second = await unifi.radius.users.create(ROWS);
+		expect(second.row.id).toBe("radius.users.create@legacy:v2-batch-add");
+		const radiusCalls = fetch.calls
+			.filter((c) => /radius\/users|rest\/(radiususer|account)/.test(c.pathname))
+			.map((c) => `${c.method} ${c.pathname}`);
+		expect(radiusCalls.every((call) => /\/v2\/api\/site\/default\/radius\/users/.test(call))).toBe(true);
+		expect(radiusCalls).toHaveLength(3);
+		await unifi.slothlet.shutdown();
+	});
+
+	test("a 404 fallback of a write is still remembered for the next write", async () => {
+		const gone = { method: "POST", path: V2_ADD, status: 404, body: GONE };
+		const { unifi } = await open({}, [gone]);
+		await unifi.radius.users.create(ROWS);
+		const second = await unifi.radius.users.create(ROWS);
+		expect(second.row).toMatchObject({ id: "radius.users.create@legacy:rest-radiususer", reason: "cached" });
+		await unifi.slothlet.shutdown();
+	});
+});
+
+describe("sync.apply refuses a plan.family that is present but not a string", () => {
+	test.each([42, {}, ["radius:v2"], true])("%j", async (family) => {
+		const { unifi, fetch } = await open(STANDALONE);
+		const wanted = [{ name: "device-auth-new", password: "example-pass-new", vlan: 20, tunnelType: 13, tunnelMediumType: 6 }];
+		const plan = await unifi.radius.users.sync.plan(wanted);
+		const before = fetch.calls.length;
+		await expect(unifi.radius.users.sync.apply({ ...plan, family }, wanted)).rejects.toMatchObject({ code: "VALIDATION_PLAN_INVALID" });
+		expect(fetch.calls.length).toBe(before);
 		await unifi.slothlet.shutdown();
 	});
 });
