@@ -67,7 +67,8 @@ function failureFor(err) {
  *
  * @param {import("node:https").Agent} agent
  * @param {{ isClosed?: () => boolean }} [options] `isClosed` is checked before every request
- * @returns {(input: string|URL, init?: object) => Promise<Response>}
+ * @returns {Readonly<{ fetch: (input: string|URL, init?: object) => Promise<Response>, abortAll: (err: Error) => void, inFlightCount: () => number }>}
+ *   `abortAll` ends every call still running; `inFlightCount` is an internal seam for the tests (how many calls are still registered)
  */
 export function createHttpsFetch(agent, { isClosed = () => false } = {}) {
 	/**
@@ -172,8 +173,8 @@ export function createHttpsFetch(agent, { isClosed = () => false } = {}) {
 			request.end(body ?? undefined);
 		});
 	}
-	pinnedFetch.abortAll = abortAll;
-	return pinnedFetch;
+	// Nothing is attached to the fetch function itself: a caller can overwrite its properties, so `abortAll` travels beside it.
+	return Object.freeze({ fetch: pinnedFetch, abortAll, inFlightCount: () => inFlight.size });
 }
 
 /**
