@@ -6,8 +6,8 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-12-09T17:57:20-08:00 (1796867840)
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-09T20:04:40-08:00 (1796875480)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -122,8 +122,6 @@ async function probeLegacy(siteKey) {
 		return { authError: { code: err?.code ?? "AUTH_LOGIN_FAILED", message: err?.message ?? String(err), attempts: err?.attempts ?? null } };
 	}
 
-	const meta = await entry.call("session.meta", { table: "legacy", siteKey });
-
 	let version = null;
 	let updateAvailable = null;
 	let hostname = null;
@@ -171,33 +169,9 @@ async function probeLegacy(siteKey) {
 	});
 
 	// --- UDM/NVR probes (unifi-cli's util.controller.detectDeviceType) ---
-	const config = context.unifi;
-	const hostUrl = (meta.hostUrl ?? config.baseUrl).replace(/\/$/, "");
-	let detectedType = "unknown";
-	try {
-		const networkRes = await config.fetch(`${hostUrl}/proxy/network/api`, {
-			signal: AbortSignal.timeout(config.timeoutMs),
-			// Detection fetches carry no credentials, but a redirect must not be
-			// followed off the controller either (review nit).
-			redirect: "manual"
-		});
-		const text = await networkRes.text();
-		if (networkRes.ok || text.includes("Cannot GET /api")) detectedType = "udm";
-	} catch {
-		/* not a UDM */
-	}
-	if (detectedType !== "udm") {
-		try {
-			const protectRes = await config.fetch(`${hostUrl}/proxy/protect/api`, {
-				signal: AbortSignal.timeout(config.timeoutMs),
-				redirect: "manual"
-			});
-			const text = await protectRes.text();
-			if (protectRes.ok || text.includes("Cannot GET /api")) detectedType = "nvr";
-		} catch {
-			/* not an NVR */
-		}
-	}
+	// Sent by the legacy closure: its fetch and timeout are the settings
+	// captured at compose time, not whatever the call context carries.
+	const detectedType = await entry.call("detect.host", { table: "legacy", siteKey });
 	if (detectedType !== "unknown") await entry.call("session.setMeta", { table: "legacy", siteKey, patch: { deviceType: detectedType } });
 
 	// --- legacy capability reads ---
@@ -225,6 +199,12 @@ async function probeLegacy(siteKey) {
 /**
  * Runs the full capability probe. Cached per instance;
  * `api.capabilities({ refresh: true })` re-runs it.
+ *
+ * Every request the probe sends goes through the per-instance closures, so the
+ * `fetch` and `timeoutMs` it uses are the settings `createUnifi` validated at
+ * compose time; a `context.run({ unifi: { ... } })` override of either has no
+ * effect on it. The context only supplies the non-secret availability flags
+ * and labels (`site`, `hasApiKey`, `hasLegacy`, `tls`).
  * @param {{ refresh?: boolean }} [options]
  * @returns {Promise<object>} the capability report
  */

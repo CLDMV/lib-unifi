@@ -6,8 +6,8 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-12-09T17:31:19-08:00 (1796866279)
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-09T20:04:39-08:00 (1796875479)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -68,9 +68,10 @@ import { resolveUrl } from "./url.mjs";
  * attempt is refused with `shutdownRefusal()`. Both closures also carry a
  * `closed` flag `close()` sets (r7 M-1 the in-flight half, r8 M-1 the
  * mid-dispatch half, r8 N-1 the detection half): `login`, `send`, `call`,
- * `setSession` and `detectCheck` check it at EVERY await boundary (and
- * `detectCheck` right after its fixed path is built — it has no await of its
- * own before the fetch), so a login or 401 re-login already on the wire when
+ * `setSession`, `detectCheck` and `detectHost` check it at EVERY await
+ * boundary (and `detectCheck` right after its fixed path is built — it has no
+ * await of its own before the fetch; `detectHost` before each of its two
+ * requests), so a login or 401 re-login already on the wire when
  * the shutdown lands is refused at the next boundary — no `setSession`
  * refill, no step-2 password POST, no re-login, no retry, and a detect
  * dispatch after the shutdown sends nothing. A dispatch
@@ -281,7 +282,7 @@ function cookieHeader(cookies) {
  *   `call` answers the LEGACY_PLANS route-table names plus the reserved
  *   session/detection routes (`session.login`, `session.meta`,
  *   `session.setMeta`, `session.clearAll`, `detect.sysinfo`, `detect.sites`,
- *   `detect.bootstrap`). Everything else — the credentials, the session
+ *   `detect.bootstrap`, `detect.host`). Everything else — the credentials, the session
  *   state, the login — is behind those route names inside this closure; the
  *   registered entry (src/lib/registry.mjs) carries the dispatches only.
  *   `close` is the shutdown's terminal step: the credentials and every
@@ -589,7 +590,8 @@ export function createLegacyAuth(auth) {
 		"session.clearAll": () => (clearAll(), null),
 		"detect.sysinfo": ({ siteKey } = {}) => detectCheck(`api/s/${siteSegment(siteKey)}/stat/sysinfo`, siteKey),
 		"detect.sites": ({ siteKey } = {}) => detectCheck("api/stat/sites", siteKey),
-		"detect.bootstrap": ({ siteKey } = {}) => detectCheck("api/bootstrap", siteKey)
+		"detect.bootstrap": ({ siteKey } = {}) => detectCheck("api/bootstrap", siteKey),
+		"detect.host": ({ siteKey } = {}) => detectHost(siteKey)
 	});
 
 	/**
@@ -675,6 +677,43 @@ export function createLegacyAuth(auth) {
 		} catch {
 			return null;
 		}
+	}
+
+	/**
+	 * unifi-cli's `detectDeviceType`: two uncredentialed GETs on FIXED paths of
+	 * the session origin (or the configured origin before a login) — a UniFi
+	 * OS console answers `/proxy/network/api`, a Protect NVR
+	 * `/proxy/protect/api`. The fetch and the timeout are the ones captured at
+	 * compose time, like every other request this closure sends; a call
+	 * context cannot swap either. Only a controller's own failure (the fetch
+	 * rejecting, the signal firing, an unreadable body) counts as "not that
+	 * device"; the shutdown refusal is thrown, never swallowed.
+	 * @param {string|undefined|null} siteKey
+	 * @returns {Promise<"udm"|"nvr"|"unknown">}
+	 */
+	async function detectHost(siteKey) {
+		const state = session(siteKey) ?? {};
+		const hostUrl = String(state.hostUrl ?? auth.baseUrl).replace(/\/$/, "");
+		for (const [path, kind] of [
+			["/proxy/network/api", "udm"],
+			["/proxy/protect/api", "nvr"]
+		]) {
+			if (closed) throw shutdownRefusal();
+			// Built outside the try: the timeout was validated at compose time, so
+			// this cannot throw — and if it ever did, that is a bug to see, not a
+			// controller answer to swallow.
+			const signal = AbortSignal.timeout(auth.timeoutMs);
+			try {
+				// Detection fetches carry no credentials, and a redirect must not be
+				// followed off the controller either.
+				const res = await auth.fetch(`${hostUrl}${path}`, { signal, redirect: "manual" });
+				const text = await res.text();
+				if (res.ok || text.includes("Cannot GET /api")) return kind;
+			} catch {
+				/* the controller did not answer as this device type */
+			}
+		}
+		return "unknown";
 	}
 
 	/**
