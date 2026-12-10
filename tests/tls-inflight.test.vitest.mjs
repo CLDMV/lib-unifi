@@ -197,16 +197,24 @@ describe("M-1: closing the pinned fetch with calls in flight (no slothlet)", () 
 
 describe("M-2: a body that is cancelled before it is read", () => {
 	test.each([
-		["a small body", "x".repeat(7)],
-		["a 5 MB body", "x".repeat(5 * 1024 * 1024)]
-	])("cancel() on %s resolves, raises nothing, and releases the connection", async (_label, text) => {
-		const server = await serve({ handler: (_req, res) => res.end(text) });
+		["a small body", "x".repeat(7), 0],
+		["a small body that arrives after the cancel", "x".repeat(7), 80],
+		["a 5 MB body", "x".repeat(5 * 1024 * 1024), 0],
+		["a 5 MB body that starts after the cancel", "x".repeat(5 * 1024 * 1024), 80]
+	])("cancel() on %s resolves, raises nothing, and releases the connection", async (_label, text, delayMs) => {
+		const server = await serve({
+			handler: (_req, res) => {
+				res.writeHead(200, { "content-length": String(text.length) });
+				res.flushHeaders();
+				setTimeout(() => res.end(text), delayMs);
+			}
+		});
 		const pinned = createPinnedFetch({ spkiPins: [own.pin] });
 		fetchers.push(pinned);
 		const res = await pinned.fetch(`${server.url}/`);
 		await res.body.cancel();
 		await res.body.cancel();
-		await new Promise((resolve) => setTimeout(resolve, 150));
+		await new Promise((resolve) => setTimeout(resolve, 250));
 		// The connection of a cancelled body is not reused: the next call opens its own.
 		expect(await (await pinned.fetch(`${server.url}/`)).text()).toHaveLength(text.length);
 	});
