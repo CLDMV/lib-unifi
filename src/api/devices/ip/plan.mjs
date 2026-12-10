@@ -80,12 +80,15 @@ export default async function plan(rules, options = {}) {
 	return buildPlan({ rows, occupantRows, records, compiled, options: read });
 }
 
-/** Reads a legacy list, answering `[]` (or null, with `unknown`) when the controller has no such collection. */
+/**
+ * Reads a legacy list, answering `[]` (or null, with `unknown`) when the controller has no such collection: a 404, or a read the walk
+ * refuses because the probe found the collection unusable (a `"none"` clients verdict). A plan then goes on from what it has.
+ */
 async function readOrEmpty(leaf, unknown = false) {
 	try {
 		return (await walkLegacyRows(leaf)).data;
 	} catch (err) {
-		if (err?.status !== 404) throw err;
+		if (err?.status !== 404 && err?.code !== "CAPABILITY_UNAVAILABLE") throw err;
 		return unknown ? null : [];
 	}
 }

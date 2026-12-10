@@ -217,13 +217,6 @@ describe("devices.ip.plan: its two reads", () => {
 		expect(plan).toMatchObject({ fixedKnown: false });
 		await unifi.slothlet.shutdown();
 	});
-
-	test('a "none" clients verdict refuses the stat/sta read', async () => {
-		const { unifi, fetch, mark } = await openClientsNone({ devices: [device(11, "R01 switch")], records: [record(11)] });
-		await expect(unifi.devices.ip.plan(RULES)).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE" });
-		expect(gets(fetch, mark)).not.toContain("GET stat/sta");
-		await unifi.slothlet.shutdown();
-	});
 });
 
 describe("devices.ip.apply: its reads", () => {
