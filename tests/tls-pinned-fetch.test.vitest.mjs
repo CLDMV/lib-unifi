@@ -407,7 +407,8 @@ describe("what the pinned fetch refuses to do", () => {
 		});
 		const { fetch } = pinnedFor([own.pin]);
 		const err = await rejection(fetch(`${server.url}/`, { redirect: "error" }));
-		expect(err).toBeInstanceOf(Error);
+		expect(err).toBeInstanceOf(TypeError);
+		expect(err.message).toBe("fetch failed");
 		expect(server.stats.requests).toHaveLength(1);
 	});
 
@@ -422,6 +423,9 @@ describe("what the pinned fetch refuses to do", () => {
 		const { fetch } = pinnedFor([own.pin]);
 		const res = await fetch(`${server.url}/`);
 		expect(res.status).toBe(302);
+		expect(res.ok).toBe(false);
+		expect(res.redirected).toBe(false);
+		expect(res.type).not.toBe("opaqueredirect");
 		expect(res.headers.get("location")).toBe("https://redirect-target.example/");
 		expect(server.stats.requests).toHaveLength(1);
 	});
