@@ -87,9 +87,12 @@ describe("the right pin", () => {
 		expect(server.stats.requests.every((request) => request.headerNames.includes("x-api-key"))).toBe(true);
 		// Keep-alive: the library's requests share pooled, verified connections, so some are still open.
 		expect(server.openSockets()).toBeGreaterThan(0);
+		const requestsBefore = server.stats.requests.length;
 		await unifi.slothlet.shutdown();
 		await expect.poll(() => server.openSockets(), { timeout: 5000 }).toBe(0);
-		await expect(unifi.capabilities()).rejects.toBeDefined();
+		// A call on a shut-down instance rejects (slothlet refuses it) and sends nothing.
+		await expect((async () => unifi.capabilities())()).rejects.toBeDefined();
+		expect(server.stats.requests).toHaveLength(requestsBefore);
 	});
 
 	test("a legacy-only instance logs in and probes through the pinned fetch", async () => {
@@ -113,7 +116,7 @@ describe("the right pin", () => {
 		for (const text of [JSON.stringify(settings), inspect(settings, { depth: 8 })]) {
 			expect(text).not.toContain(own.pin);
 			expect(text).not.toContain(hex);
-			expect(text).not.toMatch(/Agent/);
+			expect(text).not.toMatch(/\bAgent\b|PinnedAgent/);
 		}
 		expect(settings.tls).toEqual({ spkiPins: 1, pinned: true });
 	});

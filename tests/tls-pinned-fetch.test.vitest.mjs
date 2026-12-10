@@ -339,6 +339,8 @@ describe("connections", () => {
 		const silent = net.createServer((socket) => {
 			sockets.add(socket);
 			socket.on("close", () => sockets.delete(socket));
+			socket.on("error", () => {});
+			socket.resume();
 		});
 		await new Promise((resolve) => silent.listen(0, "127.0.0.1", resolve));
 		const { fetch } = pinnedFor([own.pin]);
@@ -642,6 +644,8 @@ describe("aborts, timeouts and failures keep real fetch's shapes", () => {
 			sockets.add(socket);
 			socket.on("close", () => sockets.delete(socket));
 			socket.on("error", () => {});
+			// Read (and discard) so the socket sees the peer's FIN and closes.
+			socket.resume();
 		});
 		await new Promise((resolve) => silent.listen(0, "127.0.0.1", resolve));
 		return {
