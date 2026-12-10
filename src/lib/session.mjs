@@ -76,16 +76,15 @@ export function bumpEpoch() {
 }
 
 /**
- * Who a probe report says the controller is: the surface, the Network and UniFi OS versions, and which lanes exist (the official API
- * answered, a legacy login succeeded). Credentials and addresses are not part of it; both are fixed at compose time, so a change of either
- * is a new instance.
- * @param {{ controller?: { surface?: string|null, network?: { version?: string|null }, os?: { version?: string|null } }|null, official?: boolean, endpointVersion?: string|null }} report
+ * Who a probe report says the controller is: the surface and the Network and UniFi OS versions. Which lanes answered is not part of it: a
+ * lane that is briefly unreachable during a refresh is the same controller. Credentials and addresses are not part of it either; both are
+ * fixed at compose time, so a change of either is a new instance.
+ * @param {{ controller?: { surface?: string|null, network?: { version?: string|null }, os?: { version?: string|null } }|null }} report
  * @returns {string}
  */
 export function controllerIdentity(report) {
 	const c = report?.controller ?? {};
-	const lanes = [report?.official === true ? "official" : null, report?.endpointVersion ? "legacy" : null].filter(Boolean).join("+");
-	return JSON.stringify([c.surface ?? null, c.network?.version ?? null, c.os?.version ?? null, lanes]);
+	return JSON.stringify([c.surface ?? null, c.network?.version ?? null, c.os?.version ?? null]);
 }
 
 /**
