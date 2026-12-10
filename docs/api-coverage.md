@@ -242,7 +242,7 @@ A leaf does not know which route a controller serves. Every operation has one or
 
 ## Row table
 
-Every route the library can send, one row per operation, lane and route: 139 rows for 99 operations. Within an operation the rows are in walk order, newest first. **Network** is the version range the row is known to serve (`unknown` is reached only by the walk). **Ready** is `no` for a row that is kept for the record and not sent yet, with the issue that makes it ready. **Confidence** is the strongest source for the range: `rec` a recording, `doc` a documented route, `cli` unifi-cli's own check, `guess` unverified. **Verified** means a recording shows the row answering. Paths are relative to the session prefix (legacy) or the site (official), `root` meaning the Integration API root.
+Every route the library can send, one row per operation, lane and route: 141 rows for 101 operations. Within an operation the rows are in walk order, newest first. **Network** is the version range the row is known to serve (`unknown` is reached only by the walk). **Ready** is `no` for a row that is kept for the record and not sent yet, with the issue that makes it ready. **Confidence** is the strongest source for the range: `rec` a recording, `doc` a documented route, `cli` unifi-cli's own check, `guess` unverified. **Verified** means a recording shows the row answering. Paths are relative to the session prefix (legacy) or the site (official), `root` meaning the Integration API root.
 
 ### networks
 
@@ -458,6 +458,8 @@ Every route the library can send, one row per operation, lane and route: 139 row
 
 | Operation | # | Row | Request | Lane | Surface | Network | Ready | Confidence | Verified |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `detect.root` | 1 | `detect.root@legacy:origin-root` | `GET /` | legacy | any | any | yes | doc | no |
+| `detect.status` | 1 | `detect.status@legacy:status` | `GET /status` | legacy | standalone | any | yes | doc | no |
 | `detect.sysinfo` | 1 | `detect.sysinfo@legacy:stat-sysinfo` | `GET api/s/{site}/stat/sysinfo` | legacy | any | any | yes | cli | yes |
 | `detect.sites` | 1 | `detect.sites@legacy:stat-sites` | `GET api/stat/sites` | legacy | any | any | yes | cli | yes |
 | `detect.host` | 1 | `detect.host@legacy:proxy-network` | `GET /proxy/network/api` | legacy | unifi-os | any | yes | cli | yes |

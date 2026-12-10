@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T23:46:06-08:00 (1796888766)
+ *	@Last modified time: 2026-12-10T08:08:49-08:00 (1796918929)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -892,6 +892,34 @@ const CLOSURE_ROWS = [
 		verified: false,
 		ready: false,
 		blockedBy: "lib-unifi#39"
+	}),
+	// `identifyController` runs before `createUnifi`, with no credential: these two routes are for the record only, nothing walks them.
+	legacy({
+		id: "detect.root@legacy:origin-root",
+		op: "detect.root",
+		family: "detect",
+		method: "GET",
+		path: "/",
+		prefix: "origin-root",
+		confidence: "doc",
+		sources: [
+			"Kane610/aiounifi connectivity.py (check_unifi_os)",
+			"unpoller/unifi unifi.go (checkNewStyleAPI)",
+			`${AOW} Client.php (login)`
+		],
+		verified: false
+	}),
+	legacy({
+		id: "detect.status@legacy:status",
+		op: "detect.status",
+		family: "detect",
+		method: "GET",
+		path: "/status",
+		prefix: "origin-root",
+		surface: "standalone",
+		confidence: "doc",
+		sources: ["unpoller/unifi types.go (APIStatusPath, ServerStatus)", `${AOW} Client.php (stat_status)`],
+		verified: false
 	}),
 	legacy({
 		id: "detect.sysinfo@legacy:stat-sysinfo",

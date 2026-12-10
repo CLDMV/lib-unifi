@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:56:06-08:00 (1795870566)
+ *	@Last modified time: 2026-12-10T08:08:47-08:00 (1796918927)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -249,26 +249,6 @@ export async function officialGet(leafName, vars = {}) {
 }
 
 /**
- * Runs one official route-table write (POST/PUT/PATCH/DELETE), honoring
- * `dryRun` — the dry-run plan is the closure's own answer and sends nothing.
- * `dryRun` is snapshotted ONCE off the caller's options (review S-2): a
- * getter that flips between reads cannot answer dry to the gate and real to
- * the send.
- *
- * @param {string} leafName an OFFICIAL_PLANS write route, e.g. "firewall.policies.create"
- * @param {{ id?: string|number, portIdx?: string|number, body?: object|null }} [vars]
- * @param {{ dryRun?: boolean }} [options]
- * @returns {Promise<object|any>} the dry-run plan, or `{ ok: true, capability: "official", response }`
- */
-export async function officialWrite(leafName, vars = {}, options = {}) {
-	await officialGate(gateCapability(leafName));
-	const dryRun = options?.dryRun === true;
-	const plan = await transports().call(leafName, { ...vars, table: "official", dryRun });
-	if (dryRun) return plan;
-	return { ok: true, capability: "official", response: plan };
-}
-
-/**
  * The refusal an official-only operation raises when no row could be tried, in the leaf's own words (what `officialGate` said).
  * @param {string} op the route-table leaf name, e.g. "wlans.list"
  * @returns {(report: object) => CapabilityError}
@@ -343,27 +323,6 @@ export async function legacyRead(leafName, vars = {}) {
 	await requireLegacy(leafName.split(".").slice(0, -1).join(".") || leafName);
 	const body = await transports().call(leafName, { ...vars, table: "legacy" });
 	return envelopeData(body);
-}
-
-/**
- * Runs one legacy route-table write (POST/PUT/DELETE), honoring `dryRun` —
- * snapshotted once off the caller's options (review S-2, same getter-flip
- * class as officialWrite).
- *
- * @param {string} leafName a LEGACY_PLANS write route, e.g. "radius.users.create"
- * @param {{ id?: string, data?: object|any[]|null, siteKey?: string, relogin?: boolean }} [vars]
- * @param {{ dryRun?: boolean }} [options]
- * @returns {Promise<object|any>} the dry-run plan, or
- *   `{ ok: true, capability: "legacy", response }` — a write that returns
- *   succeeded: a non-2xx answer, or a 2xx whose `meta.rc` is `"error"`, throws
- *   an ApiError instead, so `ok` is always true on a returned write
- */
-export async function legacyWrite(leafName, vars = {}, options = {}) {
-	await requireLegacy(leafName.split(".").slice(0, -1).join(".") || leafName);
-	const dryRun = options?.dryRun === true;
-	const response = await transports().call(leafName, { ...vars, table: "legacy", dryRun });
-	if (dryRun) return response;
-	return { ok: true, capability: "legacy", response };
 }
 
 /** The row table by id, for the lane of a cached row. */
