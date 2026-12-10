@@ -70,6 +70,7 @@ const skippedEntry = (row, why) => ({ row: row.id, why, ...(why === "not-ready" 
  * @param {object} options
  * @param {ReadonlyArray<object>} [options.table] the rows to walk (default: the real table); the injection point for tests
  * @param {import("./select.mjs").Controller|null} [options.controller] the report's `controller` block
+ * @param {boolean} [options.readModifyWrite] the op reads then writes: confine it to one lane and allow family affinity
  * @param {string} [options.siteKey]
  * @param {string} [options.epoch] the session epoch token the cache is keyed to (`epochToken(loginEpoch)`)
  * @param {(row: object, context: { form: string|null, index: number }) => Promise<unknown>} [options.send] required unless `dryRun`
@@ -91,7 +92,7 @@ export async function walk(op, options = {}) {
 		table = ROWS,
 		controller = null,
 		siteKey = "default",
-		epoch = epochToken(null),
+		epoch = epochToken(null), // read at call time: the instance epoch, so a refresh invalidates the cache
 		send,
 		derive = null,
 		lanes,
@@ -124,7 +125,10 @@ export async function walk(op, options = {}) {
 		for (const r of remaining.filter((x) => x.derived)) skipped.push(skippedEntry(r, "derived"));
 		remaining = remaining.filter((r) => !r.derived);
 	}
-	if (pin) remaining = remaining.filter((r) => r.id === pin);
+	if (pin) {
+		for (const r of remaining.filter((x) => x.id !== pin)) skipped.push(skippedEntry(r, "pinned"));
+		remaining = remaining.filter((r) => r.id === pin);
+	}
 	const ordered = orderRows(remaining, controller, { lanes: { official: true, legacy: true } });
 	let walkRows = ordered.walk;
 	let firstReason = pin ? "pinned" : ordered.reason;
@@ -144,16 +148,30 @@ export async function walk(op, options = {}) {
 				firstReason = "cached";
 			}
 		}
-		if (cachedId === null) {
-			for (const [siblingOp, entry] of cache.entries(siteKey)) {
-				const sibling = siblingOp === op || entry.epoch !== epoch ? null : byId.get(entry.rowId);
-				if (sibling?.lane !== "legacy") continue;
+		// Family affinity is for id-bearing, write and confined ops. A list read always follows the official-then-legacy order (Q6).
+		const affine =
+			Boolean(confine?.lane || confine?.family) ||
+			options.readModifyWrite === true ||
+			walkRows.some((r) => !isRead(r) || r.path?.includes("{id}"));
+		if (cachedId === null && affine) {
+			const siblings = cache
+				.entries(siteKey)
+				.filter(([siblingOp, entry]) => siblingOp !== op && entry.epoch === epoch && byId.get(entry.rowId)?.lane === "legacy")
+				.sort(([, a], [, b]) => String(b.at).localeCompare(String(a.at)));
+			for (const [, entry] of siblings) {
+				const sibling = byId.get(entry.rowId);
 				const match = walkRows.find((r) => r.lane === "legacy" && r.family === sibling.family);
 				if (!match) continue;
 				walkRows = [match, ...walkRows.filter((r) => r !== match)];
 				firstReason = "family-affinity";
 				break;
 			}
+		}
+		// Fail closed: an op that takes an id, or reads then writes, never leaves the lane of the first row tried unless the caller said so.
+		if (!confine?.lane && (options.readModifyWrite === true || walkRows.some((r) => r.path?.includes("{id}")))) {
+			const lane = walkRows[0].lane;
+			for (const r of walkRows.filter((x) => x.lane !== lane)) skipped.push(skippedEntry(r, "lane-confined"));
+			walkRows = walkRows.filter((r) => r.lane === lane);
 		}
 	}
 	const order = walkRows.map((r) => r.id);
@@ -242,7 +260,7 @@ export async function walk(op, options = {}) {
 							total: batchSize,
 							cause: next.error
 						});
-						throw annotate(batchError, { attempts });
+						throw annotate(batchError, { attempts, writeState: next.c.writeState });
 					}
 					bodies.push(next.body);
 				}

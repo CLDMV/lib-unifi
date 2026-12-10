@@ -31,9 +31,10 @@
  */
 
 /**
- * The instance-level session epoch. It bumps on a refresh (`capabilities({ refresh: true })`) and on a restart, and it combines with the
- * legacy closure's own login epoch (which bumps on every login, including a 401 re-login) into the token the row cache is keyed to: a
- * cached route choice made before either change is not trusted after it.
+ * The instance-level session epoch. It bumps on a refresh (`capabilities({ refresh: true })`); a restart or reload gives a fresh copy of this
+ * module (so a fresh counter and an empty row cache) and nothing bumps the epoch for it. It combines with the legacy closure's own login
+ * epoch (which bumps on every login, including a 401 re-login) into the token the row cache is keyed to: a cached route choice made before
+ * either change is not trusted after it.
  * @type {number}
  */
 let epoch = 0;

@@ -17,7 +17,7 @@
  * @fileoverview The refusal classifier: the one place that decides what an answer to one row's request means, for both lanes.
  *
  * - `answered`: a usable answer.
- * - `empty`: a 2xx empty list from a row whose empty answer is inconclusive (`row.empty === "inconclusive"`, set on the `admins.list` rows
+ * - `empty`: a 2xx empty list, or a body with no readable list (nothing, or an envelope with no `data` array), from a row whose empty answer is inconclusive (`row.empty === "inconclusive"`, set on the `admins.list` rows
  *   only: a complete admin list contains at least the caller). The walk moves on.
  * - `refused`: this route is not served here (404, 405, 400, or a legacy 2xx error envelope with an `api.err.*` code that is not an auth or
  *   site code). The walk moves to the next row.
@@ -30,8 +30,8 @@
  * `writeState` is `not-applied` when nothing was changed, `unknown` after a 5xx, a redirect, a timeout or a transport or TLS failure (the
  * controller may have applied the write), and null for an answer. It is only meaningful for writes.
  *
- * A later page of a paged official read tags its error with `page` (1-based); a failure past the first page is terminal, because the
- * route clearly exists.
+ * A later page of a paged official read tags its error with `page`, 1-based (stage 6 must tag pages 1-based), and must NOT tag it with
+ * `route`: a failure past the first page is terminal, because the route clearly exists, and an error with no `route` is terminal already.
  *
  * @typedef {{ outcome: "answered"|"empty"|"refused"|"terminal", writeState: "not-applied"|"unknown"|null, status: number|null, controllerCode: string|null, errorCode: string|null }} Classification
  */
@@ -51,6 +51,16 @@ const keepCode = (code) => (typeof code === "string" && CODE_SHAPE.test(code) ? 
 
 /** Whether a legacy envelope code names the session, the permission or the site. */
 const isSessionCode = (code) => code === NO_SITE_CONTEXT || AUTH_CODES.includes(code);
+
+/**
+ * Whether a body has no readable list: nothing at all, or an envelope-shaped object (`meta` or `data` present) whose `data` is not an array.
+ * A bare non-list object (a single record) is not an envelope and is an answer.
+ */
+function unreadable(body) {
+	if (body === null || body === undefined) return true;
+	if (typeof body !== "object" || Array.isArray(body)) return false;
+	return ("meta" in body || "data" in body) && !Array.isArray(body.data);
+}
 
 /** The array an answer carries, when it carries one: a bare array, or an object with a `data` array. */
 function listOf(body) {
@@ -93,12 +103,12 @@ function classifyStatus(error, row) {
 	const out = (outcome, writeState) => result(outcome, writeState, status ?? null, code, error.code);
 	if (typeof status !== "number" || !Number.isFinite(status)) return out("terminal", "unknown");
 	if (error.page > 1) return out("terminal", status >= 500 || status < 400 ? "unknown" : "not-applied");
-	if (status >= 200 && status < 300) {
-		if (row.lane !== "legacy") return out("terminal", "not-applied");
-		return isSessionCode(code) ? out("terminal", "not-applied") : out("refused", "not-applied");
-	}
+	// A legacy auth or site code means the session, permission or site is wrong, not the route: it surfaces on any status.
+	if (row.lane === "legacy" && isSessionCode(code))
+		return out("terminal", status >= 500 || (status >= 300 && status < 400) ? "unknown" : "not-applied");
+	if (status >= 200 && status < 300) return row.lane === "legacy" ? out("refused", "not-applied") : out("terminal", "not-applied");
 	if (status === 400) {
-		if (row.lane === "legacy") return isSessionCode(code) ? out("terminal", "not-applied") : out("refused", "not-applied");
+		if (row.lane === "legacy") return out("refused", "not-applied");
 		return typeof code === "string" && code.includes(".validation.") ? out("terminal", "not-applied") : out("refused", "not-applied");
 	}
 	if (status === 404 || status === 405) return out("refused", "not-applied");
@@ -109,7 +119,8 @@ function classifyStatus(error, row) {
 /** The classification of an error. */
 function classifyError(error, row) {
 	const pin = findTlsPinError(error);
-	if (pin) return result("terminal", "unknown", null, null, pin.code);
+	// The pin is checked before the socket is handed back, so nothing was written.
+	if (pin) return result("terminal", "not-applied", null, null, pin.code);
 	const name = error?.name;
 	const errorCode = error?.code;
 	if (name === "TransportError")
@@ -135,6 +146,6 @@ export function classify(input, { row }) {
 	const body = input?.body;
 	const envelope = envelopeError(body, row);
 	if (envelope) return classifyError(envelope, row);
-	if (row.empty === "inconclusive" && listOf(body)?.length === 0) return result("empty", null, 200, null, null);
+	if (row.empty === "inconclusive" && (unreadable(body) || listOf(body)?.length === 0)) return result("empty", null, 200, null, null);
 	return result("answered", null, 200, null, null);
 }
