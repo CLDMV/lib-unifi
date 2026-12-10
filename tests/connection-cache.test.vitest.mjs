@@ -179,6 +179,35 @@ describe("a refresh that sees a different controller drops the row cache", () =>
 		await unifi.slothlet.shutdown();
 	});
 
+	test("an official lane that is briefly unreachable during a refresh is not a different controller: the cache stays", async () => {
+		// The same controller (same Network version from either source, same surface); only the official API stops answering.
+		const info = (body) => ({ method: "GET", path: `${OFFICIAL_ROOT}/info`, ...body });
+		const sameVersion = info({ body: { ...fixture("official/info"), applicationVersion: fixture("legacy/sysinfo").version } });
+		const unreachable = info({
+			status: 503,
+			body: { statusCode: 503, statusName: "SERVICE_UNAVAILABLE", code: "api.unavailable", message: "down" }
+		});
+		const refusing = officialRefusing();
+		const { fetch, switchController } = twoControllers(
+			[...refusing.routes, sameVersion, ...officialRoutes(), ...legacyRoutes()],
+			[...refusing.routes, unreachable, ...officialRoutes(), ...legacyRoutes()]
+		);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
+		const first = await unifi.capabilities();
+		expect(first.official).toBe(true);
+		refusing.state.on = true;
+		await unifi.devices.list();
+		switchController();
+		const refreshed = await unifi.capabilities({ refresh: true });
+		expect(refreshed.official).toBe(false);
+		expect(refreshed.controller).toMatchObject({
+			surface: first.controller.surface,
+			network: { version: first.controller.network.version }
+		});
+		expect(refreshed.operations["devices.list"].planned).toMatchObject({ first: LEGACY_DEVICES, reason: "cached" });
+		await unifi.slothlet.shutdown();
+	});
+
 	test("a different surface: the next call walks (legacy-only instance)", async () => {
 		const standalone = legacyRoutes({ login: "legacy", sysinfo: "sysinfo-standalone", sites: false });
 		const { fetch, switchController } = twoControllers(legacyRoutes(), standalone);
