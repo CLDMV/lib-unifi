@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T20:34:10-08:00 (1796877250)
+ *	@Last modified time: 2026-12-09T20:41:42-08:00 (1796877702)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -277,6 +277,16 @@ function arg(name, envName) {
 	return process.env[envName];
 }
 
+/**
+ * The one place the CLI's fetch comes from. Today it is the global fetch; anything that has to change how the recorder
+ * connects (a pinned or otherwise configured fetch) swaps in here and nowhere else.
+ * @param {Record<string, string|undefined>} [_] the environment the CLI was started with (unused until a fetch needs it)
+ * @returns {typeof fetch}
+ */
+export function createFetch(_ = process.env) {
+	return globalThis.fetch;
+}
+
 /** The CLI entry: only runs when invoked directly (never on import). */
 async function main() {
 	// The credentials come from the environment ONLY, never argv, where they would show in `ps` (review N-B).
@@ -293,7 +303,7 @@ async function main() {
 	}
 	try {
 		await record({
-			fetch: globalThis.fetch,
+			fetch: createFetch(process.env),
 			baseUrl,
 			site: arg("site", "SITE") || "default",
 			credentials: { username, password, apiKey },
