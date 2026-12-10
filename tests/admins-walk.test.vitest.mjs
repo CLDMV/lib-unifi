@@ -100,7 +100,7 @@ describe("admins.list on UniFi OS 10.x: v2 user, stat/admin, cmd/sitemgr, rest/a
 		const error = await unifi.admins.list().catch((caught) => caught);
 		expect(error.skipped).toContainEqual({ row: "admins.list@legacy:console-users", why: "not-ready", blockedBy: "lib-unifi#32" });
 		expect(error.attempts).toHaveLength(4);
-		expect(fetch.calls.filter((c) => !/\/(login|stat\/sysinfo|stat\/sites)$|\/proxy\/network\/api$/.test(c.pathname))).toHaveLength(4);
+		expect(adminCalls(fetch)).toHaveLength(4);
 		await unifi.slothlet.shutdown();
 	});
 
@@ -207,10 +207,14 @@ describe("which row is tried first", () => {
 		await unifi.slothlet.shutdown();
 	});
 
-	test("a UniFi OS login with no readable version starts at the newest row (v2 user)", async () => {
-		const { unifi } = await open({ sysinfo: null, sites: false, admins: false }, [{ method: "GET", path: V2_LIST, body: ADMINS }]);
-		await unifi.admins.list();
-		expect((await unifi.capabilities()).operations["admins.list"]).toMatchObject({ row: "admins.list@legacy:v2-user", reason: "newest" });
+	test("a UniFi OS login with no readable version: only the unbounded rows cover, so stat/admin goes first and v2 user answers after it", async () => {
+		const { unifi, fetch } = await open({ sysinfo: null, sites: false, admins: false }, [
+			refuse(STAT),
+			{ method: "GET", path: V2_LIST, body: ADMINS }
+		]);
+		expect(await unifi.admins.list()).toHaveLength(1);
+		expect(adminCalls(fetch)).toEqual(["GET /api/stat/admin", "GET /v2/api/site/default/user"]);
+		expect((await unifi.capabilities()).operations["admins.list"]).toMatchObject({ row: "admins.list@legacy:v2-user", reason: "fallback" });
 		await unifi.slothlet.shutdown();
 	});
 });
