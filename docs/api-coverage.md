@@ -20,7 +20,7 @@ Numbers: **73 official operations — 72 implemented, 1 skipped** (the reasons a
 
 | official path                                            | lib-unifi leaf    | status                                                                                                                      |
 | -------------------------------------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `GET /v1/sites/{siteId}/networks`                        | `networks.list`   | done                                                                                                                        |
+| `GET /v1/sites/{siteId}/networks`                        | `networks.list`   | done — enriched: `dhcp.enabled` (from `dhcpConfiguration.mode`)                                                             |
 | `POST /v1/sites/{siteId}/networks`                       | `networks.create` | done                                                                                                                        |
 | `GET /v1/sites/{siteId}/networks/{networkId}`            | `networks.get`    | done                                                                                                                        |
 | `PUT /v1/sites/{siteId}/networks/{networkId}`            | `networks.update` | done                                                                                                                        |
@@ -39,17 +39,17 @@ Numbers: **73 official operations — 72 implemented, 1 skipped** (the reasons a
 
 ## Clients
 
-| official path                                        | lib-unifi leaf                                        | status                                                                                             |
-| ---------------------------------------------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `GET /v1/sites/{siteId}/clients`                     | `clients.list`                                        | done — enriched from the legacy rest/user records when both paths serve (fixed IPs, network names) |
-| `GET /v1/sites/{siteId}/clients/{clientId}`          | `clients.get`                                         | done                                                                                               |
-| `POST /v1/sites/{siteId}/clients/{clientId}/actions` | `clients.guest.authorize / clients.guest.unauthorize` | done                                                                                               |
+| official path                                        | lib-unifi leaf                                        | status                                                                                                                                                                                                            |
+| ---------------------------------------------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/sites/{siteId}/clients`                     | `clients.list`                                        | done — enriched: `mac` (from the client detail), `hostname`, `type`, `isWired`, `networkId` and `network` (by address); merged with the legacy rest/user records when both paths serve (fixed IPs, network names) |
+| `GET /v1/sites/{siteId}/clients/{clientId}`          | `clients.get`                                         | done                                                                                                                                                                                                              |
+| `POST /v1/sites/{siteId}/clients/{clientId}/actions` | `clients.guest.authorize / clients.guest.unauthorize` | done                                                                                                                                                                                                              |
 
 ## Devices (APs, switches, gateways)
 
 | official path                                                                   | lib-unifi leaf              | status                                                                                             |
 | ------------------------------------------------------------------------------- | --------------------------- | -------------------------------------------------------------------------------------------------- |
-| `GET /v1/sites/{siteId}/devices`                                                | `devices.list`              | done                                                                                               |
+| `GET /v1/sites/{siteId}/devices`                                                | `devices.list`              | done — enriched: `online` (from `state`)                                                           |
 | `POST /v1/sites/{siteId}/devices`                                               | `devices.adopt`             | done                                                                                               |
 | `GET /v1/sites/{siteId}/devices/{deviceId}`                                     | `devices.get`               | done                                                                                               |
 | `DELETE /v1/sites/{siteId}/devices/{deviceId}`                                  | `devices.forget`            | done                                                                                               |

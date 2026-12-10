@@ -13,9 +13,9 @@ const unifi = await createUnifi({
 	// tls: { spkiPins: ["sha256/…"] } // the library builds a fetch pinned to these keys — see "Self-signed controllers: SPKI pinning"
 });
 await unifi.capabilities(); // { networks, clients, fixedIp, ip: { device, client }, dns: { records, forward }, official, officialError, tls: { spkiPins, pinned }, version, controller, operations, … } (endpointVersion is deprecated, read controller)
-await unifi.networks.list(); // every network/VLAN: id, name, vlan, cidr (network form, `192.0.2.0/24`), gateway (the host, `192.0.2.1`), dhcp { range, leaseSec }, dns { servers, domain }, kind
+await unifi.networks.list(); // every network/VLAN: id, name, vlan, cidr (network form, `192.0.2.0/24`), gateway (the host, `192.0.2.1`), dhcp { range, mode, enabled, leaseSec }, dns { servers, domain }, kind
 await unifi.networks.update(id, { dns: ["192.0.2.53"], domain: "lan.example.com" });
-await unifi.clients.list({ active: true }); // mac, ip, hostname, network, fixed — the official list is enriched from the legacy records when both paths serve
+await unifi.clients.list({ active: true }); // mac, ip, hostname, network, networkId, fixed, active, id, plus type and isWired — see "Derived fields (enrichment)"; the official list is also merged with the legacy records when both paths serve
 await unifi.clients.fixed.ip.set("00:00:5e:00:53:01", "192.0.2.10"); // resolves the MAC to the controller _id first; answers { ok, payloadForm, row, attempts, … }
 await unifi.devices.ip.set("00:00:5e:00:53:31", "192.0.2.50"); // an adopted AP or switch (gateways are refused): the address goes into its own config_network; answers { ok, write: "device-config", … }
 await unifi.dns.records.list();
@@ -218,6 +218,26 @@ await unifi.radius.users.sync.apply(plan, users, { batchSize: 25, continueOnErro
 - **Passwords.** The plan never holds a password, and neither does any result or error: the passwords come from `users` again at apply time. A failed write is reported as `error: { name, code, status, controllerCode, message }` and nothing else: no controller text, no response body, no `cause`; `controllerCode` is kept only when it looks like `api.err.<token>`, and `message` is fixed text built from the other fields. A field that holds one of the run's passwords (a substring for 4 or more characters, a whole dot-separated segment for fewer) is dropped. A password equal to a user name will show up wherever the name does (the results name each user), so don't use one. A dry run's requests carry `x_password: "[redacted]"`. Whether the controller lists `x_password` on a read is not documented by any source. When a row has it, the plan compares and says `passwordChanged: true` or `false`; when it does not, the answer is `"unknown"`. An update always sends the password (no source says the lanes take a body without it), so for such a row `changes` lists `password` whenever the entry is written for any reason, and `options.rewriteUnknownPasswords: false` cannot prevent that; it only keeps a row with nothing else to change `unchanged`. `options.rewriteUnknownPasswords: true` plans an update for those rows even then. `plan.passwordsKnown` is false when any matched row did not list its password.
 - **Apply checks the plan and the controller.** The plan's shape (a `delete` only in a plan made with `prune`, and never for a name in `users`; each update's `changes` must equal the difference between its `current` and `desired`; the plan's lane must be this instance's; `users` repeats no name, case aside), then the rows are read once and an entry is `stale` (not written) when a create's name now exists (`name-exists`), an update or delete's row is gone (`gone`), an update's attributes or password comparison changed (`current-changed`), or a delete's name is now held by more than one row, case aside (`duplicate-existing`). Attributes written are the plan's own; only the passwords come from `users`.
 - **Writes.** Creates first (in batches of `batchSize` rows per `radius.users.create` call: one array POST on the UniFi OS lanes, one POST per row with a `BatchError` on the standalone `legacy` lane), then updates, then deletes. A batch with a `failed` or `unknown` entry halts the run unless `continueOnError` is true (`not-attempted`, reason `halted`; after a standalone-lane failure the later rows of that batch are `batch-stopped`). A transport error is `unknown` and never retried: list the users again before trying that entry again. The v2 batch shapes and the `unifi_os_v1` `rest/radiususer` path are unverified (#9).
+
+## Derived fields (enrichment)
+
+Reads return each API's own fields, normalized, and then a few fields lib-unifi derives from them, the way unifi-cli did when it read the controller:
+
+| Leaf             | Derived                             | From                                                                                          |
+| ---------------- | ----------------------------------- | --------------------------------------------------------------------------------------------- |
+| `clients.list`   | `mac` (official lane)               | the client's detail; the official list has no MAC                                             |
+| `clients.list`   | `hostname`                          | the row's `name`, when it has no hostname                                                     |
+| `clients.list`   | `type` (legacy lane), `isWired`     | `is_wired` (legacy), `type` (official)                                                        |
+| `clients.list`   | `networkId`, `network`              | the client's address, placed on the same lane's networks (most specific subnet)               |
+| `networks.list`  | `dhcp.enabled`                      | `dhcpd_enabled` (legacy), `dhcpConfiguration.mode` (official: `SERVER` is on, `RELAY` is off) |
+| `devices.list`   | `online`                            | `state`; for a row with no `state`, a numeric `last_seen` less than 600 seconds old           |
+| `topology.build` | each official client's `macAddress` | the client's detail                                                                           |
+
+A derived field never replaces a value the row has. When it can't be derived, a base field (`mac`, `hostname`, `network`, `networkId`) stays `null` and a derived-only field (`isWired`, a legacy row's `type`, `dhcp.enabled`, `online`) is left out.
+
+Enrichment is on by default. `createUnifi({ enrich: false })` turns it off for the instance, and `{ enrich: false }` on any of these calls turns it off for that call. Off returns only the normalized API fields and sends no extra request. With it off, official clients have no MAC, so the legacy records cannot be matched to them (the fixed IP and the network name from `rest/user` are not merged in, and `active: false` cannot tell an offline record from a connected client). A value other than a boolean is a `ConfigError` (`CONFIG_ENRICH_INVALID`) on `createUnifi` and a `ValidationError` (`VALIDATION_ENRICH_INVALID`) on a call, before anything is sent.
+
+Cost: the MAC needs one detail read per official client (4 at a time, cached until the next login or refresh), and placement needs the lane's networks (read once, cached for up to 5 minutes, dropped by any network write through the instance, a login or a refresh; `networks.list` fills that cache too). A failed extra read leaves the field empty and never fails the call. `capabilities().enrich` says whether enrichment is on, which fields each leaf derives, and how the extra reads went (counts, statuses and error codes only). Writes never see an enriched object, and `capabilities()` itself never reads for enrichment.
 
 ## The two API paths
 
