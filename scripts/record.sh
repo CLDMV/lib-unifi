@@ -2,7 +2,7 @@
 # `npm run record`: runs the fixture recorder (tests/recorder.mjs) with the maintainer's env file.
 #
 # The env file (default ~/.config/lib-unifi/recorder.env, override with LIB_UNIFI_RECORDER_ENV=<file>) holds BASE_URL,
-# UNIFI_USERNAME, PASSWORD and, for the official reads, API_KEY. This script only checks that the file exists; it never
+# UNIFI_USERNAME, PASSWORD, UNIFI_SPKI_PIN (the pinned key of the console) and, for the official reads, API_KEY. This script only checks that the file exists; it never
 # reads or prints it (Node's --env-file loads it). Arguments after `npm run record --` replace the default `--site default`.
 #
 # The env file is the ONLY source of those settings: Node's --env-file does not override variables already in the environment, so
