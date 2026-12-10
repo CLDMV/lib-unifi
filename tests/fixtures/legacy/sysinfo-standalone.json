@@ -1,0 +1,14 @@
+{
+	"_source": "GET api/s/{site}/stat/sysinfo response for a self-hosted Network application with none of the console-only keys. Hand-written to the shape unifi-cli reads (version, build, hostname, name, update_available); not a capture, so what a real standalone controller sends is still unverified (design section 2.4).",
+	"meta": { "rc": "ok" },
+	"data": [
+		{
+			"version": "8.0.28",
+			"build": "atag_8.0.28_00000",
+			"update_available": false,
+			"hostname": "controller",
+			"name": "controller",
+			"timezone": "Etc/UTC"
+		}
+	]
+}
