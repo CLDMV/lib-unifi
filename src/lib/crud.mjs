@@ -19,7 +19,7 @@ import { CapabilityError, TransportError } from "./errors.mjs";
 import { envelopeData } from "./transport/request.mjs";
 import { ROWS } from "./rows/table.mjs";
 import { handlerFor } from "./rows/handlers.mjs";
-import { epochToken, rowCache, walkLog } from "./session.mjs";
+import { epochToken, idLanes, rowCache, walkLog } from "./session.mjs";
 import { lanesForOp } from "./lanes.mjs";
 import { currentEpochToken, loginEpoch } from "./epoch.mjs";
 import { walk } from "./walk.mjs";
@@ -305,6 +305,9 @@ const rowById = new Map(ROWS.map((row) => [row.id, row]));
  * The caller then refuses without sending a request, as the probe verdict has always made it do. `legacySession` is for the operations
  * that only ever needed a legacy login, not a legacy verdict (`clients.get`, `devices.get`): there a `"none"` verdict still reads legacy
  * when a legacy session exists.
+ *
+ * A remembered lane that is no longer usable (the next probe says the collection is not served there) is not swapped for the other lane:
+ * the call fails closed, sending nothing, until the next list call records the lane the ids come from now.
  * @param {string} listOp the list operation the id came from, e.g. "networks.list"
  * @param {string} probed the report's value for the capability: "official", "legacy" or "none"
  * @param {{ legacySession?: boolean }} [options]
@@ -349,6 +352,49 @@ export function legacyOnly(capability, report) {
 		}
 	);
 }
+
+/** An official Integration API id. */
+const UUID_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A legacy controller's own record id (a Mongo ObjectId). */
+const OBJECT_ID = /^[0-9a-f]{24}$/i;
+
+/**
+ * The lane an id-bearing operation uses for one id. The lane that returned the id wins (recorded from every list read, per instance, not
+ * scoped to the session epoch, so a re-login or a transient refusal that moved the list reads to the other lane does not move the id).
+ * An id nothing remembers falls back to `laneOf`, and then to a shape guard: a UUID is never sent to a legacy id route, and a 24-hex
+ * ObjectId never to an official one. MACs are not guarded (the legacy detail reads take them, as they always did).
+ *
+ * Returns null when no lane can serve the id, and the caller refuses without a request. A remembered lane that is no longer usable
+ * (the probe now says the collection is not served there) is not replaced by the other lane: the walk finds no usable row and the call
+ * fails closed, until the next list call records the lane the ids come from now.
+ * @param {string} listOp the list operation the id came from, e.g. "networks.list"
+ * @param {string} probed the report's verdict for the collection
+ * @param {string} id
+ * @param {{ legacySession?: boolean }} [options]
+ * @returns {Promise<"official"|"legacy"|null>}
+ */
+export async function laneForId(listOp, probed, id, options = {}) {
+	const known = idLanes.get(context.unifi.site, collectionOf(listOp), String(id).trim());
+	if (known) return known;
+	const lane = await laneOf(listOp, probed, options);
+	if (lane === "legacy" && UUID_ID.test(String(id).trim())) return null;
+	if (lane === "official" && OBJECT_ID.test(String(id).trim())) return null;
+	return lane;
+}
+
+/** The ids a list answer carries (`id` on the official lane, `_id` on the legacy one). */
+function idsOf(rows) {
+	const ids = [];
+	for (const item of Array.isArray(rows) ? rows : []) {
+		for (const key of ["id", "_id"]) {
+			if (typeof item?.[key] === "string" && item[key] !== "") ids.push(item[key]);
+		}
+	}
+	return ids;
+}
+
+/** The lists whose ids the id-bearing operations take back. */
+const ID_LISTS = new Set(["networks.list", "clients.list", "devices.list"]);
 
 /** The collection an operation belongs to, the name the leaves' refusals have always carried: "networks" for "networks.list". */
 const collectionOf = (op) => op.split(".").slice(0, -1).join(".") || op;
@@ -441,6 +487,9 @@ export async function walkRead(op, options = {}) {
 	}
 	const row = rowById.get(result.row.id);
 	const unwrapped = row.lane === "legacy" ? envelopeData(result.data) : result.data;
+	if (ID_LISTS.has(op)) {
+		for (const id of idsOf(unwrapped)) idLanes.set(base.options.siteKey, collectionOf(op), id, row.lane);
+	}
 	const normalise = handlerFor(row.id)?.normalise;
 	return {
 		data: normalise ? normalise(unwrapped) : unwrapped,

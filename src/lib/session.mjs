@@ -144,3 +144,32 @@ export const walkLog = Object.freeze({
 		walkLogs.clear();
 	}
 });
+
+/**
+ * Which lane returned each id, per site and collection: recorded from every answered list read, so an id-bearing operation can go back to
+ * the lane its id came from however the list reads moved since (a transient refusal sending the next list to the other lane, a re-login).
+ * Per instance like the rest of this module, and not scoped to the session epoch: an id does not change lanes because a session ended.
+ * Bounded: past `MAX_IDS` per site the oldest entries go.
+ */
+const MAX_IDS = 5000;
+const idLaneMaps = new Map();
+
+export const idLanes = Object.freeze({
+	/** @param {string} site @param {string} collection e.g. "networks" @param {string} id @param {"official"|"legacy"} lane */
+	set(site, collection, id, lane) {
+		if (!idLaneMaps.has(site)) idLaneMaps.set(site, new Map());
+		const ids = idLaneMaps.get(site);
+		const key = `${collection}:${id}`;
+		ids.delete(key);
+		ids.set(key, lane);
+		while (ids.size > MAX_IDS) ids.delete(ids.keys().next().value);
+	},
+	/** @returns {"official"|"legacy"|null} */
+	get(site, collection, id) {
+		return idLaneMaps.get(site)?.get(`${collection}:${id}`) ?? null;
+	},
+	/** Drops every entry. */
+	clear() {
+		idLaneMaps.clear();
+	}
+});

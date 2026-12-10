@@ -15,7 +15,7 @@
 
 import { self } from "@cldmv/slothlet/runtime";
 import { ValidationError } from "../../lib/errors.mjs";
-import { laneOf, noSurface, walkWrite } from "../../lib/crud.mjs";
+import { laneForId, noSurface, walkWrite } from "../../lib/crud.mjs";
 import { isIpv4 } from "../../lib/normalize/client.mjs";
 
 /**
@@ -77,7 +77,7 @@ export default async function update(id, patch = {}, options = {}) {
 			"networks",
 			"no networks write surface: neither the official Integration API nor the legacy controller API answered the probe"
 		);
-	const lane = await laneOf("networks.list", caps.networks);
+	const lane = await laneForId("networks.list", caps.networks, id);
 	// The probe found no lane for the collection and no list read has answered: nothing is sent, as the probe's verdict always decided.
 	if (lane === null) throw unavailable();
 	// The legacy body has four dhcpd_dns_N slots; a fifth server would be dropped

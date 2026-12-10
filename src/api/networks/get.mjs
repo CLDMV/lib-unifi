@@ -15,7 +15,7 @@
 
 import { self } from "@cldmv/slothlet/runtime";
 import { ValidationError } from "../../lib/errors.mjs";
-import { laneOf, noSurface, walkRead } from "../../lib/crud.mjs";
+import { laneForId, noSurface, walkRead } from "../../lib/crud.mjs";
 
 /**
  * @fileoverview `networks.get(id)` — one network's full row: the Integration
@@ -43,7 +43,7 @@ export default async function get(id) {
 			"networks",
 			"no network detail surface: neither the official Integration API nor the legacy controller API answered the probe"
 		);
-	const lane = await laneOf("networks.list", caps.networks);
+	const lane = await laneForId("networks.list", caps.networks, id);
 	// The probe found no lane for the collection and no list read has answered: refuse before any request, as the probe's verdict always did.
 	if (lane === null) throw unavailable();
 	const { data } = await walkRead("networks.get", { vars: { id }, confine: { lane }, unavailable });
