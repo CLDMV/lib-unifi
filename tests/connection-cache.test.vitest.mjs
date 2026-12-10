@@ -340,3 +340,50 @@ describe("a refresh that sees a different known OS version drops the row cache",
 		await unifi.slothlet.shutdown();
 	});
 });
+
+describe("an upgrade seen through the other version source drops the row cache", () => {
+	const infoSays = (applicationVersion) => ({
+		method: "GET",
+		path: `${OFFICIAL_ROOT}/info`,
+		body: { ...fixture("official/info"), applicationVersion }
+	});
+	const officialDown = { method: "GET", path: `${OFFICIAL_ROOT}/info`, status: 503, body: "" };
+
+	/** Both lanes, the first probe reading 9.3.43 from the official info and from sysinfo; the second route set is the refresh. */
+	async function upgraded(refreshRoutes) {
+		const refusing = officialRefusing();
+		const first = [
+			...refusing.routes,
+			infoSays("9.3.43"),
+			...consoleSysinfo({ version: "9.3.43" }),
+			...officialRoutes(),
+			...legacyRoutes({ sysinfo: null })
+		];
+		const second = [...refusing.routes, ...refreshRoutes, ...officialRoutes(), ...legacyRoutes({ sysinfo: null })];
+		const { fetch, switchController } = twoControllers(first, second);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
+		await unifi.capabilities();
+		refusing.state.on = true;
+		await unifi.devices.list();
+		expect((await unifi.capabilities()).operations["devices.list"].planned).toMatchObject({ first: LEGACY_DEVICES, reason: "cached" });
+		switchController();
+		return unifi;
+	}
+
+	test("the official lane is down and sysinfo now says 10.0.160 (it said 9.3.43)", async () => {
+		const unifi = await upgraded([officialDown, ...consoleSysinfo({ version: "10.0.160" })]);
+		const refreshed = await unifi.capabilities({ refresh: true });
+		expect(refreshed.official).toBe(false);
+		expect(refreshed.controller.network.version).toBe("10.0.160");
+		expect(refreshed.operations["devices.list"].planned.reason).not.toBe("cached");
+		await unifi.slothlet.shutdown();
+	});
+
+	test("the official lane is back and still says 9.3.43, but sysinfo now says 10.0.160", async () => {
+		const unifi = await upgraded([infoSays("9.3.43"), ...consoleSysinfo({ version: "10.0.160" })]);
+		const refreshed = await unifi.capabilities({ refresh: true });
+		expect(refreshed.controller.network.version).toBe("9.3.43");
+		expect(refreshed.operations["devices.list"].planned.reason).not.toBe("cached");
+		await unifi.slothlet.shutdown();
+	});
+});
