@@ -86,8 +86,8 @@ describe("isWiredOf", () => {
 
 describe("placeOnNetwork", () => {
 	const nets = prepareNetworks([
-		{ id: "n-wide", name: "Wide", vlan: null, cidr: "192.0.0.0/16" },
-		{ id: "n-lan", name: "Lan", vlan: 1, cidr: "192.0.2.0/24" },
+		{ id: "n-wide", name: "Wide", vlan: null, cidr: "192.0.2.0/24" },
+		{ id: "n-lan", name: "Lan", vlan: 1, cidr: "192.0.2.128/25" },
 		{ id: "n-iot", name: "IoT", vlan: 20, cidr: "198.51.100.0/24" }
 	]);
 
@@ -95,9 +95,9 @@ describe("placeOnNetwork", () => {
 		expect(placeOnNetwork(nets, "198.51.100.21")).toEqual({ id: "n-iot", name: "IoT" });
 	});
 
-	test("the most specific subnet wins: a /24 beats a /16", () => {
-		expect(placeOnNetwork(nets, "192.0.2.10")).toEqual({ id: "n-lan", name: "Lan" });
-		expect(placeOnNetwork(nets, "192.0.9.10")).toEqual({ id: "n-wide", name: "Wide" });
+	test("the most specific subnet wins: a /25 beats the /24 around it", () => {
+		expect(placeOnNetwork(nets, "192.0.2.200")).toEqual({ id: "n-lan", name: "Lan" });
+		expect(placeOnNetwork(nets, "192.0.2.10")).toEqual({ id: "n-wide", name: "Wide" });
 	});
 
 	test("equal prefixes tie by name, then by id", () => {
