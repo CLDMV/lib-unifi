@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:56:07-08:00 (1795870567)
+ *	@Last modified time: 2026-12-09T21:25:35-08:00 (1796880335)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -235,21 +235,17 @@ describe("version classification and the report extras", () => {
 		await unifi.slothlet.shutdown();
 	});
 
-	test("configured spki pins are counted on the report (the values are never stored)", async () => {
+	test("configured spki pins together with a fetch are refused (the library builds the pinned fetch itself)", async () => {
 		const fetch = mockFetch(officialRoutes());
-		const unifi = await createUnifi({
-			baseUrl: CONTROLLER,
-			fetch,
-			credentials: { apiKey: "doc-api-key" },
-			tls: { spkiPins: ["sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "sha256/BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="] }
-		});
-		const caps = await unifi.capabilities();
-		expect(caps.tls).toEqual({ spkiPins: 2 });
-		expect(JSON.stringify(caps)).not.toContain("sha256/");
-		// Pinning itself lives in the caller's fetch: the library never opens
-		// sockets, so the fetch it calls is the one handed in.
-		expect(fetch.calls.length).toBeGreaterThan(0);
-		await unifi.slothlet.shutdown();
+		await expect(
+			createUnifi({
+				baseUrl: CONTROLLER,
+				fetch,
+				credentials: { apiKey: "doc-api-key" },
+				tls: { spkiPins: ["sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "sha256/BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="] }
+			})
+		).rejects.toMatchObject({ name: "ConfigError", code: "CONFIG_TLS_PINS_WITH_FETCH" });
+		expect(fetch.calls).toHaveLength(0);
 	});
 
 	test("no tls config reports null pins", async () => {
@@ -260,7 +256,7 @@ describe("version classification and the report extras", () => {
 			credentials: { legacy: { username: "digby", password: "doc-password" } }
 		});
 		const caps = await unifi.capabilities();
-		expect(caps.tls).toEqual({ spkiPins: null });
+		expect(caps.tls).toEqual({ spkiPins: null, pinned: false });
 		await unifi.slothlet.shutdown();
 	});
 

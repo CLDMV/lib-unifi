@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:56:08-08:00 (1795870568)
+ *	@Last modified time: 2026-12-09T21:25:35-08:00 (1796880335)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -92,8 +92,9 @@ describe("config normalization", () => {
 	});
 
 	test("the empty-credentials case composes and the tls pin COUNT rides through", () => {
-		const config = normalizeConfig({ ...base, tls: { spkiPins: ["pin"] } });
-		expect(config.tls.spkiPins).toBe(1);
+		// With pins the library builds the pinned fetch itself, so the config carries no fetch of its own.
+		const config = normalizeConfig({ baseUrl: base.baseUrl, tls: { spkiPins: ["sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="] } });
+		expect(config.tls).toEqual({ spkiPins: 1, pinned: true });
 	});
 
 	test("timeouts and the official base have documented defaults and accept overrides", () => {
