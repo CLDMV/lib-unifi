@@ -13,7 +13,7 @@
  *
  */
 
-import { legacyRead } from "../../../lib/crud.mjs";
+import { legacyOnly, walkRead } from "../../../lib/crud.mjs";
 
 /**
  * @fileoverview `devices.statistics.list()` — per-device operational statistics, the
@@ -28,5 +28,10 @@ import { legacyRead } from "../../../lib/crud.mjs";
  * @throws {CapabilityError} when the legacy path is unavailable
  */
 export default async function list() {
-	return legacyRead("devices.statistics.list");
+	return (
+		await walkRead("devices.statistics.list", {
+			confine: { lane: "legacy" },
+			unavailable: (report) => legacyOnly("devices.statistics", report)
+		})
+	).data;
 }

@@ -86,6 +86,20 @@ export function resolveEndpoint(apiEndPointType, apiEndPointVersion, key, vars =
 			`Endpoint not found for type (${apiEndPointType}) on any version (${Object.keys(typeTable ?? {}).join(", ")}) for key "${key}"`
 		);
 	}
+	return fillTemplate(template, vars);
+}
+
+/**
+ * Fills a path template's `{name}` slots: an absent slot stays in place, an explicitly empty, `.` or `..` value is refused, and every value
+ * is percent-encoded (a `:` stays as written) so it stays inside the one path segment it was given for. Shared by `resolveEndpoint` and the
+ * closures' row dispatch, so both encode and refuse the same way.
+ *
+ * @param {string} template e.g. "api/s/{site}/stat/user/{id}"
+ * @param {Record<string, string>} vars `{ site, id, ... }`
+ * @returns {string}
+ * @throws {ValidationError} VALIDATION_ID_REQUIRED on an empty, `.` or `..` value
+ */
+export function fillTemplate(template, vars = {}) {
 	return template.replace(/\{(\w+)\}/g, (_, name) => {
 		const value = vars[name];
 		// An absent slot stays in place (the resolver's documented behaviour);

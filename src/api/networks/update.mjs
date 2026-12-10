@@ -14,9 +14,8 @@
  */
 
 import { self } from "@cldmv/slothlet/runtime";
-import { CapabilityError, ValidationError } from "../../lib/errors.mjs";
-import { officialGet, transports } from "../../lib/crud.mjs";
-import { officialNetworkUpdateBody, legacyNetworkUpdateBody } from "../../lib/normalize/network.mjs";
+import { ValidationError } from "../../lib/errors.mjs";
+import { laneOf, noSurface, walkWrite } from "../../lib/crud.mjs";
 import { isIpv4 } from "../../lib/normalize/client.mjs";
 
 /**
@@ -70,39 +69,36 @@ export default async function update(id, patch = {}, options = {}) {
 	// reads must not answer real to the gate and dry to the send, or the
 	// reverse.
 	const dryRun = options?.dryRun === true;
+	// A read-modify-write stays in the lane of the network read the id came from (the official body is built from the stored network,
+	// the legacy one from the patch alone): a refusal there never moves the write to the other lane, which would be another store.
 	const caps = await self.capabilities();
-	if (caps.networks === "official") {
-		const detail = await officialGet("networks.get", { id });
-		const body = officialNetworkUpdateBody(detail, { dns, domain });
-		const plan = await transports().call("networks.update", { id, body, table: "official", dryRun });
-		if (dryRun) {
-			return plan;
-		}
-		return { ok: true, capability: "official", id, changed };
+	const lane = await laneOf("networks.list", caps.networks);
+	// The legacy body has four dhcpd_dns_N slots; a fifth server would be dropped
+	// silently. (The official body carries the whole array, so it is not capped.)
+	if (lane === "legacy" && Array.isArray(dns) && dns.length > 4) {
+		throw new ValidationError(
+			"VALIDATION_DNS_LIST",
+			`patch.dns takes at most 4 servers on the legacy API (four dhcpd_dns slots), got ${dns.length}`
+		);
 	}
-	if (caps.networks === "legacy") {
-		// The legacy body has four dhcpd_dns_N slots; a fifth server would be dropped
-		// silently. (The official body carries the whole array, so it is not capped.)
-		if (Array.isArray(dns) && dns.length > 4) {
-			throw new ValidationError(
-				"VALIDATION_DNS_LIST",
-				`patch.dns takes at most 4 servers on the legacy API (four dhcpd_dns slots), got ${dns.length}`
-			);
-		}
-		const body = legacyNetworkUpdateBody({ dns, domain });
-		const response = await transports().call("networks.update", { id, data: body, table: "legacy", dryRun });
-		if (dryRun) {
-			return response;
-		}
-		// A failed write threw in the transport, so a returned one succeeded.
-		return { ok: true, capability: "legacy", id, changed, response };
-	}
-	throw new CapabilityError(
-		"CAPABILITY_UNAVAILABLE",
-		"no networks write surface: neither the official Integration API nor the legacy controller API answered the probe",
+	const done = await walkWrite(
+		"networks.update",
 		{
-			capability: "networks",
-			hint: "give createUnifi an apiKey or legacy credentials the controller accepts"
-		}
+			vars: { id },
+			input: { dns, domain },
+			confine: { lane },
+			unavailable: () =>
+				noSurface(
+					"networks",
+					"no networks write surface: neither the official Integration API nor the legacy controller API answered the probe"
+				)
+		},
+		{ dryRun }
 	);
+	if (dryRun) return done;
+	// A failed write threw in the transport, so a returned one succeeded.
+	const { row, attempts } = done;
+	return lane === "official"
+		? { ok: true, capability: "official", id, changed, row, attempts }
+		: { ok: true, capability: "legacy", id, changed, response: done.response, row, attempts };
 }

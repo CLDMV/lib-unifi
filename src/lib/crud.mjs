@@ -17,6 +17,12 @@ import { self, context } from "@cldmv/slothlet/runtime";
 import { transportsFor } from "#registry";
 import { CapabilityError, TransportError } from "./errors.mjs";
 import { envelopeData } from "./transport/request.mjs";
+import { ROWS } from "./rows/table.mjs";
+import { handlerFor } from "./rows/handlers.mjs";
+import { epochToken, rowCache } from "./session.mjs";
+import { currentEpochToken, loginEpoch } from "./epoch.mjs";
+import { walk } from "./walk.mjs";
+import { runProbe } from "./probe.mjs";
 
 /**
  * @fileoverview The shared collection operations behind the thin leaves, r5
@@ -149,14 +155,15 @@ function gateCapability(leafName) {
  * leaf-facing `officialRead` gates first.
  *
  * @param {string} leafName an OFFICIAL_PLANS list route, e.g. "clients.list"
- * @param {{ maxPages?: number, idOf?: (item: any) => string|null }} [options]
- *   `idOf` enables the repeated-id check; pass null to skip it.
+ * @param {{ maxPages?: number, idOf?: (item: any) => string|null, row?: string }} [options]
+ *   `idOf` enables the repeated-id check; pass null to skip it. `row` names a row of the leaf (the walk's own dispatch): the first page's
+ *   refusal is then tagged with the row, a later page's error carries its 1-based `page` and no `route`.
  * @returns {Promise<any[]>} every item across the pages
  * @throws {ApiError} on any non-2xx page
  * @throws {TransportError} when a page is not a trustworthy listing
  */
 export async function officialPages(leafName, options = {}) {
-	const { maxPages = 50, idOf = (item) => item?.id } = options;
+	const { maxPages = 50, idOf = (item) => item?.id, row } = options;
 	const pageRoute = transports().page;
 	const items = [];
 	const seen = new Set();
@@ -164,7 +171,7 @@ export async function officialPages(leafName, options = {}) {
 
 	for (let page = 0; page < maxPages; page++) {
 		const offset = items.length;
-		const body = await pageRoute(leafName, { offset });
+		const body = await pageRoute(leafName, { offset, ...(row ? { row, pageNumber: page + 1 } : {}) });
 		if (
 			!body ||
 			typeof body !== "object" ||
@@ -281,4 +288,208 @@ export async function legacyWrite(leafName, vars = {}, options = {}) {
 	const response = await transports().call(leafName, { ...vars, table: "legacy", dryRun });
 	if (dryRun) return response;
 	return { ok: true, capability: "legacy", response };
+}
+
+/**
+ * The lanes this instance can use, from the probed report: the official lane needs the official surface, the legacy lane a legacy login.
+ * @param {object} report
+ * @returns {{ official: boolean, legacy: boolean }}
+ */
+function lanesOf(report) {
+	return { official: report?.official === true, legacy: report?.endpointVersion !== null && report?.endpointVersion !== undefined };
+}
+
+/** The row table by id, for the lane of a cached row. */
+const rowById = new Map(ROWS.map((row) => [row.id, row]));
+
+/**
+ * The lane an id-bearing or read-modify-write operation stays in: the lane of the row that answered its list read (the cached row, when it
+ * is current), else the lane the probe found for the capability. The walk then runs every family of that lane and never leaves it.
+ * @param {string} listOp the list operation the id came from, e.g. "networks.list"
+ * @param {string} probed the report's value for the capability: "official", "legacy" or "none"
+ * @returns {Promise<"official"|"legacy">}
+ */
+export async function laneOf(listOp, probed) {
+	const entry = rowCache.get(context.unifi.site, listOp, await currentEpochToken());
+	const known = entry ? rowById.get(entry.rowId) : null;
+	if (known) return known.lane;
+	return probed === "official" ? "official" : "legacy";
+}
+
+/**
+ * The refusal of an operation the instance has no usable route for, in the words the leaf has always used.
+ * @param {string} capability e.g. "networks"
+ * @param {string} message
+ * @param {string} [hint]
+ * @returns {CapabilityError}
+ */
+export function noSurface(capability, message, hint = "give createUnifi an apiKey or legacy credentials the controller accepts") {
+	return new CapabilityError("CAPABILITY_UNAVAILABLE", message, { capability, hint });
+}
+
+/**
+ * The refusal of a legacy-only operation when the legacy lane is unusable (what `requireLegacy` said).
+ * @param {string} capability
+ * @param {object} report
+ * @returns {CapabilityError}
+ */
+export function legacyOnly(capability, report) {
+	return new CapabilityError(
+		"CAPABILITY_UNAVAILABLE",
+		`the ${capability} surface is legacy-controller-API only and the legacy path is unavailable (no legacy credentials, or the login was refused)`,
+		{
+			capability,
+			hint: report?.authError ? `the legacy login failed: ${report.authError.message}` : "pass credentials.legacy to createUnifi"
+		}
+	);
+}
+
+/** Maps a walk that had no usable row at all (nothing was sent) onto the leaf's own refusal; any other error passes through. */
+function mapUnavailable(error, unavailable, report) {
+	if (typeof unavailable !== "function") return error;
+	if (error?.code !== "CAPABILITY_UNAVAILABLE" || (Array.isArray(error.attempts) && error.attempts.length > 0)) return error;
+	const mapped = unavailable(report);
+	for (const key of ["attempts", "skipped", "writeState"]) {
+		if (key in error) mapped[key] = error[key];
+	}
+	return mapped;
+}
+
+/** Everything a walk needs that comes from the instance: the probed report, the lanes, the controller block, the site and the epoch. */
+async function walkContext() {
+	// The probed report itself: the walk needs the lanes and the controller block, not the `operations` block `capabilities()` adds (which
+	// costs a dry walk of every operation, once per call, and a leaf like networks.list makes one walk per network).
+	const report = await runProbe();
+	let token = epochToken(await loginEpoch());
+	return {
+		report,
+		options: {
+			controller: report.controller ?? null,
+			lanes: lanesOf(report),
+			siteKey: context.unifi.site,
+			// Read at every compare and every cache write; `send` refreshes it after each request, so an answer that arrived after a
+			// (re-)login is cached under the session that gave it.
+			epoch: () => token
+		},
+		refreshEpoch: async () => {
+			token = epochToken(await loginEpoch());
+		}
+	};
+}
+
+/** The slots a row dispatch takes from the caller's vars. */
+const slotsOf = (vars) => ({ id: vars?.id, portIdx: vars?.portIdx });
+
+/**
+ * Runs one read through the refusal walk: the rows of the operation in order, each sent through the instance's bound transport by row id,
+ * a refusal moving on to the next row and a terminal error surfacing as it came (see `walk.mjs`).
+ *
+ * @param {string} op the route-table leaf name, e.g. "networks.list"
+ * @param {object} [options]
+ * @param {{ id?: string, portIdx?: string }} [options.vars] the route's id slots
+ * @param {{ lane?: "official"|"legacy" }|null} [options.confine] stay in one lane (an id-bearing read, after the list it came from)
+ * @param {boolean} [options.paged] the official row is a paged collection (default: the operation name ends in `.list`)
+ * @param {(item: any) => string|null} [options.idOf] the id the paged read's repeated-id check uses
+ * @param {(report: object) => Error} [options.unavailable] the leaf's own refusal, used when no row could be tried at all
+ * @returns {Promise<{ data: any, lane: "official"|"legacy", row: { id: string, reason: string }, attempts: object[], skipped: object[], order: string[] }>}
+ *   `data` is the answer after the row's handler (a legacy envelope unwrapped to its data array, official pages joined); a row with no
+ *   handler gives it as it came
+ */
+export async function walkRead(op, options = {}) {
+	const { vars = {}, confine = null, paged = op.endsWith(".list"), idOf, unavailable } = options;
+	const base = await walkContext();
+	const slots = slotsOf(vars);
+	const send = async (row) => {
+		try {
+			if (row.lane === "official") {
+				if (paged) return await officialPages(op, { idOf, row: row.id });
+				return await transports().call(op, { ...slots, row: row.id, table: "official" });
+			}
+			return await transports().call(op, { id: slots.id, siteKey: base.options.siteKey, row: row.id, table: "legacy" });
+		} finally {
+			await base.refreshEpoch();
+		}
+	};
+	let result;
+	try {
+		result = await walk(op, { ...base.options, confine, send });
+	} catch (error) {
+		throw mapUnavailable(error, unavailable, base.report);
+	}
+	const row = rowById.get(result.row.id);
+	const unwrapped = row.lane === "legacy" ? envelopeData(result.data) : result.data;
+	const normalise = handlerFor(row.id)?.normalise;
+	return {
+		data: normalise ? normalise(unwrapped) : unwrapped,
+		lane: row.lane,
+		row: result.row,
+		attempts: result.attempts,
+		skipped: result.skipped,
+		order: result.order
+	};
+}
+
+/**
+ * Runs one single-lane write through the refusal walk. The body is built per row by the row's handler (`build`), so a write whose body
+ * differs by lane gets the right one for the row actually sent. A dry run sends nothing: it builds the first row's body, asks the
+ * closure for that row's plan and adds `row` and `candidates` (the full walk order) to it.
+ *
+ * @param {string} op e.g. "networks.update"
+ * @param {object} [options]
+ * @param {{ id?: string, portIdx?: string }} [options.vars]
+ * @param {object} [options.input] what the row's handler builds the body from
+ * @param {{ lane?: "official"|"legacy" }|null} [options.confine] the lane the write stays in
+ * @param {(report: object) => Error} [options.unavailable] the leaf's own refusal, used when no row could be tried at all
+ * @param {{ dryRun?: boolean }} [flags] `dryRun` is snapshotted once, so a getter that flips between reads cannot answer dry to the gate
+ *   and real to the send
+ * @returns {Promise<object>} `{ ok: true, capability, response, row, attempts }`, or the dry-run plan
+ */
+export async function walkWrite(op, options = {}, flags = {}) {
+	const { vars = {}, input = {}, confine = null, unavailable } = options;
+	const dryRun = flags?.dryRun === true;
+	const base = await walkContext();
+	const slots = slotsOf(vars);
+	const payloads = new Map();
+	/** The row's body, built once per row (the official update reads the stored network first). */
+	const payloadOf = async (row) => {
+		if (!payloads.has(row.id)) {
+			const build = handlerFor(row.id)?.build;
+			const read = (readOp, readVars) => walkRead(readOp, { vars: readVars, confine: { lane: row.lane }, unavailable }).then((r) => r.data);
+			payloads.set(row.id, build ? await build({ vars, input, read }) : (input ?? null));
+		}
+		return payloads.get(row.id);
+	};
+	/** The closure args that carry a row's payload on its lane. */
+	const argsFor = async (row, extra) =>
+		row.lane === "official"
+			? { ...slots, body: await payloadOf(row), row: row.id, table: "official", ...extra }
+			: { id: slots.id, data: await payloadOf(row), siteKey: base.options.siteKey, row: row.id, table: "legacy", ...extra };
+
+	if (dryRun) {
+		let first;
+		try {
+			first = await walk(op, { ...base.options, confine, dryRun: true });
+		} catch (error) {
+			throw mapUnavailable(error, unavailable, base.report);
+		}
+		const row = rowById.get(first.row.id);
+		const plan = await transports().call(op, await argsFor(row, { dryRun: true }));
+		return { ...plan, row: first.row, candidates: first.order };
+	}
+
+	const send = async (row) => {
+		try {
+			return await transports().call(op, await argsFor(row, {}));
+		} finally {
+			await base.refreshEpoch();
+		}
+	};
+	let result;
+	try {
+		result = await walk(op, { ...base.options, confine, send });
+	} catch (error) {
+		throw mapUnavailable(error, unavailable, base.report);
+	}
+	const lane = rowById.get(result.row.id).lane;
+	return { ok: true, capability: lane, response: result.data, row: result.row, attempts: result.attempts };
 }

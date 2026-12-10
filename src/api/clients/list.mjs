@@ -15,8 +15,8 @@
 
 import { self } from "@cldmv/slothlet/runtime";
 import { CapabilityError } from "../../lib/errors.mjs";
-import { legacyRead, officialRead } from "../../lib/crud.mjs";
-import { officialClientFromRow, legacyClientFromStaRow, legacyClientRecordFromUserRow, normalizeMac } from "../../lib/normalize/client.mjs";
+import { noSurface, walkRead } from "../../lib/crud.mjs";
+import { legacyClientRecordFromUserRow, normalizeMac } from "../../lib/normalize/client.mjs";
 
 /**
  * @fileoverview `clients.list({ active })` — the controller's clients,
@@ -49,38 +49,38 @@ export default async function list(options = {}) {
 	const active = options.active !== false;
 
 	const caps = await self.capabilities();
-	const clients = [];
-	if (caps.clients === "official") {
-		// The offline clients live only in the legacy records — fail before
-		// fetching when the legacy half cannot serve them.
-		if (!active && caps.fixedIp !== "legacy") {
-			throw new CapabilityError(
-				"CAPABILITY_UNAVAILABLE",
-				"clients.list({ active: false }) needs the legacy client records; the official Integration API only carries connected clients",
-				{
-					capability: "clients",
-					hint: "pass legacy credentials to createUnifi for the offline client records"
-				}
-			);
-		}
-		const rows = await officialRead("clients.list", { idOf: (client) => client?.id });
-		for (const row of rows) {
-			const client = officialClientFromRow(row);
-			if (client) clients.push(client);
-		}
+	// The offline clients live only in the legacy records — fail before fetching when the legacy half cannot serve them.
+	if (!active && caps.official === true && caps.fixedIp !== "legacy") {
+		throw new CapabilityError(
+			"CAPABILITY_UNAVAILABLE",
+			"clients.list({ active: false }) needs the legacy client records; the official Integration API only carries connected clients",
+			{
+				capability: "clients",
+				hint: "pass legacy credentials to createUnifi for the offline client records"
+			}
+		);
+	}
+	const unavailable = () =>
+		noSurface("clients", "no clients surface: neither the official Integration API nor the legacy controller API answered the probe");
+	// The connected clients, official row first and the legacy `stat/sta` row when it refuses; the walk says which one answered.
+	const read = await walkRead("clients.list", { unavailable });
+	const clients = [...read.data];
+	// The legacy-only reads below stay in the legacy lane: the records are `rest/user` rows.
+	const records = () => walkRead("clients.records", { confine: { lane: "legacy" }, unavailable });
+	if (read.lane === "official") {
 		if (caps.fixedIp === "legacy") {
 			// Both paths: enrich the official clients from the legacy records (the
 			// fixed-IP flag and the network NAME), and on `active: false` add the
 			// offline clients. A controller without a rest/user collection (older
 			// builds) answers 404 — the enrichment is then simply absent.
-			let records = [];
+			let recordRows = [];
 			try {
-				records = await legacyRead("clients.records");
+				recordRows = (await records()).data;
 			} catch (err) {
 				if (err?.status !== 404) throw err;
 			}
 			const byMac = new Map();
-			for (const row of records) {
+			for (const row of recordRows) {
 				const mac = normalizeMac(row?.mac);
 				if (mac && !byMac.has(mac)) byMac.set(mac, row);
 			}
@@ -93,7 +93,7 @@ export default async function list(options = {}) {
 			}
 			if (!active) {
 				const seen = new Set(clients.map((client) => client.mac));
-				for (const row of records) {
+				for (const row of recordRows) {
 					const record = legacyClientRecordFromUserRow(row);
 					if (record && !seen.has(record.mac)) clients.push(record);
 				}
@@ -101,28 +101,13 @@ export default async function list(options = {}) {
 		}
 		return clients;
 	}
-	if (caps.clients === "legacy") {
-		const staRows = await legacyRead("clients.list");
-		for (const row of staRows) {
-			const client = legacyClientFromStaRow(row);
-			if (client) clients.push(client);
+	if (!active) {
+		const recordRows = (await records()).data;
+		const seen = new Set(clients.map((client) => client.mac));
+		for (const row of recordRows) {
+			const record = legacyClientRecordFromUserRow(row);
+			if (record && !seen.has(record.mac)) clients.push(record);
 		}
-		if (!active) {
-			const records = await legacyRead("clients.records");
-			const seen = new Set(clients.map((client) => client.mac));
-			for (const row of records) {
-				const record = legacyClientRecordFromUserRow(row);
-				if (record && !seen.has(record.mac)) clients.push(record);
-			}
-		}
-		return clients;
 	}
-	throw new CapabilityError(
-		"CAPABILITY_UNAVAILABLE",
-		"no clients surface: neither the official Integration API nor the legacy controller API answered the probe",
-		{
-			capability: "clients",
-			hint: "give createUnifi an apiKey or legacy credentials the controller accepts"
-		}
-	);
+	return clients;
 }

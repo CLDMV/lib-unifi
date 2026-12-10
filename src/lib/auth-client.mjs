@@ -15,7 +15,9 @@
 
 import { ApiError, AuthError, CapabilityError, TransportError, ValidationError, findTlsPinError } from "./errors.mjs";
 import { LEGACY_PREFIX, UNIFI_OS_PREFIX } from "./config.mjs";
-import { resolveUrl } from "./url.mjs";
+import { joinSiteUrl, resolveUrl } from "./url.mjs";
+import { fillTemplate } from "./endpoints.mjs";
+import { ROWS } from "./rows/table.mjs";
 
 /**
  * @fileoverview The auth transports — where the credentials live. The factory
@@ -241,6 +243,33 @@ function requireId(leafName, slot, value) {
  */
 function coerceId(value) {
 	return value === undefined || value === null ? value : String(value);
+}
+
+/** The row table by id (null-prototype: a prototype name is never a row). Data only; the closures read `lane`, `method`, `path` and `prefix`. */
+const ROW_BY_ID = Object.freeze(Object.assign(Object.create(null), Object.fromEntries(ROWS.map((row) => [row.id, row]))));
+
+/**
+ * Looks a row up for a dispatch that names one (`call(leaf, { row })`). A row id is a table key and nothing more: the closure answers it
+ * only when the row belongs to the leaf it was asked for and to this closure's lane, is ready to send and sends a request of its own.
+ * The id is coerced to a string ONCE (review M-4) and never echoed in the refusal.
+ * @param {string} leafName the route-table leaf the dispatch names
+ * @param {unknown} rowId the caller's row id
+ * @param {"legacy"|"official"} lane the dispatching closure's lane
+ * @returns {import("./rows/table.mjs").Row}
+ * @throws {ValidationError} VALIDATION_ROW when no such row serves this leaf on this lane
+ */
+function rowFor(leafName, rowId, lane) {
+	const row = ROW_BY_ID[String(rowId)];
+	if (!row || row.op !== leafName || row.lane !== lane || row.ready !== true || row.derived === true || typeof row.path !== "string") {
+		throw new ValidationError("VALIDATION_ROW", `no sendable ${lane} row of ${JSON.stringify(leafName)} answers that row id`);
+	}
+	return row;
+}
+
+/** Tags an error from a row's own request with the row id, so the walk can tell a refused route from any other failure. */
+function tagRoute(error, routeId) {
+	if (routeId) error.route = routeId;
+	return error;
 }
 
 /**
@@ -480,6 +509,15 @@ export function createLegacyAuth(auth) {
 		};
 	}
 
+	/**
+	 * The request URL for a plan: a row plan (`plan.path`, a template relative to the session prefix) fills its own slots, an old
+	 * route-table plan resolves its endpoint key through the compat view.
+	 */
+	function urlFor(site, plan, id) {
+		if (plan.path !== undefined) return joinSiteUrl(siteDataFor(site), fillTemplate(plan.path, { site, id }));
+		return resolveUrl(siteDataFor(site), plan.endpoint, { id });
+	}
+
 	/** Parses a response body as JSON, tolerating an empty body. */
 	async function parseBody(res) {
 		const text = await res.text();
@@ -502,7 +540,7 @@ export function createLegacyAuth(auth) {
 		// the fetch (before a re-login), and after the re-login (before the
 		// retry).
 		if (closed) throw shutdownRefusal();
-		const requestUrl = resolveUrl(siteDataFor(site), plan.endpoint, { id: args.id });
+		const requestUrl = urlFor(site, plan, args.id);
 		// r8 M-1 (the mid-dispatch half): the body is serialized into a local
 		// FIRST — JSON.stringify is the one place caller code runs inside a
 		// send (a hostile body `toJSON`), and it may drive the terminal
@@ -548,33 +586,42 @@ export function createLegacyAuth(auth) {
 		const body = await parseBody(res);
 		if (!res.ok) {
 			const message = body?.meta?.msg ?? body?.message ?? `${res.status} ${res.statusText ?? ""}`.trim();
-			throw new ApiError(res.status, body?.meta?.msg ?? null, `${plan.method} ${requestUrl} answered ${res.status}: ${message}`, {
-				method: plan.method,
-				url: requestUrl
-			});
+			throw tagRoute(
+				new ApiError(res.status, body?.meta?.msg ?? null, `${plan.method} ${requestUrl} answered ${res.status}: ${message}`, {
+					method: plan.method,
+					url: requestUrl
+				}),
+				plan.routeId
+			);
 		}
 		// A 2xx answer whose envelope says `meta.rc: "error"` is still a failure
 		// (the controller reports some rejected writes and reads this way).
 		if (body?.meta?.rc === "error") {
 			const message = body.meta.msg ?? "meta.rc error";
-			throw new ApiError(
-				res.status,
-				body.meta.msg ?? null,
-				`${plan.method} ${requestUrl} answered ${res.status} with meta.rc error: ${message}`,
-				{
-					method: plan.method,
-					url: requestUrl
-				}
+			throw tagRoute(
+				new ApiError(
+					res.status,
+					body.meta.msg ?? null,
+					`${plan.method} ${requestUrl} answered ${res.status} with meta.rc error: ${message}`,
+					{
+						method: plan.method,
+						url: requestUrl
+					}
+				),
+				plan.routeId
 			);
 		}
 		// The v2 API reports some failures as a 2xx body carrying an errorCode
 		// (the Art-of-WiFi client treats a /v2/api/ body with errorCode as a failure).
 		if (requestUrl.includes("/v2/api/") && body && typeof body === "object" && !Array.isArray(body) && body.errorCode != null) {
-			throw new ApiError(
-				res.status,
-				String(body.errorCode),
-				`${plan.method} ${requestUrl} answered ${res.status} with errorCode ${body.errorCode}: ${body.message ?? ""}`.trimEnd(),
-				{ method: plan.method, url: requestUrl }
+			throw tagRoute(
+				new ApiError(
+					res.status,
+					String(body.errorCode),
+					`${plan.method} ${requestUrl} answered ${res.status} with errorCode ${body.errorCode}: ${body.message ?? ""}`.trimEnd(),
+					{ method: plan.method, url: requestUrl }
+				),
+				plan.routeId
 			);
 		}
 		return body;
@@ -628,7 +675,16 @@ export function createLegacyAuth(auth) {
 		const name = String(leafName ?? "");
 		const reserved = RESERVED_ROUTES[name];
 		if (reserved) return reserved(args ?? {});
-		const plan = LEGACY_PLANS[name];
+		// A dispatch that names a row (`args.row`, a row id of this leaf on this lane) sends that row's own route; without one the
+		// leaf's bucket route through the compat view answers, as before. Only the row's own request is tagged `route`.
+		const rowArg = args?.row;
+		const row = rowArg === undefined || rowArg === null ? null : rowFor(name, rowArg, "legacy");
+		if (row && row.prefix !== "session") {
+			throw new ValidationError("VALIDATION_ROW", `no sendable legacy row of ${JSON.stringify(name)} answers that row id`);
+		}
+		const plan = row
+			? { method: row.method, path: row.path, routeId: row.id, needsId: row.path.includes("{id}") ? "id" : null }
+			: LEGACY_PLANS[name];
 		if (!plan) {
 			throw new ValidationError(
 				"VALIDATION_ROUTE",
@@ -643,7 +699,7 @@ export function createLegacyAuth(auth) {
 		const site = siteKey || auth.site;
 		if (plan.needsId) requireId(name, plan.needsId, id);
 		if (dryRun) {
-			const requestUrl = resolveUrl(siteDataFor(site), plan.endpoint, { id });
+			const requestUrl = urlFor(site, plan, id);
 			return { dryRun: true, capability: "legacy", request: { method: plan.method, url: requestUrl, body: data } };
 		}
 		if (!hasSession(site)) {
@@ -905,9 +961,10 @@ export function createOfficialTransport(transport) {
 	 * @param {string} path path under the Integration API root
 	 * @param {Record<string, string|number>|null} [query]
 	 * @param {object|null} [body]
+	 * @param {string|null} [routeId] the row id to tag an API refusal with: set only for the row's own request, never for the site-id lookup
 	 * @returns {Promise<any>} parsed JSON, or null for an empty body
 	 */
-	async function send(method, path, query = null, body = null) {
+	async function send(method, path, query = null, body = null, routeId = null) {
 		const base = `${transport.baseUrl}${transport.officialBase}`;
 		// r8 M-1 (the mid-dispatch half): the query string and the body are
 		// serialized into locals FIRST — `String(v)` (a hostile page offset's
@@ -962,7 +1019,10 @@ export function createOfficialTransport(transport) {
 		const text = await res.text();
 		if (!res.ok) {
 			const parsed = parseOfficialError(text);
-			throw new ApiError(res.status, parsed.code, `${method} ${url} answered ${res.status}: ${parsed.message}`, { method, url });
+			throw tagRoute(
+				new ApiError(res.status, parsed.code, `${method} ${url} answered ${res.status}: ${parsed.message}`, { method, url }),
+				routeId
+			);
 		}
 		if (text.trim() === "") return null;
 		try {
@@ -973,14 +1033,27 @@ export function createOfficialTransport(transport) {
 	}
 
 	/**
-	 * Resolves a route to its full path and validates its id slots. The leaf
-	 * name decides the path template and method (the route table lives here);
-	 * callers never pass a URL, a method or a path template.
-	 * @param {string} name
-	 * @param {{ id?: unknown, portIdx?: unknown }} vars
-	 * @returns {Promise<string>} the path under the Integration API root
+	 * The plan for a dispatch: the leaf's own route-table entry, or, when the dispatch names a row (`args.row`, a row id of this leaf on
+	 * the official lane), that row's route. The row's `official-root` prefix is the old `topLevel`.
+	 * @param {string} name the leaf name
+	 * @param {unknown} rowArg
+	 * @returns {{ relative: string, method: string, topLevel?: boolean, needsId?: boolean, needsPort?: boolean, routeId?: string }}
 	 */
-	async function resolvePath(name, vars) {
+	function planFor(name, rowArg) {
+		if (rowArg !== undefined && rowArg !== null) {
+			const row = rowFor(name, rowArg, "official");
+			if (row.prefix !== "official-site" && row.prefix !== "official-root") {
+				throw new ValidationError("VALIDATION_ROW", `no sendable official row of ${JSON.stringify(name)} answers that row id`);
+			}
+			return {
+				relative: row.path,
+				method: row.method,
+				topLevel: row.prefix === "official-root",
+				needsId: row.path.includes("{id}"),
+				needsPort: row.path.includes("{portIdx}"),
+				routeId: row.id
+			};
+		}
 		const plan = OFFICIAL_PLANS[name];
 		if (!plan) {
 			throw new ValidationError(
@@ -988,6 +1061,19 @@ export function createOfficialTransport(transport) {
 				`no official route table entry for ${JSON.stringify(name)} — the transport answers route-table leaf names only`
 			);
 		}
+		return plan;
+	}
+
+	/**
+	 * Resolves a plan to its full path and validates its id slots. The leaf
+	 * name decides the path template and method (the route table lives here);
+	 * callers never pass a URL, a method or a path template.
+	 * @param {string} name
+	 * @param {{ relative: string, topLevel?: boolean, needsId?: boolean, needsPort?: boolean }} plan
+	 * @param {{ id?: unknown, portIdx?: unknown }} vars
+	 * @returns {Promise<string>} the path under the Integration API root
+	 */
+	async function resolvePath(name, plan, vars) {
 		const substitutions = {};
 		if (plan.needsId) {
 			requireSlot(name, "id", vars.id);
@@ -1015,13 +1101,7 @@ export function createOfficialTransport(transport) {
 	 */
 	async function call(leafName, args = {}) {
 		const name = String(leafName ?? "");
-		const plan = OFFICIAL_PLANS[name];
-		if (!plan) {
-			throw new ValidationError(
-				"VALIDATION_ROUTE",
-				`no official route table entry for ${JSON.stringify(name)} — the transport answers route-table leaf names only`
-			);
-		}
+		const plan = planFor(name, args?.row);
 		const { body = null, dryRun = false } = args ?? {};
 		// The id slots are coerced to strings ONCE (review M-4) — the refusal
 		// and the template substitution read this one copy, so an id whose
@@ -1029,33 +1109,36 @@ export function createOfficialTransport(transport) {
 		// the wire as another.
 		const id = coerceId(args?.id);
 		const portIdx = coerceId(args?.portIdx);
-		const path = await resolvePath(name, { id, portIdx });
+		const path = await resolvePath(name, plan, { id, portIdx });
 		if (dryRun) {
 			const url = `${transport.baseUrl}${transport.officialBase}${path}`;
 			return { dryRun: true, capability: "official", request: { method: plan.method, url, body } };
 		}
-		return send(plan.method, path, null, body);
+		return send(plan.method, path, null, body, plan.routeId ?? null);
 	}
 
 	/**
 	 * Reads ONE page of an official list route (the list walker in
 	 * src/lib/transport/official.mjs pages through and sanity-checks).
 	 * @param {string} leafName an OFFICIAL_PLANS key naming a collection
-	 * @param {{ offset?: number, limit?: number }} [args]
+	 * @param {{ offset?: number, limit?: number, row?: string, pageNumber?: number }} [args] `row` names a row of this leaf; `pageNumber`
+	 *   is the 1-based page of a paged read. An API refusal of page 1 is tagged with the row (the row is what refused); a later page's error
+	 *   carries `page` and no `route`, because the route has already answered.
 	 * @returns {Promise<any>} the page envelope
 	 */
 	async function page(leafName, args = {}) {
 		const name = String(leafName ?? "");
-		const plan = OFFICIAL_PLANS[name];
-		if (!plan) {
-			throw new ValidationError(
-				"VALIDATION_ROUTE",
-				`no official route table entry for ${JSON.stringify(name)} — the transport answers route-table leaf names only`
-			);
-		}
+		const plan = planFor(name, args?.row);
 		const { offset = 0, limit = PAGE_LIMIT } = args ?? {};
+		const pageNumber = Number.isInteger(args?.pageNumber) && args.pageNumber > 0 ? args.pageNumber : 1;
 		const path = plan.topLevel ? `/${plan.relative}` : siteScopedPath(await siteId(), plan.relative, {}, name);
-		return send("GET", path, { offset, limit });
+		if (pageNumber === 1) return send("GET", path, { offset, limit }, null, plan.routeId ?? null);
+		try {
+			return await send("GET", path, { offset, limit });
+		} catch (error) {
+			if (plan.routeId && error && typeof error === "object") error.page = pageNumber;
+			throw error;
+		}
 	}
 
 	/**

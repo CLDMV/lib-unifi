@@ -13,47 +13,33 @@
  *
  */
 
-import { self } from "@cldmv/slothlet/runtime";
-import { CapabilityError } from "../../lib/errors.mjs";
-import { legacyRead, officialGet, officialRead } from "../../lib/crud.mjs";
-import { officialNetworkFromDetail, legacyNetworkFromRow } from "../../lib/normalize/network.mjs";
+import { noSurface, walkRead } from "../../lib/crud.mjs";
+import { officialNetworkFromDetail } from "../../lib/normalize/network.mjs";
 
 /**
  * @fileoverview `networks.list()` — every network/VLAN the controller serves,
  * normalized onto
  * `network { id, name, vlan, cidr, gateway, dhcp { range, leaseSec }, dns { servers[], domain }, kind }`.
  *
- * The official Integration API path is preferred; the legacy
- * `rest/networkconf` path fills in what it cannot do. The official path reads
- * the networks overview page and then each network's details (the DHCP DNS
- * override lives only in the details), so a small network's handful of networks cost
- * one request each beyond the list.
+ * The official Integration API row is tried first; the legacy `rest/networkconf` row
+ * answers when it refuses. When the official row answers, the leaf reads the networks
+ * overview page and then each network's details (the DHCP DNS override lives only in the
+ * details), so a small network's handful of networks cost one request each beyond the
+ * list; the detail reads stay in the official lane.
  *
  * @returns {Promise<object[]>}
  * @throws {CapabilityError} when neither path can serve the read
  */
 export default async function list() {
-	const caps = await self.capabilities();
-	if (caps.networks === "official") {
-		const overview = await officialRead("networks.list", { idOf: (network) => network?.id });
-		const networks = [];
-		for (const entry of overview) {
-			const detail = await officialGet("networks.get", { id: entry.id });
-			const normalized = officialNetworkFromDetail(detail);
-			if (normalized) networks.push(normalized);
-		}
-		return networks;
+	const unavailable = () =>
+		noSurface("networks", "no networks surface: neither the official Integration API nor the legacy controller API answered the probe");
+	const overview = await walkRead("networks.list", { unavailable });
+	if (overview.lane === "legacy") return overview.data;
+	const networks = [];
+	for (const entry of overview.data) {
+		const detail = await walkRead("networks.get", { vars: { id: entry.id }, confine: { lane: "official" }, unavailable });
+		const normalized = officialNetworkFromDetail(detail.data);
+		if (normalized) networks.push(normalized);
 	}
-	if (caps.networks === "legacy") {
-		const rows = await legacyRead("networks.list");
-		return rows.map((row) => legacyNetworkFromRow(row)).filter(Boolean);
-	}
-	throw new CapabilityError(
-		"CAPABILITY_UNAVAILABLE",
-		"no networks surface: neither the official Integration API nor the legacy controller API answered the probe",
-		{
-			capability: "networks",
-			hint: "give createUnifi an apiKey or legacy credentials the controller accepts"
-		}
-	);
+	return networks;
 }

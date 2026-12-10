@@ -14,8 +14,8 @@
  */
 
 import { self } from "@cldmv/slothlet/runtime";
-import { CapabilityError, ValidationError } from "../../lib/errors.mjs";
-import { officialGet, legacyRead } from "../../lib/crud.mjs";
+import { ValidationError } from "../../lib/errors.mjs";
+import { laneOf, noSurface, walkRead } from "../../lib/crud.mjs";
 
 /**
  * @fileoverview `networks.get(id)` — one network's full row: the Integration
@@ -35,17 +35,18 @@ export default async function get(id) {
 	if (typeof id !== "string" || id.trim() === "") {
 		throw new ValidationError("VALIDATION_ID_REQUIRED", "networks.get needs the network id");
 	}
+	// An id belongs to one lane (an official UUID, a legacy `_id`): the read stays in the lane of the list the id came from, and walks
+	// that lane's rows.
 	const caps = await self.capabilities();
-	if (caps.networks === "official") {
-		return officialGet("networks.get", { id });
-	}
-	if (caps.networks === "legacy") {
-		const rows = await legacyRead("networks.get", { id });
-		return Array.isArray(rows) ? (rows[0] ?? null) : rows;
-	}
-	throw new CapabilityError(
-		"CAPABILITY_UNAVAILABLE",
-		"no network detail surface: neither the official Integration API nor the legacy controller API answered the probe",
-		{ capability: "networks", hint: "give createUnifi an apiKey or legacy credentials the controller accepts" }
-	);
+	const lane = await laneOf("networks.list", caps.networks);
+	const { data } = await walkRead("networks.get", {
+		vars: { id },
+		confine: { lane },
+		unavailable: () =>
+			noSurface(
+				"networks",
+				"no network detail surface: neither the official Integration API nor the legacy controller API answered the probe"
+			)
+	});
+	return lane === "legacy" && Array.isArray(data) ? (data[0] ?? null) : data;
 }

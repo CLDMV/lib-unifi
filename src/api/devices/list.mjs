@@ -13,9 +13,7 @@
  *
  */
 
-import { self } from "@cldmv/slothlet/runtime";
-import { CapabilityError } from "../../lib/errors.mjs";
-import { legacyRead, officialRead } from "../../lib/crud.mjs";
+import { noSurface, walkRead } from "../../lib/crud.mjs";
 
 /**
  * @fileoverview `devices.list()` — the Network gear the site manages (APs,
@@ -37,16 +35,9 @@ import { legacyRead, officialRead } from "../../lib/crud.mjs";
  * @throws {CapabilityError} when neither path can serve the read
  */
 export default async function list() {
-	const caps = await self.capabilities();
-	if (caps.devices === "official") {
-		return officialRead("devices.list", { idOf: (device) => device?.id });
-	}
-	if (caps.endpointVersion !== null) {
-		return legacyRead("devices.list");
-	}
-	throw new CapabilityError(
-		"CAPABILITY_UNAVAILABLE",
-		"no devices surface: neither the official Integration API nor the legacy controller API answered the probe",
-		{ capability: "devices", hint: "give createUnifi an apiKey or legacy credentials the controller accepts" }
-	);
+	const { data } = await walkRead("devices.list", {
+		unavailable: () =>
+			noSurface("devices", "no devices surface: neither the official Integration API nor the legacy controller API answered the probe")
+	});
+	return data;
 }

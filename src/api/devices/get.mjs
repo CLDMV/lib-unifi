@@ -14,8 +14,8 @@
  */
 
 import { self } from "@cldmv/slothlet/runtime";
-import { CapabilityError, ValidationError } from "../../lib/errors.mjs";
-import { officialGet, legacyRead } from "../../lib/crud.mjs";
+import { ValidationError } from "../../lib/errors.mjs";
+import { laneOf, noSurface, walkRead } from "../../lib/crud.mjs";
 import { normalizeMac } from "../../lib/normalize/client.mjs";
 
 /**
@@ -39,27 +39,24 @@ export default async function get(id) {
 	if (typeof id !== "string" || id.trim() === "") {
 		throw new ValidationError("VALIDATION_ID_REQUIRED", "devices.get needs the device id");
 	}
+	// An id belongs to one lane (an official UUID, a legacy MAC or `_id`): the read stays in the lane of the list the id came from, and
+	// walks that lane's rows.
 	const caps = await self.capabilities();
-	if (caps.devices === "official") {
-		return officialGet("devices.get", { id });
-	}
-	if (caps.endpointVersion !== null) {
-		// The legacy detail answers the { meta, data } envelope — the leaf
-		// returns the row.
+	const lane = await laneOf("devices.list", caps.devices);
+	const unavailable = () =>
+		noSurface("devices", "no device detail surface: neither the official Integration API nor the legacy controller API answered the probe");
+	let target = id;
+	if (lane === "legacy") {
 		// A MAC goes out lowercased; a list row's `_id` is resolved to its MAC; any other
 		// string passes through to stat/device/{x} as given (like clients.get).
-		let target = normalizeMac(id);
+		target = normalizeMac(id);
 		if (!target) {
-			const listed = await legacyRead("devices.list");
+			const listed = (await walkRead("devices.list", { confine: { lane: "legacy" }, unavailable })).data;
 			const row = (Array.isArray(listed) ? listed : []).find((entry) => entry?._id === id.trim());
 			target = normalizeMac(row?.mac) ?? id;
 		}
-		const rows = await legacyRead("devices.get", { id: target });
-		return Array.isArray(rows) ? (rows[0] ?? null) : rows;
 	}
-	throw new CapabilityError(
-		"CAPABILITY_UNAVAILABLE",
-		"no device detail surface: neither the official Integration API nor the legacy controller API answered the probe",
-		{ capability: "devices", hint: "give createUnifi an apiKey or legacy credentials the controller accepts" }
-	);
+	const { data } = await walkRead("devices.get", { vars: { id: target }, confine: { lane }, unavailable });
+	// The legacy detail answers the { meta, data } envelope — the leaf returns the row.
+	return lane === "legacy" && Array.isArray(data) ? (data[0] ?? null) : data;
 }

@@ -13,37 +13,25 @@
  *
  */
 
-import { self } from "@cldmv/slothlet/runtime";
-import { CapabilityError } from "../../lib/errors.mjs";
-import { legacyRead, officialRead } from "../../lib/crud.mjs";
-import { requireLegacy } from "../../lib/crud.mjs";
-import { officialSiteFromRow, legacySiteFromRow } from "../../lib/normalize/site.mjs";
+import { noSurface, walkRead } from "../../lib/crud.mjs";
 
 /**
  * @fileoverview `sites.list()` — every site the controller serves, normalized onto
  * `site { id, name, internalReference }`.
  *
  * The official Integration API path (`GET /sites`, the site overview rows) is
- * preferred; the legacy `stat/sites` path fills in what it cannot do (a legacy
- * row's `_id` is the site id and `attr_hidden_id` its internal reference).
+ * tried first; the legacy `stat/sites` path answers when the official rows refuse (a legacy
+ * row's `_id` is the site id and `attr_hidden_id` its internal reference). The rows are
+ * walked by the refusal walk (`lib/walk.mjs`): the row that answered is in
+ * `capabilities().operations["sites.list"]`.
  *
  * @returns {Promise<object[]>}
  * @throws {CapabilityError} when neither path can serve the read
  */
 export default async function list() {
-	const caps = await self.capabilities();
-	if (caps.official) {
-		const rows = await officialRead("sites.list", { idOf: (site) => site?.id });
-		return rows.map((row) => officialSiteFromRow(row)).filter(Boolean);
-	}
-	if (caps.endpointVersion !== null) {
-		await requireLegacy("sites");
-		const rows = await legacyRead("sites.list");
-		return rows.map((row) => legacySiteFromRow(row)).filter(Boolean);
-	}
-	throw new CapabilityError(
-		"CAPABILITY_UNAVAILABLE",
-		"no sites surface: neither the official Integration API nor the legacy controller API answered the probe",
-		{ capability: "sites", hint: "give createUnifi an apiKey or legacy credentials the controller accepts" }
-	);
+	const { data } = await walkRead("sites.list", {
+		unavailable: () =>
+			noSurface("sites", "no sites surface: neither the official Integration API nor the legacy controller API answered the probe")
+	});
+	return data;
 }

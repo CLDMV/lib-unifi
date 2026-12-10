@@ -14,8 +14,8 @@
  */
 
 import { self } from "@cldmv/slothlet/runtime";
-import { CapabilityError, ValidationError } from "../../lib/errors.mjs";
-import { officialGet, legacyRead } from "../../lib/crud.mjs";
+import { ValidationError } from "../../lib/errors.mjs";
+import { laneOf, noSurface, walkRead } from "../../lib/crud.mjs";
 import { normalizeMac } from "../../lib/normalize/client.mjs";
 
 /**
@@ -41,19 +41,20 @@ export default async function get(id) {
 	if (typeof id !== "string" || id.trim() === "") {
 		throw new ValidationError("VALIDATION_ID_REQUIRED", "clients.get needs the client id");
 	}
+	// An id belongs to one lane (an official UUID, a legacy MAC): the read stays in the lane of the list the id came from, and walks that
+	// lane's rows.
 	const caps = await self.capabilities();
-	if (caps.clients === "official") {
-		return officialGet("clients.get", { id });
-	}
-	if (caps.endpointVersion !== null) {
-		// The legacy detail answers the { meta, data } envelope — the leaf
-		// returns the row.
-		const rows = await legacyRead("clients.get", { id: normalizeMac(id) ?? id.trim() });
-		return Array.isArray(rows) ? (rows[0] ?? null) : rows;
-	}
-	throw new CapabilityError(
-		"CAPABILITY_UNAVAILABLE",
-		"no client detail surface: neither the official Integration API nor the legacy controller API answered the probe",
-		{ capability: "clients", hint: "give createUnifi an apiKey or legacy credentials the controller accepts" }
-	);
+	const lane = await laneOf("clients.list", caps.clients);
+	const { data } = await walkRead("clients.get", {
+		// The legacy detail is addressed by the client's MAC.
+		vars: { id: lane === "legacy" ? (normalizeMac(id) ?? id.trim()) : id },
+		confine: { lane },
+		unavailable: () =>
+			noSurface(
+				"clients",
+				"no client detail surface: neither the official Integration API nor the legacy controller API answered the probe"
+			)
+	});
+	// The legacy detail answers the { meta, data } envelope — the leaf returns the row.
+	return lane === "legacy" && Array.isArray(data) ? (data[0] ?? null) : data;
 }

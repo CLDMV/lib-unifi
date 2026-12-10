@@ -23,7 +23,7 @@
  */
 
 import { CapabilityError, ValidationError } from "./errors.mjs";
-import { legacyWrite } from "./crud.mjs";
+import { legacyOnly, walkWrite } from "./crud.mjs";
 import { classifyDevice } from "./devices/classify.mjs";
 import { readVia } from "./ip-lane.mjs";
 import { normalizeMac } from "./normalize/client.mjs";
@@ -242,7 +242,17 @@ export async function writeDeviceConfig({ row, ip, options = {}, dryRun, lane, c
 			throw refuse(error, "target-off-subnet");
 		throw error;
 	}
-	const done = await legacyWrite("devices.config.update", { id: row._id, data: { config_network: config } }, { dryRun });
+	// The device config is a legacy `rest/device/{id}` write with one row: the walk sends it (or, on a dry run, plans it) in the legacy lane.
+	const done = await walkWrite(
+		"devices.config.update",
+		{
+			vars: { id: row._id },
+			input: { config_network: config },
+			confine: { lane: "legacy" },
+			unavailable: (report) => legacyOnly("devices.config", report)
+		},
+		{ dryRun }
+	);
 	const identity = { mac: normalizeMac(row.mac), ip, id: row._id, write: "device-config", lane };
 	return dryRun ? { ...done, ...identity } : { ...done, ...identity, config };
 }
