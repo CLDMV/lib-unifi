@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T20:47:40-08:00 (1796878060)
+ *	@Last modified time: 2026-12-09T20:59:03-08:00 (1796878743)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -626,6 +626,36 @@ function isNetmask(value) {
 	return /^1*0*$/.test(bits);
 }
 
+/**
+ * Keys whose string value is an address or a host name / free text, never a plain label: a static-dns `value`, the DNS suffix, NTP and
+ * boot/TFTP/controller servers, a client's local DNS record and a resolver list.
+ */
+const HOST_OR_IP_KEYS = /^(?:value|dnssuffix|dhcpd_ntp_\d|dhcpd_.*_server|dhcpd_unifi_controller|local_dns_record|nameservers?)$/;
+
+/** True when the value is entirely one IPv4 or IPv6 address (not a MAC-shaped token). */
+function isBareIp(value) {
+	return /^\d{1,3}(?:\.\d{1,3}){3}$/.test(value) || (isIpv6(value) && !MAC_SHAPED.test(value));
+}
+
+/** A numeric value under a name-bearing key (a name that is a number) is scrubbed too; counts such as `num_user` are not names. */
+function isNameLikeKey(key) {
+	return ((NAME_KEYS.test(key) && !/^num_/.test(key)) || key === "network" || key === "text") && !/^nameservers?$/.test(key);
+}
+
+/**
+ * An ISO timestamp that carries a UTC offset, rewritten to the same instant in UTC (`Z`), so the console's zone does not show.
+ * @param {string} value
+ * @returns {string|null} the rewritten timestamp, or null when the value is not an ISO timestamp with an offset
+ */
+function toUtcIso(value) {
+	const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(\.\d+)?)?)([+-])(\d{2}):?(\d{2})$/.exec(value);
+	if (!match) return null;
+	const time = Date.parse(`${match[1]}${match[3]}${match[4]}:${match[5]}`);
+	if (Number.isNaN(time)) return null;
+	const iso = new Date(time).toISOString();
+	return match[2] ? iso : iso.replace(".000Z", "Z");
+}
+
 /** Documentation MAC prefix (00:00:5e:00:53:xx — RFC 7042's documentation range). */
 const DOC_MAC_PREFIX = "00:00:5e:00:53:";
 
@@ -809,7 +839,15 @@ export function scrub(value, scrubber = createScrubber(), endpoint = "") {
 		if (typeof node === "string") {
 			let out = node;
 			if (isSecretKey(key)) return scrubber.number(out);
-			if (NAME_KEYS.test(key) && out.trim() !== "") return scrubber.name(key, out);
+			// Fields that hold an address OR a host name (a static-dns `value` is an IP for A/AAAA/forward rows and a name or free
+			// text for CNAME/MX/NS/SRV/TXT): a bare IPv4/IPv6 keeps its shape through the pattern pass below, anything else is a name.
+			const hostLike = HOST_OR_IP_KEYS.test(key);
+			if (hostLike && out.trim() !== "" && !isBareIp(out)) return scrubber.name(key, out);
+			if (key === "attr_hidden_id" && out !== "default" && out.trim() !== "") return scrubber.name(key, out);
+			if (key === "msg") return /^api\.err\.[A-Za-z.]+$/.test(out) ? out : scrubber.name(key, out);
+			const utc = toUtcIso(out);
+			if (utc) return utc;
+			if (!hostLike && NAME_KEYS.test(key) && out.trim() !== "") return scrubber.name(key, out);
 			if (/(?:^|_)netmask$/.test(key) && isNetmask(out)) return out;
 			// A bare `network` string (stat/sta rows) is the network's NAME and a TXT record's `text` is free text.
 			// `networkId`-style keys are ids and keep the pattern pass.
@@ -831,7 +869,11 @@ export function scrub(value, scrubber = createScrubber(), endpoint = "") {
 			out = out.replace(DOMAIN_PATTERN, (domain) => (RFC2606.test(domain) ? domain : scrubber.domain(domain)));
 			return out;
 		}
-		if (typeof node === "number" && Number.isFinite(node) && (isSecretKey(key) || NUMERIC_SECRET_KEYS.test(key))) {
+		if (
+			typeof node === "number" &&
+			Number.isFinite(node) &&
+			(isSecretKey(key) || NUMERIC_SECRET_KEYS.test(key) || isNameLikeKey(key) || HOST_OR_IP_KEYS.test(key))
+		) {
 			return scrubber.number(node);
 		}
 		if (Array.isArray(node)) return node.map((entry) => walk(entry, key));

@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T20:51:02-08:00 (1796878262)
+ *	@Last modified time: 2026-12-09T20:59:04-08:00 (1796878744)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -95,6 +95,16 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 	if (typeof send !== "function") throw new Error("record() needs a fetch");
 	if (!baseUrl || !credentials?.username || !credentials?.password)
 		throw new Error("record() needs baseUrl and credentials.username/password");
+	// A fixed message: undici's own "Failed to parse URL from ..." would echo the maintainer's value.
+	const parsedBase = (() => {
+		try {
+			return new URL(String(baseUrl));
+		} catch {
+			return null;
+		}
+	})();
+	if (!parsedBase || !/^https?:$/.test(parsedBase.protocol))
+		throw new Error("BASE_URL is not a valid http(s) URL (expected https://host[:port])");
 	const siteSegment = segment(site);
 	if (!siteSegment) throw new Error("record() needs a site that is a plain name");
 	const base = String(baseUrl).replace(/\/+$/, "");
@@ -215,7 +225,9 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 		await official("official-info", "info");
 		const sites = await official("official-sites", "sites");
 		const siteRows = rowsOf(sites);
-		const siteRow = siteRows.find((row) => row?.internalReference === site || row?.name === site) ?? siteRows[0];
+		const matched = siteRows.find((row) => row?.internalReference === site || row?.name === site);
+		if (!matched && siteRows.length > 0) log("no official site matches --site; the first official site is used");
+		const siteRow = matched ?? siteRows[0];
 		const siteId = segment(siteRow?.id);
 		await official("official-pending-devices", "pending-devices");
 		await official("official-dpi-applications", "dpi/applications");
