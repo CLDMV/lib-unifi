@@ -36,10 +36,12 @@ import { prepareNetworks } from "./rules.mjs";
 
 /** Client detail reads in flight at once (the same limit as `topology.build`'s device details). */
 export const DETAIL_CONCURRENCY = 4;
-/** How long a lane's networks are trusted without a network write, a login or a refresh. */
+/** How long a lane's networks are trusted. A network write or a different controller drops them sooner; a login or a same-controller refresh does not. */
 export const NETWORKS_MAX_AGE_MS = 5 * 60 * 1000;
 /** The most client MACs remembered; the oldest are dropped first. */
 export const MAC_CACHE_CAP = 5000;
+/** How long a client found to have no MAC on record (a 404, an answer without a MAC, one for another id) is not asked again: it may have reconnected. A MAC stays for the connection. */
+export const MAC_ABSENT_MS = 5 * 60 * 1000;
 /** How long a detail read that failed for a reason that may pass (a 5xx, a timeout, a transport error) is not asked again. */
 export const MAC_RETRY_MS = 60 * 1000;
 /** Consecutive failures that are not 404s after which a call stops starting detail reads. */
@@ -53,7 +55,7 @@ const networkReads = new Map();
 const networkStatus = new Map();
 /** @type {Map<string, { mac: string, epoch: string }>} */
 const clientMacs = new Map();
-/** Detail reads that learned nothing: `until` is the time (ms) the read may be tried again, Infinity for the rest of the epoch. */
+/** Detail reads that learned nothing: `until` is the time (ms) the read may be tried again. */
 /** @type {Map<string, { epoch: string, until: number }>} */
 const macMisses = new Map();
 /** Detail reads in flight, shared by concurrent calls. */
@@ -178,7 +180,7 @@ async function readMac(id) {
  * The MACs of official clients, from each client's detail (the overview rows carry none): cached ones first, the rest read
  * `DETAIL_CONCURRENCY` at a time, concurrent calls sharing one read per client.
  *
- * What a read learns is remembered, per epoch: a MAC, or that there is none (an answer without one, for another id, or a 404). A failure
+ * What a read learns is remembered, per connection: a MAC for as long as the connection lasts, or that there is none (an answer without one, for another id, or a 404) for `MAC_ABSENT_MS`. A failure
  * that may pass (a 5xx, a timeout, a transport error) is remembered for `MAC_RETRY_MS`. After `MAC_BREAKER` failures in a row that are not
  * 404s, the call starts no more reads: the clients left are `skipped` in the report and nothing is remembered about them.
  * @param {string[]} ids official client ids
@@ -236,7 +238,7 @@ export async function macsFor(ids) {
 				if (clientMacs.size > MAC_CACHE_CAP) clientMacs.delete(clientMacs.keys().next().value);
 			} else {
 				failed += 1;
-				macMisses.set(entry.key, { epoch, until: outcome.permanent ? Infinity : Date.now() + MAC_RETRY_MS });
+				macMisses.set(entry.key, { epoch, until: Date.now() + (outcome.permanent ? MAC_ABSENT_MS : MAC_RETRY_MS) });
 				if (macMisses.size > MAC_CACHE_CAP) macMisses.delete(macMisses.keys().next().value);
 				if (outcome.error) {
 					lastError = outcome.error;
