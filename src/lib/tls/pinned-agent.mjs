@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T21:19:52-08:00 (1796879992)
+ *	@Last modified time: 2026-12-09T22:00:48-08:00 (1796882448)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -82,6 +82,8 @@ export class PinnedAgent extends https.Agent {
 	#connectTimeoutMs;
 	/** Sockets still handshaking inside `createConnection`, each with the function that fails its request. */
 	#pending = new Map();
+	/** Requests handed to this agent and not yet closed, so `close()` can keep their errors from going unhandled. */
+	#requests = new Set();
 	#closed = false;
 
 	/**
@@ -92,6 +94,22 @@ export class PinnedAgent extends https.Agent {
 		super({ keepAlive: true, maxCachedSessions: 0, scheduling: "lifo" });
 		this.#pins = pins;
 		this.#connectTimeoutMs = connectTimeoutMs;
+	}
+
+	/**
+	 * Remembers the request behind a connection. `createConnection` only sees the agent's options, and it needs to know
+	 * whether the request was already destroyed (an abort before it had a socket): such a request is not told about a
+	 * later failure of its connection, because the error would reach it with nobody listening. (Slothlet removes the
+	 * listeners a composed instance added, at shutdown; an 'error' emitted after that is thrown as unhandled.)
+	 *
+	 * @param {import("node:http").ClientRequest} req
+	 * @param {object} options
+	 * @param  {...unknown} rest
+	 */
+	addRequest(req, options, ...rest) {
+		this.#requests.add(req);
+		req.once("close", () => this.#requests.delete(req));
+		return super.addRequest(req, { ...options, [REQUEST]: req }, ...rest);
 	}
 
 	/**
@@ -108,7 +126,7 @@ export class PinnedAgent extends https.Agent {
 			return;
 		}
 		// The request's own `path` is an HTTP path here, not a socket path: it must not reach the connect options.
-		const { path: _httpPath, socketPath: _socketPath, ...connectOptions } = options;
+		const { path: _httpPath, socketPath: _socketPath, [REQUEST]: request, ...connectOptions } = options;
 		void _httpPath;
 		void _socketPath;
 		const socket = tls.connect({
@@ -128,6 +146,9 @@ export class PinnedAgent extends https.Agent {
 			settled = true;
 			this.#pending.delete(socket);
 			socket.destroy();
+			// A request destroyed before it had a socket (an abort) has already been answered; telling it now would only raise
+			// an 'error' on a request nobody listens to.
+			if (request?.destroyed) return;
 			callback(err);
 		};
 		this.#pending.set(socket, fail);
@@ -159,11 +180,16 @@ export class PinnedAgent extends https.Agent {
 	/** Closes the agent: destroys the sockets still handshaking (failing their requests), then the pooled and active ones. */
 	close() {
 		this.#closed = true;
+		// Keep an error on a request that is still running from being unhandled, should its listeners already be gone.
+		for (const req of this.#requests) req.on("error", () => {});
 		for (const fail of [...this.#pending.values()]) fail(closedError());
 		this.#pending.clear();
 		this.destroy();
 	}
 }
+
+/** The key under which `addRequest` hands the request to `createConnection`. */
+const REQUEST = Symbol("lib-unifi.request");
 
 /** The error a request gets when its agent has been closed. */
 function closedError() {
