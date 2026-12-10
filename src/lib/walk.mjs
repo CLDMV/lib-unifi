@@ -36,7 +36,7 @@
  * When no row answers: two or more rows tried gives `CAPABILITY_UNAVAILABLE` carrying every attempt; exactly one row tried rethrows
  * that row's own error (with the attempts).
  *
- * The per-instance row cache holds only the row that answered, keyed to the connection token (the controller the probe saw: a 401 re-login keeps it, a different controller drops it); it is never written by a dry run or a terminal
+ * The per-instance row cache holds only the row that answered, keyed to the connection token (a 401 re-login keeps it; a probe that reads a different surface or version drops it); it is never written by a dry run or a terminal
  * error, and a refusal from the cached row evicts it.
  *
  * @typedef {{ row: string, lane: string, method: string|null, path: string|null, form: string|null, outcome: string, status: number|null,

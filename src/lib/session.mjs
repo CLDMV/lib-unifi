@@ -40,8 +40,12 @@
  */
 let epoch = 0;
 
-/** @type {string|null} the identity of the controller the last probe saw */
-let identity = null;
+/**
+ * What the probes have read of the controller so far, field by field. A field a probe could not read (null) leaves the last known value
+ * in place, so a probe that read less than the one before it is not a different controller.
+ * @type {{ surface: string|null, network: string|null, os: string|null }}
+ */
+let known = { surface: null, network: null, os: null };
 
 /** @type {object|null} cached capability probe result */
 let probeCache = null;
@@ -76,38 +80,40 @@ export function bumpEpoch() {
 }
 
 /**
- * Who a probe report says the controller is: the surface and the Network and UniFi OS versions. Which lanes answered is not part of it: a
- * lane that is briefly unreachable during a refresh is the same controller. Credentials and addresses are not part of it either; both are
- * fixed at compose time, so a change of either is a new instance.
+ * What a probe report says the controller is: the surface and the Network and UniFi OS versions, each null when the probe could not read
+ * it. Which lanes answered is not part of it: a lane that is briefly unreachable is the same controller. Credentials and addresses are not
+ * part of it either; both are fixed at compose time, so a change of either is a new instance.
  * @param {{ controller?: { surface?: string|null, network?: { version?: string|null }, os?: { version?: string|null } }|null }} report
- * @returns {string}
+ * @returns {{ surface: string|null, network: string|null, os: string|null }}
  */
 export function controllerIdentity(report) {
 	const c = report?.controller ?? {};
-	return JSON.stringify([c.surface ?? null, c.network?.version ?? null, c.os?.version ?? null]);
+	return { surface: c.surface ?? null, network: c.network?.version ?? null, os: c.os?.version ?? null };
 }
 
 /**
- * Records the controller a probe just saw. The first probe only records it. A later probe that sees a different controller bumps the
- * epoch, which drops the row cache (the entries are keyed to the old token); one that sees the same controller leaves everything alone.
+ * Records what a probe just read of the controller. A field counts as changed only when the probe read it and an earlier probe had read a
+ * different value: a field the probe could not read (null) is unknown, not different, and a field that was unknown and is now read is not
+ * a change either. The last known values are kept, merged with what this probe read. A change in any field bumps the epoch, which drops
+ * the row cache (its entries are keyed to the old token); otherwise everything is left alone.
  * @param {object} report the probe result
  * @returns {boolean} true when the controller changed
  */
 export function adoptController(report) {
-	const next = controllerIdentity(report);
-	const changed = identity !== null && identity !== next;
-	identity = next;
+	const seen = controllerIdentity(report);
+	const changed = Object.keys(known).some((field) => known[field] !== null && seen[field] !== null && known[field] !== seen[field]);
+	known = Object.fromEntries(Object.keys(known).map((field) => [field, seen[field] ?? known[field]]));
 	if (changed) bumpEpoch();
 	return changed;
 }
 
 /**
- * The token a cached route choice is keyed to: the connection epoch plus the identity of the controller the last probe saw. A 401
- * re-login does not change it; a different controller does.
+ * The token a cached route choice is keyed to: the connection epoch, which bumps only when a probe reads a different controller. A 401
+ * re-login does not change it, and neither does a probe that could read less than the one before it.
  * @returns {string}
  */
 export function epochToken() {
-	return `${epoch}:${identity ?? "-"}`;
+	return String(epoch);
 }
 
 /**
