@@ -1,0 +1,528 @@
+/**
+ *
+ *	@Project: @cldmv/lib-unifi
+ *	@Filename: tests/recorder-requests.test.vitest.mjs
+ *	@Date: 2026-12-09T20:31:00-08:00 (1796877060)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-09T20:31:49-08:00 (1796877109)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview The fixture recorder's request list (tests/recorder.mjs `record()`), driven by a mock fetch. Nothing here
+ * touches a network: the recorder is handed a fake `fetch` and an output directory under the repo's gitignored `tmp/`.
+ *
+ * The recorder is the maintainer's tool: it may send GETs plus the one login POST and nothing else, every read must be one
+ * the reads table names, and every identifier a controller could answer with must be gone from the files it writes.
+ * All planted values below are documentation values (RFC 2606 / 5737 / 3849 / 7042); they only have to be recognisable.
+ */
+
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import * as recorder from "./recorder.mjs";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const BASE = "https://192.0.2.1";
+const SITE = "example-site";
+const CREDENTIALS = { username: "planted-login-user", password: "planted-password-0001", apiKey: "planted-apikey-0001" };
+
+/** The identifiers a controller could answer with, planted into every response. */
+const P = {
+	mac: "00:00:5e:00:53:a1",
+	mac2: "00:00:5e:00:53:a2",
+	bareMac: "00005e0053a3",
+	ip: "192.0.2.77",
+	ip2: "198.51.100.77",
+	ipv6: "2001:db8:aaaa:bbbb::77",
+	host: "planted-host.home.arpa",
+	target: "planted-target.lan.home.arpa",
+	email: "planted.person@example.com",
+	person: "Planted Person Name",
+	siteDesc: "Planted Site Description",
+	token: "planted-token-0001",
+	serial: "PLANTED-SERIAL-9",
+	hex24: "abcdef0123456789abcdef01",
+	uuid: "9f8e7d6c-5b4a-4321-8abc-0123456789ab",
+	uuid2: "9f8e7d6c-5b4a-4321-8abc-0123456789ac"
+};
+const PLANTED_VALUES = Object.values(P);
+const SECRETS = [CREDENTIALS.password, CREDENTIALS.apiKey, "planted-session-cookie", "planted-csrf-token"];
+
+/** The reads the recorder is allowed to send (mirrors scratch FINDINGS.md): method + pattern, per lane. {site} and {siteId} are the run's. */
+const LEGACY_PATTERNS = [
+	"api/s/{site}/stat/sysinfo",
+	"api/stat/sites",
+	"api/s/{site}/stat/device",
+	"api/s/{site}/stat/device/{mac}",
+	"api/s/{site}/stat/sta",
+	"api/s/{site}/rest/user",
+	"api/s/{site}/rest/networkconf",
+	"api/s/{site}/rest/portconf",
+	"v2/api/site/{site}/static-dns",
+	"api/s/{site}/rest/static-dns",
+	"v2/api/site/{site}/radius/users",
+	"v2/api/site/{site}/user",
+	"v2/api/site/{site}/user/{id}",
+	"api/s/{site}/rest/admin",
+	"api/stat/admin",
+	"api/bootstrap"
+];
+const OFFICIAL_TOP_PATTERNS = ["info", "sites", "pending-devices", "dpi/applications", "dpi/categories", "countries"];
+const OFFICIAL_SITE_PATTERNS = [
+	"sites/{siteId}/networks",
+	"sites/{siteId}/networks/{id}",
+	"sites/{siteId}/clients",
+	"sites/{siteId}/clients/{id}",
+	"sites/{siteId}/devices",
+	"sites/{siteId}/devices/{id}",
+	"sites/{siteId}/devices/{id}/statistics/latest",
+	"sites/{siteId}/device-tags",
+	"sites/{siteId}/dns/policies",
+	"sites/{siteId}/firewall/policies",
+	"sites/{siteId}/firewall/policies/ordering",
+	"sites/{siteId}/firewall/zones",
+	"sites/{siteId}/acl-rules",
+	"sites/{siteId}/acl-rules/ordering",
+	"sites/{siteId}/traffic-matching-lists",
+	"sites/{siteId}/wifi/broadcasts",
+	"sites/{siteId}/wifi/broadcasts/{id}",
+	"sites/{siteId}/radius/profiles",
+	"sites/{siteId}/hotspot/vouchers",
+	"sites/{siteId}/switching/lags",
+	"sites/{siteId}/switching/lags/{id}",
+	"sites/{siteId}/switching/switch-stacks",
+	"sites/{siteId}/switching/switch-stacks/{id}",
+	"sites/{siteId}/switching/mc-lag-domains",
+	"sites/{siteId}/switching/mc-lag-domains/{id}",
+	"sites/{siteId}/vpn/servers",
+	"sites/{siteId}/vpn/site-to-site-tunnels",
+	"sites/{siteId}/wans"
+];
+const ALLOWED_PATTERNS = new Set([
+	...LEGACY_PATTERNS.map((p) => `legacy:${p}`),
+	...OFFICIAL_TOP_PATTERNS.map((p) => `official:${p}`),
+	...OFFICIAL_SITE_PATTERNS.map((p) => `official:${p}`)
+]);
+
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+/** One official row carrying every kind of identifier. */
+const officialRow = (id) => ({
+	id,
+	name: P.person,
+	macAddress: P.mac,
+	ipAddress: P.ip,
+	hostname: P.host,
+	serialNumber: P.serial,
+	apiToken: P.token,
+	deviceId: P.uuid2,
+	type: "GATEWAY",
+	state: "ONLINE",
+	enabled: true
+});
+const page = (rows) => ({ offset: 0, limit: 25, count: rows.length, totalCount: rows.length, data: rows });
+
+/** The planted answer for one request path (after `{base}`), or null for "not found". */
+function answer(path, { overrides = {} } = {}) {
+	for (const [needle, body] of Object.entries(overrides)) if (path.includes(needle)) return body;
+	const rest = path.replace("/proxy/network/", "");
+	const env = (rows) => ({ meta: { rc: "ok" }, data: rows });
+	const legacyAdmin = {
+		_id: P.hex24,
+		name: P.person,
+		email: P.email,
+		role: "admin",
+		is_super: true,
+		isSuper: true,
+		x_shadow: P.token,
+		last_ip: P.ip,
+		last_site_name: P.siteDesc
+	};
+	const dnsRows = [
+		{ _id: P.hex24, enabled: true, key: P.host, record_type: "forward", value: P.ip, ttl: 300, comment: P.person },
+		{ _id: P.uuid, enabled: true, key: P.target, record_type: "CNAME", value: P.host, ttl: 60, priority: 10, weight: 5, port: 53 },
+		{ _id: P.hex24.replace("a", "b"), enabled: false, key: `www.${P.host}`, record_type: "A", value: P.ip2 }
+	];
+	if (rest === "api/s/example-site/stat/sysinfo") {
+		return env([
+			{
+				version: "9.3.43",
+				build: "atag_9.3.43_00000",
+				hostname: P.host,
+				name: P.person,
+				ubnt_device_type: "UDMPRO",
+				update_available: false,
+				anonymous_controller_id: P.uuid,
+				device_id: P.hex24,
+				x_serial: P.serial
+			}
+		]);
+	}
+	if (rest === "api/stat/sites") return env([{ _id: P.hex24, name: "default", desc: P.siteDesc, attr_hidden_id: P.uuid }]);
+	if (rest === "api/s/example-site/stat/device") {
+		return env([
+			{
+				_id: P.hex24,
+				mac: P.mac,
+				ip: P.ip,
+				name: P.person,
+				type: "udm",
+				model: "UDMPRO",
+				serial: P.serial,
+				x_authkey: P.token,
+				config_network: {
+					type: "static",
+					ip: P.ip,
+					netmask: "255.255.255.0",
+					gateway: P.ip2,
+					dns1: P.ip2,
+					dns2: P.ipv6,
+					dnssuffix: P.host,
+					bonding_enabled: false
+				},
+				wan1: { ip: P.ip2, mac: P.mac2 },
+				network_table: [{ ip_subnet: `${P.ip}/24`, name: P.person }]
+			}
+		]);
+	}
+	if (rest.startsWith("api/s/example-site/stat/device/")) {
+		return env([
+			{
+				_id: P.hex24,
+				mac: P.mac,
+				ip: P.ip,
+				name: P.person,
+				type: "udm",
+				serial: P.serial,
+				config_network: { type: "dhcp", ip: P.ip2 },
+				port_table: [{ port_idx: 1, name: P.person, mac: P.mac2 }]
+			}
+		]);
+	}
+	if (rest === "api/s/example-site/stat/sta")
+		return env([
+			{
+				_id: P.hex24,
+				mac: P.bareMac,
+				ip: P.ip,
+				hostname: P.host,
+				fixed_ip: P.ip2,
+				use_fixedip: true,
+				network: P.person,
+				last_seen_by_uap: P.mac2
+			}
+		]);
+	if (rest === "api/s/example-site/rest/user")
+		return env([
+			{
+				_id: P.hex24,
+				mac: P.mac2,
+				name: P.person,
+				hostname: P.host,
+				fixed_ip: P.ip,
+				use_fixedip: true,
+				local_dns_record: P.host,
+				note: P.person
+			}
+		]);
+	if (rest === "api/s/example-site/rest/networkconf") {
+		return env([
+			{
+				_id: P.hex24,
+				name: P.person,
+				purpose: "corporate",
+				ip_subnet: `${P.ip}/24`,
+				ipaddr_subnet: `${P.ip2}/24`,
+				networkgroup: "LAN",
+				is_nat: true,
+				dhcpd_gateway: P.ip,
+				domain_name: P.host,
+				vlan: 20,
+				x_wan_password: P.token,
+				wan_ip: P.ip2
+			}
+		]);
+	}
+	if (rest === "api/s/example-site/rest/portconf") return env([{ _id: P.hex24, name: P.person, poe_mode: "auto", x_secret: P.token }]);
+	if (rest === "v2/api/site/example-site/static-dns" || rest === "api/s/example-site/rest/static-dns")
+		return rest.startsWith("v2/") ? dnsRows : env(dnsRows);
+	if (rest === "v2/api/site/example-site/radius/users") return [{ _id: P.hex24, name: P.person, x_password: P.token, vlan: 10 }];
+	if (rest === "v2/api/site/example-site/user") return [legacyAdmin];
+	if (rest.startsWith("v2/api/site/example-site/user/")) return legacyAdmin;
+	if (rest === "api/s/example-site/rest/admin" || rest === "api/stat/admin") return env([legacyAdmin]);
+	if (rest === "api/bootstrap") return null;
+	// official lane
+	if (path === "/proxy/network/integration/v1/info") return { applicationVersion: "9.3.43", apiKey: P.token, hostname: P.host };
+	if (path === "/proxy/network/integration/v1/sites") return page([{ id: P.uuid, internalReference: SITE, name: P.person }]);
+	if (/\/statistics\/latest$/.test(path))
+		return {
+			cpuUtilizationPct: 8.5,
+			memoryUtilizationPct: 42.1,
+			uptimeSec: 864000,
+			lastHeartbeatAt: "2026-11-28T00:00:00Z",
+			uplink: { rxRateBps: 1200, txRateBps: 340, ip: P.ip },
+			interfaces: { radios: [{ frequencyGHz: 5, txRetriesPct: 1.2, mac: P.mac }] },
+			macAddress: P.mac,
+			serialNumber: P.serial
+		};
+	if (/firewall\/policies\/ordering$/.test(path))
+		return { orderedFirewallPolicyIds: { beforeSystemDefined: [P.uuid], afterSystemDefined: [P.uuid2] }, owner: P.person };
+	if (/acl-rules\/ordering$/.test(path)) return { orderedAclRuleIds: [P.uuid, P.uuid2], owner: P.person };
+	if (/\/(networks|clients|devices|switching\/lags|switching\/switch-stacks|switching\/mc-lag-domains|wifi\/broadcasts)\/[^/]+$/.test(path))
+		return officialRow(P.uuid);
+	if (path.includes("/integration/v1/")) return page([officialRow(P.uuid)]);
+	return null;
+}
+
+/**
+ * A mock fetch: answers from `answer()`, keeps every call, and sends nothing anywhere.
+ * @param {{ overrides?: Record<string, any>, failing?: string[], throwing?: string[] }} [options]
+ */
+function mockFetch(options = {}) {
+	const calls = [];
+	const fetchMock = async (url, init = {}) => {
+		const method = init.method ?? "GET";
+		calls.push({ url: String(url), method, init });
+		const path = new URL(String(url)).pathname;
+		if (method === "POST" && path === "/api/auth/login") {
+			return new Response("{}", {
+				status: 200,
+				headers: { "set-cookie": "TOKEN=planted-session-cookie; path=/; httponly", "x-csrf-token": "planted-csrf-token" }
+			});
+		}
+		if (options.throwing?.some((needle) => path.includes(needle))) throw new TypeError(`boom ${P.host} ${P.ip}`);
+		if (options.failing?.some((needle) => path.includes(needle))) return new Response(`{"detail":"${P.person}"}`, { status: 500 });
+		const body = answer(path, options);
+		if (body === null) return new Response(`Cannot GET ${path}`, { status: 404 });
+		return json(body);
+	};
+	return { fetch: fetchMock, calls };
+}
+
+let scratch;
+beforeEach(() => {
+	mkdirSync(join(root, "tmp"), { recursive: true });
+	scratch = mkdtempSync(join(root, "tmp", "recorder-requests-"));
+});
+afterEach(() => {
+	rmSync(scratch, { recursive: true, force: true });
+});
+
+const run = async (options = {}) => {
+	const { fetch, calls } = mockFetch(options);
+	const outDir = join(scratch, "out");
+	const requests = await recorder.record({ fetch, baseUrl: BASE, site: SITE, credentials: { ...CREDENTIALS }, outDir, log: () => {} });
+	return { requests, calls, outDir };
+};
+const readOutput = (outDir) => {
+	const files = readdirSync(outDir);
+	return { files, text: files.map((f) => readFileSync(join(outDir, f), "utf8")).join("\n") };
+};
+
+describe("the recorder's request list", () => {
+	test("exports record() and returns the request list", async () => {
+		const { requests } = await run();
+		expect(Array.isArray(requests)).toBe(true);
+		expect(requests.length).toBeGreaterThan(20);
+		for (const request of requests) expect(Object.keys(request).sort()).toEqual(["lane", "method", "pattern", "url"]);
+	});
+
+	test("(a) nothing but GETs, plus the single login POST", async () => {
+		const { requests, calls } = await run();
+		const nonGet = requests.filter((r) => r.method !== "GET");
+		expect(nonGet).toHaveLength(1);
+		expect(nonGet[0]).toMatchObject({ method: "POST", pattern: "api/auth/login", lane: "login" });
+		expect(new URL(nonGet[0].url).pathname).toBe("/api/auth/login");
+		// The list is what actually went over the (mock) wire, nothing more and nothing less.
+		expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(requests.map((r) => `${r.method} ${r.url}`));
+		for (const call of calls.filter((c) => c.method === "GET")) {
+			expect(call.init.body, call.url).toBeUndefined();
+			expect(call.init.redirect, call.url).toBe("manual");
+		}
+		expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+	});
+
+	test("(b) every read is one the reads table names, on the lane's own prefix, with no query string", async () => {
+		const { requests } = await run();
+		for (const request of requests.filter((r) => r.method === "GET")) {
+			expect(ALLOWED_PATTERNS.has(`${request.lane}:${request.pattern}`), `${request.lane}:${request.pattern}`).toBe(true);
+			const url = new URL(request.url);
+			expect(url.origin).toBe(BASE);
+			expect(url.search).toBe("");
+			expect(url.pathname.startsWith(request.lane === "legacy" ? "/proxy/network/" : "/proxy/network/integration/v1/")).toBe(true);
+		}
+		// Every pattern in the table is actually read when the controller answers the lists.
+		const seen = new Set(requests.filter((r) => r.method === "GET").map((r) => `${r.lane}:${r.pattern}`));
+		for (const expected of ALLOWED_PATTERNS) expect(seen.has(expected), expected).toBe(true);
+	});
+
+	test("the issue reads are in: static-dns v1 (#10), admins (#11), forward rows (#13), gateway rows and networks (#25)", async () => {
+		const { requests } = await run();
+		const urls = requests.map((r) => new URL(r.url).pathname);
+		for (const wanted of [
+			`/proxy/network/api/s/${SITE}/rest/static-dns`,
+			`/proxy/network/api/s/${SITE}/rest/admin`,
+			"/proxy/network/api/stat/admin",
+			`/proxy/network/v2/api/site/${SITE}/user`,
+			`/proxy/network/v2/api/site/${SITE}/static-dns`,
+			`/proxy/network/api/s/${SITE}/stat/device`,
+			`/proxy/network/api/s/${SITE}/rest/networkconf`,
+			`/proxy/network/api/s/${SITE}/stat/sysinfo`
+		]) {
+			expect(urls, wanted).toContain(wanted);
+		}
+		// The get-admins command is a POST; the recorder never sends it.
+		expect(urls.some((u) => u.includes("cmd/sitemgr"))).toBe(false);
+	});
+
+	test("detail reads use the first row's id from the list answer, never a hostile one", async () => {
+		const { requests } = await run();
+		const paths = requests.map((r) => new URL(r.url).pathname);
+		expect(paths).toContain(`/proxy/network/api/s/${SITE}/stat/device/${P.mac}`);
+		expect(paths).toContain(`/proxy/network/v2/api/site/${SITE}/user/${P.hex24}`);
+		expect(paths).toContain(`/proxy/network/integration/v1/sites/${P.uuid}/devices/${P.uuid}/statistics/latest`);
+
+		const hostile = await run({
+			overrides: {
+				"integration/v1/sites/9f8e7d6c-5b4a-4321-8abc-0123456789ab/clients": page([{ ...officialRow("../../../etc"), id: "../../../etc" }]),
+				[`/api/s/${SITE}/stat/device`]: { meta: { rc: "ok" }, data: [{ mac: "00:00:5e:00:53:a1/../../rest/user" }] }
+			}
+		});
+		for (const request of hostile.requests) {
+			expect(request.url, request.url).not.toContain("..");
+			expect(request.url, request.url).not.toContain("etc");
+		}
+		expect(hostile.requests.some((r) => r.pattern === "sites/{siteId}/clients/{id}")).toBe(false);
+		expect(hostile.requests.some((r) => r.pattern === "api/s/{site}/stat/device/{mac}")).toBe(false);
+	});
+
+	test("a read that fails (HTTP error or thrown) is recorded as failed and the run goes on", async () => {
+		const { requests, outDir } = await run({ failing: ["/rest/admin"], throwing: ["/stat/sysinfo", "/dns/policies"] });
+		expect(requests.some((r) => r.pattern === "api/s/{site}/rest/admin")).toBe(true);
+		expect(requests.some((r) => r.pattern === "sites/{siteId}/wans")).toBe(true);
+		const { files, text } = readOutput(outDir);
+		expect(files).toContain("index.json");
+		const index = JSON.parse(readFileSync(join(outDir, "index.json"), "utf8"));
+		const byName = Object.fromEntries(index.reads.map((r) => [r.name, r]));
+		expect(byName["legacy-admins-rest"]).toMatchObject({ status: "failed", reason: "http 500" });
+		expect(byName["legacy-sysinfo"]).toMatchObject({ status: "failed" });
+		expect(byName["legacy-bootstrap"]).toMatchObject({ status: "failed", reason: "http 404" });
+		expect(byName["legacy-admins-stat"]).toMatchObject({ status: "recorded" });
+		// A failed read leaves no answer file and no error text from the controller or the thrown error.
+		expect(files).not.toContain("legacy-admins-rest.json");
+		for (const value of PLANTED_VALUES) expect(text.includes(value), value).toBe(false);
+	});
+
+	test("a failed login stops the run before any read and says so", async () => {
+		const calls = [];
+		const fetchMock = async (url, init = {}) => {
+			calls.push(`${init.method ?? "GET"} ${url}`);
+			return new Response("{}", { status: 403 });
+		};
+		await expect(
+			recorder.record({
+				fetch: fetchMock,
+				baseUrl: BASE,
+				site: SITE,
+				credentials: { ...CREDENTIALS },
+				outDir: join(scratch, "out"),
+				log: () => {}
+			})
+		).rejects.toThrow(/login failed: 403/);
+		expect(calls).toEqual([`POST ${BASE}/api/auth/login`]);
+	});
+
+	test("without an API key the official lane is skipped", async () => {
+		const { fetch } = mockFetch();
+		const requests = await recorder.record({
+			fetch,
+			baseUrl: BASE,
+			site: SITE,
+			credentials: { username: "u", password: "p" },
+			outDir: join(scratch, "out"),
+			log: () => {}
+		});
+		expect(requests.some((r) => r.lane === "official")).toBe(false);
+		expect(requests.some((r) => r.lane === "legacy")).toBe(true);
+	});
+});
+
+describe("what the recorder writes", () => {
+	test("(c) no planted identifier or credential survives in any output file, for every endpoint", async () => {
+		const { outDir } = await run();
+		const { files, text } = readOutput(outDir);
+		expect(files.length).toBeGreaterThan(30);
+		for (const value of [...PLANTED_VALUES, ...SECRETS, P.mac.toUpperCase(), P.hex24.toUpperCase(), "255.255.255.255"]) {
+			expect(text.includes(value), `leaked ${value}`).toBe(false);
+		}
+		// Output stays under the out dir and nothing is written next to it.
+		expect(readdirSync(scratch)).toEqual(["out"]);
+	});
+
+	test("(c) every new endpoint has an output file, and what is structural survives", async () => {
+		const { outDir } = await run();
+		const read = (name) => JSON.parse(readFileSync(join(outDir, `${name}.json`), "utf8"));
+		for (const name of [
+			"legacy-static-dns-v1",
+			"legacy-admins-rest",
+			"legacy-admins-stat",
+			"legacy-admin-detail",
+			"legacy-device-detail",
+			"official-client-detail",
+			"official-device-detail",
+			"official-device-statistics",
+			"official-network-detail",
+			"official-lag-detail",
+			"official-switch-stack-detail",
+			"official-mc-lag-detail",
+			"official-wifi-broadcast-detail",
+			"official-firewall-policy-ordering",
+			"official-acl-ordering"
+		]) {
+			expect(read(name)._source, name).toMatch(/never committed/);
+		}
+		// #13: the forward-domain row's type and structural fields are kept, its names and values are not.
+		const dns = read("legacy-static-dns");
+		const rows = dns.data ?? dns;
+		expect(rows[0]).toMatchObject({ record_type: "forward", enabled: true, ttl: 300 });
+		expect(rows[1]).toMatchObject({ record_type: "CNAME", priority: 10, weight: 5, port: 53 });
+		expect(rows[0].key).not.toBe(P.host);
+		expect(read("legacy-static-dns-v1").data[0].record_type).toBe("forward");
+		// #25: a gateway row keeps how it gets its address (type, mask), not the addresses.
+		const gateway = read("legacy-devices").data[0];
+		expect(gateway.type).toBe("udm");
+		expect(gateway.config_network).toMatchObject({ type: "static", netmask: "255.255.255.0", bonding_enabled: false });
+		expect(gateway.config_network.ip).toMatch(/^(192\.0\.2|198\.51\.100|203\.0\.113)\./);
+		expect(gateway.config_network.ip).not.toBe(P.ip);
+		expect(gateway).not.toHaveProperty("serial");
+		expect(gateway).not.toHaveProperty("x_authkey");
+		expect(gateway).not.toHaveProperty("wan1");
+		const network = read("legacy-networkconf").data[0];
+		expect(network).toMatchObject({ purpose: "corporate", networkgroup: "LAN", is_nat: true });
+		expect(network.ip_subnet).toMatch(/\/24$/);
+		expect(network.ip_subnet).not.toContain(P.ip);
+		// #11: admins keep role flags, not who they are.
+		for (const name of ["legacy-admins", "legacy-admins-rest", "legacy-admins-stat", "legacy-admin-detail"]) {
+			const admin = read(name).data?.[0] ?? read(name);
+			expect(admin, name).not.toHaveProperty("x_shadow");
+			expect(admin, name).not.toHaveProperty("last_ip");
+			expect(admin, name).not.toHaveProperty("last_site_name");
+			expect(admin.email, name).not.toBe(P.email);
+		}
+		expect(read("legacy-admins-rest").data[0].is_super).toBe(true);
+		// #12: the version fields.
+		expect(read("legacy-sysinfo").data[0]).toMatchObject({ version: "9.3.43", ubnt_device_type: "UDMPRO", update_available: false });
+		expect(read("official-info").applicationVersion).toBe("9.3.43");
+		// Statistics and orderings keep their shape.
+		expect(read("official-device-statistics")).toMatchObject({ cpuUtilizationPct: 8.5, uptimeSec: 864000 });
+		expect(read("official-firewall-policy-ordering").orderedFirewallPolicyIds.beforeSystemDefined).toHaveLength(1);
+		expect(read("official-acl-ordering").orderedAclRuleIds).toHaveLength(2);
+	});
+});
