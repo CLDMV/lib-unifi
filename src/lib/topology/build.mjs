@@ -43,6 +43,7 @@
 
 import { ValidationError } from "../errors.mjs";
 import { isIpv4, normalizeMac } from "../normalize/client.mjs";
+import { networkOf } from "../normalize/network.mjs";
 import { classifyDevice } from "../devices/classify.mjs";
 import { mergeRows } from "../devices/ip-plan.mjs";
 import { readDevice } from "../devices/row.mjs";
@@ -110,8 +111,7 @@ function parseCidr(cidr) {
 	const base = ipToNumber(match[1]);
 	const prefix = Number(match[2]);
 	if (base === null || prefix > 32) return null;
-	const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
-	return { network: (base & mask) >>> 0, mask, prefix };
+	return { ...networkOf(base, prefix), prefix };
 }
 
 /** Network rows as `{ id, name, vlan, cidr }`, ordered by name then id. */

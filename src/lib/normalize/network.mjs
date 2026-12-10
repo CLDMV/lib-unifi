@@ -52,6 +52,39 @@ export function netmaskToPrefix(mask) {
 }
 
 /**
+ * Masks the host bits off an IPv4 address.
+ * @param {number} host the address as an unsigned 32-bit number
+ * @param {number} prefix 0-32
+ * @returns {{ network: number, mask: number }} the network address and the netmask, both unsigned 32-bit numbers
+ */
+export function networkOf(host, prefix) {
+	const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+	return { network: (host & mask) >>> 0, mask };
+}
+
+/**
+ * Builds the network-form CIDR (network address plus prefix, host bits masked) for a host address and a prefix length.
+ * Octets are read as decimal, so a leading zero does not make one octal (`010` is 10).
+ * @param {unknown} address a dotted-decimal IPv4 address
+ * @param {unknown} prefix an integer 0-32
+ * @returns {{ host: string, cidr: string }|null} the host address in canonical dotted form and `network/prefix`, or null when
+ *   the address is not an IPv4 address or the prefix is not an integer 0-32
+ */
+function networkCidr(address, prefix) {
+	if (typeof address !== "string" || !Number.isInteger(prefix) || prefix < 0 || prefix > 32) return null;
+	const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(address);
+	if (!match) return null;
+	const octets = match.slice(1, 5).map(Number);
+	if (octets.some((octet) => octet > 255)) return null;
+	const { network } = networkOf(
+		octets.reduce((total, octet) => total * 256 + octet, 0),
+		prefix
+	);
+	const dotted = [network >>> 24, (network >>> 16) & 255, (network >>> 8) & 255, network & 255].join(".");
+	return { host: octets.join("."), cidr: `${dotted}/${prefix}` };
+}
+
+/**
  * Reads a legacy `ip_subnet` value (`host/prefix`, e.g. `192.0.2.1/24`).
  * @param {unknown} value
  * @returns {{ gateway: string, cidr: string }|null} the host address as given and the network address (host bits masked)
@@ -59,16 +92,10 @@ export function netmaskToPrefix(mask) {
  */
 function parseIpSubnet(value) {
 	if (typeof value !== "string") return null;
-	const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(value);
+	const match = /^([^/]+)\/(\d{1,2})$/.exec(value);
 	if (!match) return null;
-	const octets = match.slice(1, 5).map(Number);
-	const prefix = Number(match[5]);
-	if (octets.some((octet) => octet > 255) || prefix > 32) return null;
-	const host = octets.reduce((total, octet) => total * 256 + octet, 0);
-	const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
-	const network = (host & mask) >>> 0;
-	const dotted = [network >>> 24, (network >>> 16) & 255, (network >>> 8) & 255, network & 255].join(".");
-	return { gateway: octets.join("."), cidr: `${dotted}/${prefix}` };
+	const parsed = networkCidr(match[1], Number(match[2]));
+	return parsed ? { gateway: parsed.host, cidr: parsed.cidr } : null;
 }
 
 /**
@@ -78,9 +105,13 @@ function parseIpSubnet(value) {
  * gateway as the host part, so `192.0.2.1/24` gives gateway `192.0.2.1` and cidr
  * `192.0.2.0/24`) is read first. A row without it, or with a malformed one (no
  * prefix, prefix over 32, not an IPv4 address), falls back to `ipaddr` +
- * `ipaddr_subnet` (the netmask pair older controllers send, cidr kept as
- * `ipaddr/prefix`), and a row with neither (WAN rows) has `cidr` and `gateway`
- * null. A malformed value never throws. IPv6 (`ipv6_subnet`) is not modeled.
+ * `ipaddr_subnet` (the netmask pair older controllers send; `gateway` is
+ * `ipaddr` and `cidr` the network address plus the mask's prefix), and a row
+ * with neither (WAN rows) has `cidr` and `gateway` null. `cidr` is always the
+ * network form (host bits masked), never the host address with a prefix; the
+ * host stays in `gateway`. Octets are read as decimal, so a leading zero does
+ * not make one octal. A malformed value never throws. IPv6 (`ipv6_subnet`) is
+ * not modeled.
  * @param {object} row
  * @returns {object|null} the normalized network, or null for a row lib-unifi
  *   does not report (WAN networks)
@@ -91,7 +122,7 @@ export function legacyNetworkFromRow(row) {
 
 	const subnet = parseIpSubnet(row.ip_subnet);
 	const prefix = netmaskToPrefix(row.ipaddr_subnet);
-	const cidr = subnet ? subnet.cidr : prefix !== null && row.ipaddr ? `${row.ipaddr}/${prefix}` : null;
+	const cidr = subnet ? subnet.cidr : prefix !== null ? (networkCidr(row.ipaddr, prefix)?.cidr ?? null) : null;
 	const servers = row.dhcpd_dns_enabled
 		? [row.dhcpd_dns_1, row.dhcpd_dns_2, row.dhcpd_dns_3, row.dhcpd_dns_4].filter((ip) => typeof ip === "string" && ip !== "")
 		: [];
@@ -116,7 +147,11 @@ export function legacyNetworkFromRow(row) {
 }
 
 /**
- * Normalizes one official Integration API network detail.
+ * Normalizes one official Integration API network detail. `cidr` is the network
+ * address plus `prefixLength` (host bits masked, `192.0.2.0/24`), and `gateway` is
+ * `hostIpAddress` as sent. A `hostIpAddress` that is not IPv4 or a `prefixLength`
+ * outside 0-32 gives a null `cidr`. Octets are read as decimal, so a leading zero
+ * does not make one octal.
  * @param {object} detail the network detail as `GET /sites/{id}/networks/{networkId}` answers
  * @returns {object|null}
  */
@@ -124,7 +159,7 @@ export function officialNetworkFromDetail(detail) {
 	if (!detail || typeof detail !== "object") return null;
 	const v4 = detail.ipv4Configuration && typeof detail.ipv4Configuration === "object" ? detail.ipv4Configuration : null;
 	const dhcp = v4?.dhcpConfiguration && typeof v4.dhcpConfiguration === "object" ? v4.dhcpConfiguration : null;
-	const cidr = v4 && v4.hostIpAddress && Number.isFinite(v4.prefixLength) ? `${v4.hostIpAddress}/${v4.prefixLength}` : null;
+	const cidr = v4 ? (networkCidr(v4.hostIpAddress, v4.prefixLength)?.cidr ?? null) : null;
 	const servers = Array.isArray(dhcp?.dnsServerIpAddressesOverride)
 		? dhcp.dnsServerIpAddressesOverride.filter((ip) => typeof ip === "string" && ip !== "")
 		: [];
