@@ -27,21 +27,31 @@ describe("clients.list", () => {
 				mac: "00:00:5e:00:53:01",
 				ip: "192.0.2.10",
 				hostname: "printer",
-				network: null,
+				network: "Default",
 				networkId: "11111111-2222-4333-8444-555555555555",
 				fixed: false,
 				active: true,
-				id: "c1a2b3c4-d5e6-4f7a-8b9c-0d1e2f3a4b5c"
+				id: "c1a2b3c4-d5e6-4f7a-8b9c-0d1e2f3a4b5c",
+				type: "wired",
+				isWired: true,
+				access: { type: "DEFAULT" },
+				uplinkDeviceId: "c2b3c4d5-e6f7-4a8b-9c0d-2b3c4d5e6f7a",
+				connectedAt: "2026-11-27T00:00:00Z"
 			},
 			{
 				mac: "00:00:5e:00:53:02",
 				ip: "198.51.100.21",
 				hostname: "thermostat",
-				network: null,
+				network: "IoT",
 				networkId: "66666666-7777-4888-8999-000000000000",
 				fixed: false,
 				active: true,
-				id: "c2b3c4d5-e6f7-4a8b-9c0d-1e2f3a4b5c6d"
+				id: "c2b3c4d5-e6f7-4a8b-9c0d-1e2f3a4b5c6d",
+				type: "wireless",
+				isWired: false,
+				access: { type: "DEFAULT" },
+				uplinkDeviceId: "b1a2b3c4-d5e6-4f7a-8b9c-1a2b3c4d5e6f",
+				connectedAt: "2026-11-27T01:00:00Z"
 			}
 		]);
 		await unifi.slothlet.shutdown();
@@ -211,10 +221,9 @@ describe("clients.list with both API paths available", () => {
 			networkId: "11111111-2222-4333-8444-555555555555",
 			active: true
 		});
-		// A client with no legacy record keeps the official id (review S-D: the
-		// name and the id are separate fields now).
+		// A client with no legacy record gets its network, id and name, from its address (enrichment's placement on the official networks).
 		const thermostat = clients.find((client) => client.mac === "00:00:5e:00:53:02");
-		expect(thermostat).toMatchObject({ network: null, networkId: "66666666-7777-4888-8999-000000000000", fixed: false });
+		expect(thermostat).toMatchObject({ network: "IoT", networkId: "66666666-7777-4888-8999-000000000000", fixed: false });
 		await unifi.slothlet.shutdown();
 	});
 

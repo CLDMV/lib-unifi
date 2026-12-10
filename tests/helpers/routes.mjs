@@ -119,6 +119,17 @@ export function officialRoutes(enabled = {}) {
 	}
 	if (on.clients) {
 		routes.push({ method: "GET", path: `${sitePath}/clients/${CLIENT_DETAIL_ID}`, body: fixture("official/clients-detail") });
+		// The clients page rows' own details: the overview carries no MAC, the detail does (#42).
+		routes.push({
+			method: "GET",
+			path: `${sitePath}/clients/c1a2b3c4-d5e6-4f7a-8b9c-0d1e2f3a4b5c`,
+			body: fixture("official/clients-detail-printer")
+		});
+		routes.push({
+			method: "GET",
+			path: `${sitePath}/clients/c2b3c4d5-e6f7-4a8b-9c0d-1e2f3a4b5c6d`,
+			body: fixture("official/clients-detail-thermostat")
+		});
 		routes.push({ method: "POST", path: new RegExp(`${sitePath}/clients/[^/]+/actions$`), body: "" });
 	}
 	if (on.firewall) {

@@ -266,11 +266,11 @@ describe("client and network normalization", () => {
 			})
 		).toMatchObject({
 			mac: "00:00:5e:00:53:08",
-			hostname: "dev",
-			// Review S-D: the official row carries the id; the NAME arrives through
-			// the legacy-record enrichment.
+			// The normalizer reads only the Integration API's own fields: the row has no hostname and no network id
+			// (CLDMV/lib-unifi#31). clients.list's enrichment derives both (hostname from name, networkId from the address).
+			hostname: null,
 			network: null,
-			networkId: "n1"
+			networkId: null
 		});
 	});
 

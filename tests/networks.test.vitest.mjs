@@ -30,7 +30,7 @@ describe("networks.list", () => {
 				vlan: 1,
 				cidr: "192.0.2.0/24",
 				gateway: "192.0.2.1",
-				dhcp: { range: null, leaseSec: 86400 },
+				dhcp: { range: null, mode: "SERVER", enabled: true, leaseSec: 86400 },
 				dns: { servers: [], domain: "lan.example.com" },
 				kind: "gateway"
 			},
@@ -40,7 +40,7 @@ describe("networks.list", () => {
 				vlan: 20,
 				cidr: "198.51.100.0/24",
 				gateway: "198.51.100.1",
-				dhcp: { range: null, leaseSec: 3600 },
+				dhcp: { range: null, mode: "SERVER", enabled: true, leaseSec: 3600 },
 				dns: { servers: ["192.0.2.53", "192.0.2.54"], domain: "iot.example.com" },
 				kind: "gateway"
 			}
@@ -94,7 +94,6 @@ describe("networks.update", () => {
 			vlanId: 1,
 			enabled: true,
 			management: "GATEWAY",
-			dhcpGuarding: false,
 			ipv4Configuration: {
 				hostIpAddress: "192.0.2.1",
 				prefixLength: 24,
@@ -103,7 +102,6 @@ describe("networks.update", () => {
 					mode: "SERVER",
 					domainName: "lan.example.com",
 					leaseTimeSeconds: 86400,
-					dhcpEnabled: true,
 					dnsServerIpAddressesOverride: ["192.0.2.166"]
 				}
 			}
