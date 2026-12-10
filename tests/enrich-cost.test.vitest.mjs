@@ -49,6 +49,10 @@ afterEach(async () => {
 });
 
 const detailRoute = (id, status, body) => ({ method: "GET", path: `${SITE_PATH}/clients/${id}`, status, body });
+const detailRoutes404 = () => [
+	detailRoute(PRINTER_ID, 404, { statusCode: 404, message: "gone" }),
+	detailRoute(THERMOSTAT_ID, 404, { statusCode: 404, message: "gone" })
+];
 const idsRead = (calls) => new Set(clientDetailReads(calls).map((call) => call.pathname.split("/").pop()));
 
 /** A page of n official clients whose details answer with `answer(index)` (a `{ status, body }`). */
@@ -108,6 +112,24 @@ describe("a detail read that gives no MAC is remembered", () => {
 		const mark = fetch.calls.length;
 		await unifi.clients.list();
 		expect(clientDetailReads(since(fetch, mark))).toHaveLength(0);
+	});
+
+	test("a 404 is asked again after five minutes, not before, and the MAC then shows", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(new Date("2026-12-10T12:00:00Z"));
+		let present = false;
+		const gone = detailRoutes404().map((route) => ({ ...route, match: () => !present }));
+		const { unifi, fetch } = await start([...gone, ...officialWithDetails()], OFFICIAL);
+		expect((await unifi.clients.list())[0].mac).toBeNull();
+		vi.setSystemTime(new Date("2026-12-10T12:04:59Z"));
+		present = true;
+		let mark = fetch.calls.length;
+		expect((await unifi.clients.list())[0].mac).toBeNull();
+		expect(clientDetailReads(since(fetch, mark))).toHaveLength(0);
+		vi.setSystemTime(new Date("2026-12-10T12:05:01Z"));
+		mark = fetch.calls.length;
+		expect((await unifi.clients.list())[0].mac).toBe("00:00:5e:00:53:01");
+		expect(idsRead(since(fetch, mark)).size).toBe(2);
 	});
 
 	test("a refresh against the same controller keeps it", async () => {
