@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T20:34:09-08:00 (1796877249)
+ *	@Last modified time: 2026-12-09T20:35:47-08:00 (1796877347)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -649,6 +649,8 @@ export function scrub(value, scrubber = createScrubber(), endpoint = "") {
 			if (isSecretKey(key)) return scrubber.number(out);
 			if (NAME_KEYS.test(key) && out.trim() !== "") return scrubber.name(key);
 			if (key === "netmask" && isNetmask(out)) return out;
+			// A bare `network` string (stat/sta rows) is the network's NAME. `networkId`-style keys are ids and keep the pattern pass.
+			if (key === "network" && out.trim() !== "") return scrubber.name(key);
 			out = out.replace(UUID_PATTERN, (uuid) => scrubber.uuid(uuid));
 			out = out.replace(HEX24_PATTERN, (hex) => scrubber.hexId(hex));
 			out = out.replace(MAC_PATTERN, (mac) => scrubber.mac(mac));

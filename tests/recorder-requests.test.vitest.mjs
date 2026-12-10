@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T20:34:10-08:00 (1796877250)
+ *	@Last modified time: 2026-12-09T20:35:47-08:00 (1796877347)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -27,6 +27,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as recorder from "./recorder.mjs";
+import { createScrubber, scrub } from "./helpers/scrub.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const BASE = "https://192.0.2.1";
@@ -524,5 +525,27 @@ describe("what the recorder writes", () => {
 		expect(read("official-device-statistics")).toMatchObject({ cpuUtilizationPct: 8.5, uptimeSec: 864000 });
 		expect(read("official-firewall-policy-ordering").orderedFirewallPolicyIds.beforeSystemDefined).toHaveLength(1);
 		expect(read("official-acl-ordering").orderedAclRuleIds).toHaveLength(2);
+	});
+});
+
+describe("the scrubber on the new reads", () => {
+	test("a stat/sta `network` string is a network name and is replaced; an id-style key keeps its pattern pass", () => {
+		const out = scrub({ data: [{ mac: P.mac, network: P.person }] }, createScrubber(), "legacy-clients");
+		expect(out.data[0].network).not.toBe(P.person);
+		expect(JSON.stringify(out)).not.toContain(P.person);
+		const official = scrub({ data: [{ id: P.uuid, networkId: P.uuid2 }] }, createScrubber(), "official-clients");
+		expect(official.data[0].networkId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+		expect(official.data[0].networkId).not.toBe(P.uuid2);
+	});
+
+	test("a contiguous netmask is kept as written; a netmask-looking value under another key, or a non-mask under `netmask`, is scrubbed", () => {
+		const kept = scrub({ data: [{ config_network: { netmask: "255.255.255.0" } }] }, createScrubber(), "legacy-devices");
+		expect(kept.data[0].config_network.netmask).toBe("255.255.255.0");
+		for (const bad of ["255.0.255.0", "192.0.2.77", "256.255.255.0"]) {
+			const out = scrub({ data: [{ config_network: { netmask: bad } }] }, createScrubber(), "legacy-devices");
+			expect(out.data[0].config_network.netmask, bad).not.toBe(bad);
+		}
+		const other = scrub({ data: [{ config_network: { gateway: "255.255.255.0" } }] }, createScrubber(), "legacy-devices");
+		expect(other.data[0].config_network.gateway).not.toBe("255.255.255.0");
 	});
 });
