@@ -51,7 +51,13 @@ export const MIGRATED = Object.freeze(
 		"devices.get",
 		"devices.statistics.list",
 		"devices.config.update",
-		"switching.ports.list"
+		"switching.ports.list",
+		"dns.records.list",
+		"dns.records.create",
+		"dns.records.update",
+		"dns.records.delete",
+		"dns.forward.create",
+		"dns.forward.update"
 	])
 );
 
@@ -59,6 +65,9 @@ export const MIGRATED = Object.freeze(
 const LEGACY_CONFINED = Object.freeze(
 	new Set(["clients.records", "devices.statistics.list", "devices.config.update", "switching.ports.list"])
 );
+
+/** The official-only operations: their leaves always walk confined to the official lane (the table's static-DNS delete rows are not reached). */
+const OFFICIAL_CONFINED = Object.freeze(new Set(["dns.records.create", "dns.records.update", "dns.records.delete"]));
 
 /**
  * The operation names the report lists, in table order.
@@ -96,7 +105,7 @@ export async function buildOperations(report, options = {}) {
 				controller: report?.controller ?? null,
 				lanes,
 				officialUsable: lanes.official,
-				confine: confine(op) ?? (LEGACY_CONFINED.has(op) ? { lane: "legacy" } : null),
+				confine: confine(op) ?? (LEGACY_CONFINED.has(op) ? { lane: "legacy" } : OFFICIAL_CONFINED.has(op) ? { lane: "official" } : null),
 				siteKey,
 				epoch,
 				cache,

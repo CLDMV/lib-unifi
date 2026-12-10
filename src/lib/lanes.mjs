@@ -22,12 +22,14 @@
  *
  * - `strict` operations (the networks operations, `clients.list`) need the verdict to name a lane: "none" closes both lanes, "legacy"
  *   closes the official one, "official" leaves both open (the walk may fall back to legacy at call time).
+ * - the DNS operations are strict too, on `dns.records` (the list) and `dns.forward` (the forward writes): `dns.records.create`, `update`
+ *   and `delete` have no legacy row, so they follow the instance alone and their leaves confine them to the official lane.
  * - the others (`devices.*`, `clients.get`) never needed a legacy verdict, only a legacy login: "none" closes the official lane only.
  * - an operation with no collection verdict (sites, the legacy-only reads) follows the instance: the official surface answered, a legacy
  *   login worked.
  */
 
-/** @type {Readonly<Record<string, { cap: "networks"|"clients"|"devices", strict: boolean }>>} */
+/** @type {Readonly<Record<string, { cap: string, strict: boolean }>>} `cap` is a dotted path into the report: "networks", "dns.records" */
 const VERDICTS = Object.freeze(
 	Object.assign(Object.create(null), {
 		"networks.list": { cap: "networks", strict: true },
@@ -36,13 +38,16 @@ const VERDICTS = Object.freeze(
 		"clients.list": { cap: "clients", strict: true },
 		"clients.get": { cap: "clients", strict: false },
 		"devices.list": { cap: "devices", strict: false },
-		"devices.get": { cap: "devices", strict: false }
+		"devices.get": { cap: "devices", strict: false },
+		"dns.records.list": { cap: "dns.records", strict: true },
+		"dns.forward.create": { cap: "dns.forward", strict: true },
+		"dns.forward.update": { cap: "dns.forward", strict: true }
 	})
 );
 
 /**
  * The lanes an operation may use.
- * @param {{ official?: boolean, endpointVersion?: string|null, networks?: string, clients?: string, devices?: string }} report the probed report
+ * @param {{ official?: boolean, endpointVersion?: string|null, networks?: string, clients?: string, devices?: string, dns?: { records?: string, forward?: string } }} report the probed report
  * @param {string} op the route-table leaf name
  * @returns {{ official: boolean, legacy: boolean }}
  */
@@ -51,6 +56,6 @@ export function lanesForOp(report, op) {
 	const official = report?.official === true;
 	const rule = VERDICTS[op];
 	if (!rule) return { official, legacy: session };
-	const verdict = report?.[rule.cap];
+	const verdict = rule.cap.split(".").reduce((node, key) => node?.[key], report);
 	return { official: official && verdict === "official", legacy: session && (!rule.strict || verdict !== "none") };
 }

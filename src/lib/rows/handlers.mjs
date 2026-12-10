@@ -29,6 +29,7 @@
 import { officialSiteFromRow, legacySiteFromRow } from "../normalize/site.mjs";
 import { officialNetworkUpdateBody, legacyNetworkUpdateBody, legacyNetworkFromRow } from "../normalize/network.mjs";
 import { officialClientFromRow, legacyClientFromStaRow } from "../normalize/client.mjs";
+import { officialPolicyFromRow, legacyStaticDnsFromRow, officialForwardPolicyBody, legacyForwardBody } from "../normalize/dns-record.mjs";
 
 /** Maps a collection through a row normaliser and drops the rows it refuses (null). */
 const each = (normalise) => (rows) => (Array.isArray(rows) ? rows.map((row) => normalise(row)).filter(Boolean) : rows);
@@ -44,7 +45,16 @@ const HANDLERS = Object.freeze(
 		"networks.update@official:networks-id": {
 			build: async ({ vars, input, read }) => officialNetworkUpdateBody(await read("networks.get", { id: vars.id }), input)
 		},
-		"networks.update@legacy:rest-networkconf-id": { build: ({ input }) => legacyNetworkUpdateBody(input) }
+		"networks.update@legacy:rest-networkconf-id": { build: ({ input }) => legacyNetworkUpdateBody(input) },
+		"dns.records.list@official:dns-policies": { normalise: each(officialPolicyFromRow) },
+		"dns.records.list@legacy:v2-static-dns": { normalise: each(legacyStaticDnsFromRow) },
+		"dns.records.list@legacy:rest-static-dns": { normalise: each(legacyStaticDnsFromRow) },
+		"dns.forward.create@official:dns-policies": { build: ({ input }) => officialForwardPolicyBody(input) },
+		"dns.forward.update@official:dns-policies-id": { build: ({ input }) => officialForwardPolicyBody(input) },
+		"dns.forward.create@legacy:v2-static-dns": { build: ({ input }) => legacyForwardBody(input) },
+		"dns.forward.create@legacy:rest-static-dns": { build: ({ input }) => legacyForwardBody(input) },
+		"dns.forward.update@legacy:v2-static-dns-id": { build: ({ input }) => legacyForwardBody(input) },
+		"dns.forward.update@legacy:rest-static-dns-id": { build: ({ input }) => legacyForwardBody(input) }
 	})
 );
 

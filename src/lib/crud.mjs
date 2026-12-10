@@ -103,19 +103,27 @@ export function transports() {
  */
 export async function officialGate(capability, report) {
 	const report_ = report ?? (await caps());
-	if (report_.official !== true) {
-		throw new CapabilityError(
-			"CAPABILITY_UNAVAILABLE",
-			`the ${capability} surface is official-Integration-API only and the official path is unavailable (no API key, or the controller refused it)`,
-			{
-				capability,
-				hint: report_.officialError
-					? `the official probe failed: ${report_.officialError.message}`
-					: "give createUnifi an apiKey the controller accepts"
-			}
-		);
-	}
+	if (report_.official !== true) throw officialOnly(capability, report_);
 	return report_;
+}
+
+/**
+ * The refusal of an official-only operation when the official lane is unusable (what `officialGate` said).
+ * @param {string} capability leaf capability name, e.g. "dns.records"
+ * @param {object} report
+ * @returns {CapabilityError}
+ */
+export function officialOnly(capability, report) {
+	return new CapabilityError(
+		"CAPABILITY_UNAVAILABLE",
+		`the ${capability} surface is official-Integration-API only and the official path is unavailable (no API key, or the controller refused it)`,
+		{
+			capability,
+			hint: report?.officialError
+				? `the official probe failed: ${report.officialError.message}`
+				: "give createUnifi an apiKey the controller accepts"
+		}
+	);
 }
 
 /**

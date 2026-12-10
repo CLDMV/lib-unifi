@@ -15,6 +15,8 @@
 
 import { self } from "@cldmv/slothlet/runtime";
 import { FORWARD_DOMAIN_TYPE, LEGACY_FORWARD_TYPE } from "../../../lib/normalize/dns-record.mjs";
+import { walkRead } from "../../../lib/crud.mjs";
+import { recordsUnavailable } from "../../../lib/dns.mjs";
 
 /**
  * @fileoverview `dns.forward.list()` — the site's Forward Domain rules, the
@@ -23,21 +25,22 @@ import { FORWARD_DOMAIN_TYPE, LEGACY_FORWARD_TYPE } from "../../../lib/normalize
  *
  * The rules are records on the site's DNS store — `FORWARD_DOMAIN` policies on
  * the official path, `record_type: "forward"` rows on the legacy static-DNS
- * collection — so this leaf filters `dns.records.list()`. When the probe
- * classified `dns.forward: "none"` there is no forward store and the answer is
- * `[]` (an absent store holds no rules).
+ * collection — so this leaf filters the record read, by the lane that
+ * answered it (a refused official read that the legacy rows answered is
+ * filtered as legacy). When the probe classified `dns.forward: "none"` there
+ * is no forward store and the answer is `[]` (an absent store holds no rules).
  *
  * @returns {Promise<object[]>}
  */
 export default async function list() {
 	const caps = await self.capabilities();
 	if (caps.dns.forward === "none") return [];
-	const records = await self.dns.records.list();
-	return records
-		.filter((record) => (caps.dns.forward === "official" ? record.type === FORWARD_DOMAIN_TYPE : record.type === LEGACY_FORWARD_TYPE))
+	const { data, lane } = await walkRead("dns.records.list", { idOf: (policy) => policy?.id, unavailable: recordsUnavailable });
+	return data
+		.filter((record) => record.type === (lane === "official" ? FORWARD_DOMAIN_TYPE : LEGACY_FORWARD_TYPE))
 		.map((record) => ({
 			domain: record.domain,
-			target: caps.dns.forward === "official" ? record.data.ipAddress : record.data.value,
+			target: lane === "official" ? record.data.ipAddress : record.data.value,
 			id: record.id,
 			enabled: record.enabled
 		}));

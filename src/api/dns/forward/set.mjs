@@ -14,9 +14,10 @@
  */
 
 import { self } from "@cldmv/slothlet/runtime";
-import { CapabilityError, ValidationError } from "../../../lib/errors.mjs";
-import { legacyRead, transports } from "../../../lib/crud.mjs";
-import { officialForwardPolicyBody, legacyForwardBody, isDomainName, isIpLiteral } from "../../../lib/normalize/dns-record.mjs";
+import { ValidationError } from "../../../lib/errors.mjs";
+import { laneOf, walkRead, walkWrite } from "../../../lib/crud.mjs";
+import { forwardUnavailable } from "../../../lib/dns.mjs";
+import { FORWARD_DOMAIN_TYPE, LEGACY_FORWARD_TYPE, isDomainName, isIpLiteral } from "../../../lib/normalize/dns-record.mjs";
 
 /**
  * @fileoverview `dns.forward.set({ domain, target }, options)` — the
@@ -28,13 +29,21 @@ import { officialForwardPolicyBody, legacyForwardBody, isDomainName, isIpLiteral
  * domain, replacing it when one does. The legacy path writes a
  * `record_type: "forward"` row on the static-DNS collection the same way.
  *
+ * It is a read-modify-write, so it stays in one lane: the lane of the record
+ * read its ids come from (the lane the last list read answered on, else the
+ * probe's lane for `dns.forward`). The read and the write each walk that
+ * lane's rows (the v2 and rest static-DNS families, newest by version first)
+ * and never the other lane: a refusal on the official lane is not answered by
+ * writing to the static-DNS collection, which would be another store. A 5xx or
+ * a timeout on the write gives `writeState: "unknown"` and is not retried.
+ *
  * Every write takes `{ dryRun: true }` and answers the change it would make;
  * dry-run answers never carry credentials.
  *
  * @param {{ domain: string, target: string, enabled?: boolean }} forward
  * @param {{ dryRun?: boolean }} [options]
- * @returns {Promise<object>} `{ ok: true, capability, domain, target, id, created }`,
- *   or the dry-run request description
+ * @returns {Promise<object>} `{ ok: true, capability, domain, target, id, created, response, row, attempts }`,
+ *   or the dry-run request description (with `existing`, `row` and `candidates`)
  * @throws {CapabilityError} when the probed `dns.forward` capability is "none"
  * @throws {ValidationError} on a bad domain or target
  */
@@ -55,45 +64,41 @@ export default async function set(forward, options = {}) {
 	}
 
 	const caps = await self.capabilities();
-	if (caps.dns.forward === "none") {
-		throw new CapabilityError(
-			"CAPABILITY_UNAVAILABLE",
-			"the probe found no Forward Domain capability: neither the official dns/policies collection nor a 9.x legacy static-DNS store answered",
-			{
-				capability: "dns.forward",
-				hint: "the Forward Domain record type needs a 9.x (or later) Network application; the console update is a step for the operator"
-			}
-		);
-	}
+	if (caps.dns.forward === "none") throw forwardUnavailable();
 
 	// dryRun is snapshotted once (review S-2, same getter-flip class).
 	const dryRun = options?.dryRun === true;
-	if (caps.dns.forward === "official") {
-		const body = officialForwardPolicyBody({ domain, target, enabled: forward.enabled });
-		// Any policy for the domain counts — replacing a DISABLED rule must not
-		// leave the disabled one behind and POST a duplicate.
-		const existing = (await self.dns.forward.list()).find((rule) => rule.domain === domain);
-		const route = existing ? "dns.forward.update" : "dns.forward.create";
-		const plan = await transports().call(route, { id: existing?.id, body, table: "official", dryRun });
-		if (dryRun) {
-			return { ...plan, existing: existing?.id ?? null };
-		}
-		const response = plan;
-		return { ok: true, capability: "official", domain, target, id: response?.id ?? existing?.id ?? null, created: !existing, response };
-	}
-
-	// Legacy: the static-DNS collection.
-	const body = legacyForwardBody({ domain, target, enabled: forward.enabled });
-	const rows = await legacyRead("dns.records.list");
-	const existing = rows.find(
-		(row) => typeof row?.key === "string" && row.key.replace(/\.$/, "").toLowerCase() === domain && row.record_type === "forward"
+	// The lane of the record read the ids come from; the read and the write both stay in it. Nothing names a lane: nothing is sent.
+	const lane = await laneOf("dns.records.list", caps.dns.forward);
+	if (lane === null) throw forwardUnavailable();
+	const { data: records } = await walkRead("dns.records.list", {
+		idOf: (policy) => policy?.id,
+		confine: { lane },
+		unavailable: forwardUnavailable
+	});
+	// Any record for the domain counts, enabled or not: replacing a DISABLED rule must not leave it behind and POST a duplicate.
+	const existing =
+		lane === "official"
+			? records.find((record) => record.type === FORWARD_DOMAIN_TYPE && record.domain === domain)
+			: records.find(
+					(record) =>
+						record.type === LEGACY_FORWARD_TYPE &&
+						typeof record.domain === "string" &&
+						record.domain.replace(/\.$/, "").toLowerCase() === domain
+				);
+	const done = await walkWrite(
+		existing ? "dns.forward.update" : "dns.forward.create",
+		{
+			vars: { id: existing?.id },
+			input: { domain, target, enabled: forward.enabled },
+			confine: { lane },
+			unavailable: forwardUnavailable
+		},
+		{ dryRun }
 	);
-	const route = existing ? "dns.forward.update" : "dns.forward.create";
-	const response = await transports().call(route, { id: existing?._id, data: body, table: "legacy", dryRun });
-	if (dryRun) {
-		return { ...response, existing: existing?._id ?? null };
-	}
-	// The transport threw on any failure (non-2xx, or a 2xx meta.rc error), so a
-	// returned write succeeded.
-	return { ok: true, capability: "legacy", domain, target, id: existing?._id ?? response?._id ?? null, created: !existing, response };
+	if (dryRun) return { ...done, existing: existing?.id ?? null };
+	// A failed write threw in the transport, so a returned one succeeded.
+	const { response, row, attempts } = done;
+	const id = lane === "official" ? (response?.id ?? existing?.id ?? null) : (existing?.id ?? response?._id ?? null);
+	return { ok: true, capability: lane, domain, target, id, created: !existing, response, row, attempts };
 }

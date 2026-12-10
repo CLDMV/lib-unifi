@@ -13,40 +13,25 @@
  *
  */
 
-import { self } from "@cldmv/slothlet/runtime";
-import { CapabilityError } from "../../../lib/errors.mjs";
-import { legacyRead, officialRead } from "../../../lib/crud.mjs";
-import { officialPolicyFromRow, legacyStaticDnsFromRow } from "../../../lib/normalize/dns-record.mjs";
+import { walkRead } from "../../../lib/crud.mjs";
+import { recordsUnavailable } from "../../../lib/dns.mjs";
 
 /**
  * @fileoverview `dns.records.list()` — every local DNS record the site
  * carries, normalized onto `record { id, type, enabled, domain, ttl, data, origin }`.
  *
- * The official path is the Integration API's `/dns/policies` collection (all
- * pages); the legacy path is the static-DNS collection (`v2/api/site/{site}/
- * static-dns` on UniFi OS, `api/s/{site}/rest/static-dns` on older
- * controllers). Forward Domain rules appear here as records too —
- * `dns.forward.list()` filters them.
+ * The read goes through the shared refusal walk: the official `/dns/policies`
+ * collection (all pages) first, then the static-DNS rows (`v2/api/site/{site}/
+ * static-dns` on UniFi OS 8.2+, `api/s/{site}/rest/static-dns` otherwise,
+ * newest by the controller's version first) when the official row refuses.
+ * Forward Domain rules appear here as records too — `dns.forward.list()`
+ * filters them. A walk in which every row refused is a
+ * `CAPABILITY_UNAVAILABLE` naming each row's answer, never an empty list.
  *
  * @returns {Promise<object[]>}
- * @throws {CapabilityError} when neither path can serve the read
+ * @throws {CapabilityError} when no path can serve the read
  */
 export default async function list() {
-	const caps = await self.capabilities();
-	if (caps.dns.records === "official") {
-		const policies = await officialRead("dns.records.list", { idOf: (policy) => policy?.id });
-		return policies.map((policy) => officialPolicyFromRow(policy)).filter(Boolean);
-	}
-	if (caps.dns.records === "legacy") {
-		const rows = await legacyRead("dns.records.list");
-		return rows.map((row) => legacyStaticDnsFromRow(row)).filter(Boolean);
-	}
-	throw new CapabilityError(
-		"CAPABILITY_UNAVAILABLE",
-		"no DNS record surface: neither the official Integration API nor the legacy static-DNS collection answered the probe",
-		{
-			capability: "dns.records",
-			hint: "give createUnifi an apiKey or legacy credentials the controller accepts"
-		}
-	);
+	const { data } = await walkRead("dns.records.list", { idOf: (policy) => policy?.id, unavailable: recordsUnavailable });
+	return data;
 }

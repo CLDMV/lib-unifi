@@ -61,7 +61,10 @@ export async function capabilities(options = {}) {
 		"networks.get": ["networks.list", report.networks, false],
 		"networks.update": ["networks.list", report.networks, false],
 		"clients.get": ["clients.list", report.clients, session],
-		"devices.get": ["devices.list", report.devices, session]
+		"devices.get": ["devices.list", report.devices, session],
+		// The forward writes stay in the lane of the record read their ids come from.
+		"dns.forward.create": ["dns.records.list", report.dns?.forward, false],
+		"dns.forward.update": ["dns.records.list", report.dns?.forward, false]
 	};
 	const confined = {};
 	for (const [op, [listOp, verdict, legacySession]] of Object.entries(idOps)) {
