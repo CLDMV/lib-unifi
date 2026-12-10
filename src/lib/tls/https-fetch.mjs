@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T22:36:03-08:00 (1796884563)
+ *	@Last modified time: 2026-12-09T22:48:18-08:00 (1796885298)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -121,8 +121,11 @@ export function createHttpsFetch(agent, { isClosed = () => false } = {}) {
 			const onAbort = () => {
 				const reason = signal.reason;
 				// Settle first: destroying a request that has no socket yet raises no error until the handshake timer fires.
-				if (settle(reject, reason)) request?.destroy(reason);
-				else response?.destroy(reason);
+				if (settle(reject, reason)) {
+					// The call is over for its caller: leave the registry now, not when (if ever) the request reports an error.
+					cleanup();
+					request?.destroy(reason);
+				} else response?.destroy(reason);
 			};
 			const abortCall = (err) => {
 				settle(reject, failed(err));
