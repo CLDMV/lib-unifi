@@ -303,6 +303,27 @@ describe("radius.users.sync is pinned to the collection its plan was read from",
 		await unifi.slothlet.shutdown();
 	});
 
+	test("a plan naming a collection that does not exist is refused before anything is sent", async () => {
+		const { unifi, fetch } = await open(STANDALONE);
+		const plan = await unifi.radius.users.sync.plan(wanted);
+		const before = fetch.calls.length;
+		await expect(unifi.radius.users.sync.apply({ ...plan, family: "radius:elsewhere" }, wanted)).rejects.toMatchObject({
+			code: "VALIDATION_PLAN_INVALID"
+		});
+		expect(fetch.calls.length).toBe(before);
+		await unifi.slothlet.shutdown();
+	});
+
+	test("a plan with no family is pinned to the collection its lane has always read", async () => {
+		const { unifi, fetch } = await open({});
+		const { family, ...bare } = await unifi.radius.users.sync.plan(wanted);
+		expect(family).toBe("radius:v2");
+		const done = await unifi.radius.users.sync.apply(bare, wanted);
+		expect(done).toMatchObject({ ok: true, created: 1 });
+		expect(sent(fetch, "POST", V2_ADD)).toHaveLength(1);
+		await unifi.slothlet.shutdown();
+	});
+
 	test("an update and a delete go to the plan's collection (rest/radiususer on 7.3)", async () => {
 		const rows = [
 			{ _id: ID, name: "device-auth-1", x_password: "example-pass-1", tunnel_type: 13, tunnel_medium_type: 6, vlan: 20 },
