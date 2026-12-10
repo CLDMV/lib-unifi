@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T20:35:47-08:00 (1796877347)
+ *	@Last modified time: 2026-12-09T20:47:40-08:00 (1796878060)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -72,7 +72,33 @@ const ALLOWED_KEYS = {
 		"update_available",
 		"version"
 	],
-	"legacy-sites": ["id", "internalReference", "name"],
+	// The legacy stat/sites row (unpoller/unifi site.go `Site`: _id, name, desc, attr_hidden_id, attr_no_delete, num_new_alarms, health[]),
+	// plus device_count and role, which the maintainer's recorded run showed. Only the health row's counts and flags survive: no
+	// gw_mac, lan_ip, wan_ip, nameservers or gateways.
+	"legacy-sites": [
+		"_id",
+		"attr_hidden_id",
+		"attr_no_delete",
+		"desc",
+		"device_count",
+		"health",
+		"name",
+		"num_adopted",
+		"num_ap",
+		"num_disabled",
+		"num_disconnected",
+		"num_guest",
+		"num_gw",
+		"num_iot",
+		"num_new_alarms",
+		"num_pending",
+		"num_sta",
+		"num_sw",
+		"num_user",
+		"role",
+		"status",
+		"subsystem"
+	],
 	"legacy-devices": [
 		"_id",
 		"accessPoint",
@@ -404,6 +430,127 @@ const ALLOWED_KEYS = {
 	"official-acl-ordering": ["orderedAclRuleIds"]
 };
 
+/**
+ * Field discovery: keys added so the next recorded run shows the controller's real field names. Every value is scrubbed as
+ * usual (addresses, names and ids by the passes below; secrets by key); these only stop the allow-list from dropping them.
+ * Sources: networkconf and portconf from go-unifi `unifi/network.generated.go` and `unifi/port_profile.generated.go` (the
+ * generated field lists of the Network application, filipowm/go-unifi); device `system-stats`, `sys_stats` and `uplink`
+ * sub-keys from unpoller/unifi `usg.go` (`SystemStats`, `SysStats`, `Uplink`) and `usw.go` (the `system-stats` / `sys_stats` /
+ * `uplink` tags).
+ */
+const DISCOVERED_KEYS = {
+	"legacy-networkconf": [
+		"dhcp_relay_enabled",
+		"dhcpd_boot_enabled",
+		"dhcpd_conflict_checking",
+		"dhcpd_gateway",
+		"dhcpd_gateway_enabled",
+		"dhcpd_ntp_1",
+		"dhcpd_ntp_2",
+		"dhcpd_ntp_enabled",
+		"dhcpd_time_offset_enabled",
+		"dhcpd_wins_enabled",
+		"dhcpdv6_allow_slaac",
+		"dhcpdv6_dns_1",
+		"dhcpdv6_dns_2",
+		"dhcpdv6_dns_3",
+		"dhcpdv6_dns_4",
+		"dhcpdv6_dns_auto",
+		"dhcpdv6_enabled",
+		"dhcpdv6_leasetime",
+		"dhcpdv6_start",
+		"dhcpdv6_stop",
+		"dhcpguard_enabled",
+		"exposed_to_site_vpn",
+		"interface_mtu",
+		"interface_mtu_enabled",
+		"internet_access_enabled",
+		"ipv6_client_address_assignment",
+		"ipv6_ra_enabled",
+		"ipv6_setting_preference",
+		"ipv6_subnet",
+		"mdns_enabled",
+		"network_isolation_enabled",
+		"setting_preference",
+		"upnp_lan_enabled"
+	],
+	"legacy-devices": [
+		"bytes-r",
+		"drops",
+		"enable",
+		"full_duplex",
+		"latency",
+		"loadavg_1",
+		"loadavg_15",
+		"loadavg_5",
+		"max_speed",
+		"media",
+		"mem_buffer",
+		"mem_total",
+		"mem_used",
+		"nameservers",
+		"num_port",
+		"port_idx",
+		"rx_bytes",
+		"rx_dropped",
+		"rx_errors",
+		"rx_multicast",
+		"rx_packets",
+		"rx_rate",
+		"speedtest_lastrun",
+		"speedtest_ping",
+		"speedtest_status",
+		"sys_stats",
+		"system-stats",
+		"tx_bytes",
+		"tx_dropped",
+		"tx_errors",
+		"tx_packets",
+		"tx_rate",
+		"up",
+		"xput_down",
+		"xput_up"
+	],
+	"legacy-portconf": [
+		"attr_no_delete",
+		"attr_no_edit",
+		"dot1x_ctrl",
+		"dot1x_idle_timeout",
+		"egress_rate_limit_kbps",
+		"egress_rate_limit_kbps_enabled",
+		"excluded_networkconf_ids",
+		"fec_mode",
+		"forward",
+		"full_duplex",
+		"lldpmed_enabled",
+		"lldpmed_notify_enabled",
+		"multicast_router_networkconf_ids",
+		"native_networkconf_id",
+		"op_mode",
+		"port_keepalive_enabled",
+		"port_security_enabled",
+		"port_security_mac_address",
+		"priority_queue1_level",
+		"priority_queue2_level",
+		"priority_queue3_level",
+		"priority_queue4_level",
+		"setting_preference",
+		"stormctrl_bcast_enabled",
+		"stormctrl_bcast_level",
+		"stormctrl_bcast_rate",
+		"stormctrl_mcast_enabled",
+		"stormctrl_mcast_level",
+		"stormctrl_mcast_rate",
+		"stormctrl_type",
+		"stormctrl_ucast_enabled",
+		"stormctrl_ucast_level",
+		"stormctrl_ucast_rate",
+		"tagged_vlan_mgmt",
+		"voice_networkconf_id"
+	]
+};
+for (const [endpoint, keys] of Object.entries(DISCOVERED_KEYS)) ALLOWED_KEYS[endpoint] = [...ALLOWED_KEYS[endpoint], ...keys];
+
 /** Endpoints that answer the same shape as another one share its allow-list (a detail read is one row of its list). */
 const SHARES = {
 	"legacy-static-dns-v1": "legacy-static-dns",
@@ -553,6 +700,8 @@ export function createScrubber() {
 	const hexIds = new Map();
 	const domains = new Map();
 	const numbers = new Map();
+	const names = new Map();
+	const nameCounts = new Map();
 	let macIndex = 0;
 	let ipIndex = 0;
 	let ipv6Index = 0;
@@ -614,11 +763,22 @@ export function createScrubber() {
 				.toLowerCase()
 				.replace(/[^a-z0-9]+/g, "-")}`;
 		},
-		/** A scrubbed stand-in for a name-bearing value. */
-		name(key) {
-			return `${String(key)
-				.toLowerCase()
-				.replace(/[^a-z0-9]+/g, "-")}-example`;
+		/**
+		 * A scrubbed stand-in for a name-bearing value. The same source value always maps to the same stand-in, whatever
+		 * key it sits under (a network's name in networkconf and in a client row's `network` agree); the first distinct
+		 * value seen under a key gets `<key>-example`, later ones `<key>-example-<n>`.
+		 */
+		name(key, value = "") {
+			const source = String(value);
+			if (!names.has(source)) {
+				const base = `${String(key)
+					.toLowerCase()
+					.replace(/[^a-z0-9]+/g, "-")}-example`;
+				const count = (nameCounts.get(base) ?? 0) + 1;
+				nameCounts.set(base, count);
+				names.set(source, count === 1 ? base : `${base}-${count}`);
+			}
+			return names.get(source);
 		}
 	};
 }
@@ -647,10 +807,13 @@ export function scrub(value, scrubber = createScrubber(), endpoint = "") {
 		if (typeof node === "string") {
 			let out = node;
 			if (isSecretKey(key)) return scrubber.number(out);
-			if (NAME_KEYS.test(key) && out.trim() !== "") return scrubber.name(key);
-			if (key === "netmask" && isNetmask(out)) return out;
-			// A bare `network` string (stat/sta rows) is the network's NAME. `networkId`-style keys are ids and keep the pattern pass.
-			if (key === "network" && out.trim() !== "") return scrubber.name(key);
+			if (NAME_KEYS.test(key) && out.trim() !== "") return scrubber.name(key, out);
+			if (/(?:^|_)netmask$/.test(key) && isNetmask(out)) return out;
+			// A bare `network` string (stat/sta rows) is the network's NAME and a TXT record's `text` is free text.
+			// `networkId`-style keys are ids and keep the pattern pass.
+			if ((key === "network" || key === "text") && out.trim() !== "") return scrubber.name(key, out);
+			// The console's IANA zone says where it is; a fixed stand-in keeps the field's presence.
+			if (key === "timezone") return "Etc/UTC";
 			out = out.replace(UUID_PATTERN, (uuid) => scrubber.uuid(uuid));
 			out = out.replace(HEX24_PATTERN, (hex) => scrubber.hexId(hex));
 			out = out.replace(MAC_PATTERN, (mac) => scrubber.mac(mac));

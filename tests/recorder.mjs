@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T20:41:42-08:00 (1796877702)
+ *	@Last modified time: 2026-12-09T20:47:41-08:00 (1796878061)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -117,12 +117,18 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 		.map((cookie) => cookie.split(";")[0].trim())
 		.join("; ");
 	const csrfToken = loginRes.headers.get("x-csrf-token");
-	const headers = {
-		"Accept": "application/json",
-		...(cookies ? { "Cookie": cookies } : {}),
-		...(csrfToken ? { "X-Csrf-Token": csrfToken } : {}),
-		...(credentials.apiKey ? { "X-API-KEY": credentials.apiKey } : {})
+	// The two lanes authenticate differently and must not be mixed: the console answers an official read that carries the
+	// session cookie and CSRF token next to the API key with a 401. A legacy read sends the session only, an official read the key only.
+	const headersByLane = {
+		legacy: {
+			"Accept": "application/json",
+			...(cookies ? { "Cookie": cookies } : {}),
+			...(csrfToken ? { "X-Csrf-Token": csrfToken } : {})
+		},
+		official: { "Accept": "application/json", ...(credentials.apiKey ? { "X-API-KEY": credentials.apiKey } : {}) }
 	};
+	/** Where a lane's paths start, for the console lines (the origin is never printed). */
+	const shownPrefix = { legacy: "/proxy/network/", official: "/proxy/network/integration/v1/" };
 
 	/**
 	 * One read: GET, parse JSON, scrub against `name`'s allow-list, write `<name>.json`. A read that fails is listed as
@@ -135,7 +141,7 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 		index.push(entry);
 		let raw = null;
 		try {
-			const res = await send(url, { method: "GET", headers, redirect: "manual" });
+			const res = await send(url, { method: "GET", headers: headersByLane[lane], redirect: "manual" });
 			if (!res.ok) {
 				entry.reason = `http ${res.status}`;
 			} else {
@@ -148,12 +154,14 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 			entry.reason = err instanceof SyntaxError ? "not json" : `error ${err?.name ?? "Error"}`;
 		}
 		if (raw === null) {
-			log(`read failed (${entry.reason ?? "no answer"}): ${name}`);
+			log(`read failed (${entry.reason ?? "no answer"}): <controller>${shownPrefix[lane]}${pattern}`);
 			return null;
 		}
-		const scrubbed = scrub(Array.isArray(raw) ? { data: raw } : raw, scrubber, name);
+		const scrubbed = scrub(raw, scrubber, name);
 		mkdirSync(outDir, { recursive: true });
-		writeFileSync(join(outDir, `${name}.json`), `${JSON.stringify({ _source: SOURCE_MARKER, ...scrubbed }, null, "\t")}\n`);
+		// A top-level array stays an array, each element scrubbed (its provenance is index.json's); an object carries the marker.
+		const body = Array.isArray(scrubbed) ? scrubbed : { _source: SOURCE_MARKER, ...scrubbed };
+		writeFileSync(join(outDir, `${name}.json`), `${JSON.stringify(body, null, "\t")}\n`);
 		entry.status = "recorded";
 		log(`wrote ${name}.json`);
 		return raw;
@@ -193,6 +201,7 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 
 		// --- official reads (X-API-KEY) ---
 		if (!credentials.apiKey) {
+			index.push({ name: "official", method: "GET", lane: "official", pattern: "*", status: "skipped", reason: "no API_KEY" });
 			log("no API_KEY: the official reads are skipped");
 			return requests;
 		}
