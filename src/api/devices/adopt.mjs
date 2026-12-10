@@ -13,7 +13,7 @@
  *
  */
 
-import { officialWrite } from "../../lib/crud.mjs";
+import { officialOnlyWrite } from "../../lib/crud.mjs";
 import { ValidationError } from "../../lib/errors.mjs";
 
 /**
@@ -23,8 +23,8 @@ import { ValidationError } from "../../lib/errors.mjs";
  *
  * @param {object} body the request body, exactly as the Integration API documents it
  * @param {{ dryRun?: boolean }} [options]
- * @returns {Promise<object>} `{ ok: true, capability: "official", response }`, or the
- *   dry-run description `{ dryRun: true, capability: "official", request: { method, url, body } }`
+ * @returns {Promise<object>} `{ ok: true, capability: "official", response, row, attempts }`, or the
+ *   dry-run description `{ dryRun: true, capability: "official", request: { method, url, body }, row, candidates }`
  *   — a dry run sends nothing
  * @throws {ValidationError} on a missing id or body
  * @throws {CapabilityError} when the official surface is unavailable
@@ -33,5 +33,5 @@ export default async function run(body, options = {}) {
 	if (body === null || typeof body !== "object" || Array.isArray(body)) {
 		throw new ValidationError("VALIDATION_BODY", "the request body must be an object, exactly as the Integration API documents it");
 	}
-	return officialWrite("devices.adopt", { body }, options);
+	return officialOnlyWrite("devices.adopt", { body }, options);
 }

@@ -13,7 +13,7 @@
  *
  */
 
-import { officialRead } from "../../../lib/crud.mjs";
+import { officialOnlyRead } from "../../../lib/crud.mjs";
 
 /**
  * @fileoverview `firewall.acl.list()` — the site's IP/MAC ACL rules (the per-device
@@ -25,5 +25,5 @@ import { officialRead } from "../../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function list() {
-	return officialRead("firewall.acl.list", { idOf: (item) => item?.id });
+	return officialOnlyRead("firewall.acl.list", { idOf: (item) => item?.id });
 }

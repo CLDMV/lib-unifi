@@ -13,7 +13,7 @@
  *
  */
 
-import { officialRead } from "../../../lib/crud.mjs";
+import { officialOnlyRead } from "../../../lib/crud.mjs";
 
 /**
  * @fileoverview `dpi.categories.list()` — the DPI application categories. Official-only.
@@ -23,5 +23,5 @@ import { officialRead } from "../../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function list() {
-	return officialRead("dpi.categories.list", { idOf: (item) => item?.id });
+	return officialOnlyRead("dpi.categories.list", { idOf: (item) => item?.id });
 }

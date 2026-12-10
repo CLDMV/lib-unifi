@@ -13,7 +13,7 @@
  *
  */
 
-import { officialRead } from "../../../lib/crud.mjs";
+import { officialOnlyRead } from "../../../lib/crud.mjs";
 
 /**
  * @fileoverview `radius.profiles.list()` — the site's RADIUS profiles (the Integration
@@ -26,5 +26,5 @@ import { officialRead } from "../../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function list() {
-	return officialRead("radius.profiles.list", { idOf: (item) => item?.id });
+	return officialOnlyRead("radius.profiles.list", { idOf: (item) => item?.id });
 }

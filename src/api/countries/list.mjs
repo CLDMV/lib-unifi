@@ -13,7 +13,7 @@
  *
  */
 
-import { officialRead } from "../../lib/crud.mjs";
+import { officialOnlyRead } from "../../lib/crud.mjs";
 
 /**
  * @fileoverview `countries.list()` — the country list the VPN and wireless-country
@@ -24,5 +24,5 @@ import { officialRead } from "../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function list() {
-	return officialRead("countries.list", { idOf: (item) => item?.code ?? item?.id });
+	return officialOnlyRead("countries.list", { idOf: (item) => item?.code ?? item?.id });
 }

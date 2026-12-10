@@ -13,7 +13,7 @@
  *
  */
 
-import { officialRead } from "../../../lib/crud.mjs";
+import { officialOnlyRead } from "../../../lib/crud.mjs";
 
 /**
  * @fileoverview `devices.tags.list()` — the site's device tags and the device ids each
@@ -24,5 +24,5 @@ import { officialRead } from "../../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function list() {
-	return officialRead("devices.tags.list", { idOf: (item) => item?.id });
+	return officialOnlyRead("devices.tags.list", { idOf: (item) => item?.id });
 }

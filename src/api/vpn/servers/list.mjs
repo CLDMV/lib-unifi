@@ -13,7 +13,7 @@
  *
  */
 
-import { officialRead } from "../../../lib/crud.mjs";
+import { officialOnlyRead } from "../../../lib/crud.mjs";
 
 /**
  * @fileoverview `vpn.servers.list()` — the site's VPN servers (wireguard, openvpn,
@@ -25,5 +25,5 @@ import { officialRead } from "../../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function list() {
-	return officialRead("vpn.servers.list", { idOf: (item) => item?.id });
+	return officialOnlyRead("vpn.servers.list", { idOf: (item) => item?.id });
 }

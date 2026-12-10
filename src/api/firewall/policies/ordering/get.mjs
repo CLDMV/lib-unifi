@@ -13,7 +13,7 @@
  *
  */
 
-import { officialGet } from "../../../../lib/crud.mjs";
+import { officialOnlyGet } from "../../../../lib/crud.mjs";
 
 /**
  * @fileoverview `firewall.policies.ordering.get()` — the user-defined firewall
@@ -24,5 +24,5 @@ import { officialGet } from "../../../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function get() {
-	return officialGet("firewall.policies.ordering.get");
+	return officialOnlyGet("firewall.policies.ordering.get");
 }

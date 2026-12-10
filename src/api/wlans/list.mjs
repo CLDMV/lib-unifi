@@ -13,7 +13,7 @@
  *
  */
 
-import { officialRead } from "../../lib/crud.mjs";
+import { officialOnlyRead } from "../../lib/crud.mjs";
 
 /**
  * @fileoverview `wlans.list()` — every WLAN the site broadcasts, as the Integration API's
@@ -25,5 +25,5 @@ import { officialRead } from "../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function list() {
-	return officialRead("wlans.list", { idOf: (item) => item?.id });
+	return officialOnlyRead("wlans.list", { idOf: (item) => item?.id });
 }

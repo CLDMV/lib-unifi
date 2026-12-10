@@ -13,7 +13,7 @@
  *
  */
 
-import { officialRead } from "../../../lib/crud.mjs";
+import { officialOnlyRead } from "../../../lib/crud.mjs";
 
 /**
  * @fileoverview `switching.stacks.list()` — the switch stacks (units, roles, the LAGs
@@ -24,5 +24,5 @@ import { officialRead } from "../../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function list() {
-	return officialRead("switching.stacks.list", { idOf: (item) => item?.id });
+	return officialOnlyRead("switching.stacks.list", { idOf: (item) => item?.id });
 }

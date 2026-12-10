@@ -14,7 +14,7 @@
  */
 
 import { ValidationError } from "../../../lib/errors.mjs";
-import { officialWrite } from "../../../lib/crud.mjs";
+import { officialOnlyWrite } from "../../../lib/crud.mjs";
 
 /**
  * @fileoverview `hotspot.vouchers.purge([options])` — the collection DELETE:
@@ -29,7 +29,7 @@ import { officialWrite } from "../../../lib/crud.mjs";
  * or without the confirm) sends nothing and needs no confirm.
  *
  * @param {{ confirm?: true, dryRun?: boolean }} [options]
- * @returns {Promise<object>} `{ ok: true, capability: "official", response }`, or the
+ * @returns {Promise<object>} `{ ok: true, capability: "official", response, row, attempts }`, or the
  *   dry-run description — a dry run sends nothing
  * @throws {ValidationError} `VALIDATION_CONFIRM` when the options are not an
  *   explicit `{ confirm: true }` (a dry run excepted)
@@ -54,5 +54,5 @@ export default async function run(options = {}) {
 	}
 	// The snapshot rides down as plain values — the write path re-reads nothing
 	// of the caller's object.
-	return officialWrite("hotspot.vouchers.purge", {}, { confirm, dryRun });
+	return officialOnlyWrite("hotspot.vouchers.purge", {}, { confirm, dryRun });
 }

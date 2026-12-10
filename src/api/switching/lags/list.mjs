@@ -13,7 +13,7 @@
  *
  */
 
-import { officialRead } from "../../../lib/crud.mjs";
+import { officialOnlyRead } from "../../../lib/crud.mjs";
 
 /**
  * @fileoverview `switching.lags.list()` — the switch link-aggregation groups (the
@@ -24,5 +24,5 @@ import { officialRead } from "../../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function list() {
-	return officialRead("switching.lags.list", { idOf: (item) => item?.id });
+	return officialOnlyRead("switching.lags.list", { idOf: (item) => item?.id });
 }

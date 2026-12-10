@@ -13,7 +13,7 @@
  *
  */
 
-import { officialRead } from "../../../lib/crud.mjs";
+import { officialOnlyRead } from "../../../lib/crud.mjs";
 
 /**
  * @fileoverview `switching.mclag.list()` — the multi-chassis LAG domains (peers, link
@@ -24,5 +24,5 @@ import { officialRead } from "../../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function list() {
-	return officialRead("switching.mclag.list", { idOf: (item) => item?.id });
+	return officialOnlyRead("switching.mclag.list", { idOf: (item) => item?.id });
 }

@@ -13,7 +13,7 @@
  *
  */
 
-import { officialWrite } from "../../lib/crud.mjs";
+import { officialOnlyWrite } from "../../lib/crud.mjs";
 import { ValidationError } from "../../lib/errors.mjs";
 
 /**
@@ -24,7 +24,7 @@ import { ValidationError } from "../../lib/errors.mjs";
  * @param {string} id the device id
  * @param {object} [request] the action request, `{ action: "RESTART" }` by default
  * @param {{ dryRun?: boolean }} [options]
- * @returns {Promise<object>} `{ ok: true, capability: "official", response }`, or the
+ * @returns {Promise<object>} `{ ok: true, capability: "official", response, row, attempts }`, or the
  *   dry-run description — a dry run sends nothing
  * @throws {ValidationError} on a missing id or a bad action request
  * @throws {CapabilityError} when the official surface is unavailable
@@ -39,5 +39,5 @@ export default async function action(id, request = { action: "RESTART" }, option
 			'the action request must be { action: "RESTART" } — the one action the Integration API documents'
 		);
 	}
-	return officialWrite("devices.action", { id, body: request }, options);
+	return officialOnlyWrite("devices.action", { id, body: request }, options);
 }

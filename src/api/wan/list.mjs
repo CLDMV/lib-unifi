@@ -13,7 +13,7 @@
  *
  */
 
-import { officialRead } from "../../lib/crud.mjs";
+import { officialOnlyRead } from "../../lib/crud.mjs";
 
 /**
  * @fileoverview `wan.list()` — the site's WAN interfaces (the gateway's uplinks).
@@ -24,5 +24,5 @@ import { officialRead } from "../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function list() {
-	return officialRead("wan.list", { idOf: (item) => item?.id });
+	return officialOnlyRead("wan.list", { idOf: (item) => item?.id });
 }

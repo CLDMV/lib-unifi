@@ -13,7 +13,7 @@
  *
  */
 
-import { officialWrite } from "../../../lib/crud.mjs";
+import { officialOnlyWrite } from "../../../lib/crud.mjs";
 import { ValidationError } from "../../../lib/errors.mjs";
 
 /**
@@ -26,7 +26,7 @@ import { ValidationError } from "../../../lib/errors.mjs";
  * @param {string} id the client id
  * @param {object} [request] the optional guest-access limits
  * @param {{ dryRun?: boolean }} [options]
- * @returns {Promise<object>} `{ ok: true, capability: "official", response }`, or the
+ * @returns {Promise<object>} `{ ok: true, capability: "official", response, row, attempts }`, or the
  *   dry-run description — a dry run sends nothing
  * @throws {ValidationError} on a missing id or a non-object request
  * @throws {CapabilityError} when the official surface is unavailable
@@ -39,5 +39,5 @@ export default async function authorize(id, request = {}, options = {}) {
 		throw new ValidationError("VALIDATION_BODY", "the guest-access limits must be an object");
 	}
 	const body = { action: "AUTHORIZE_GUEST_ACCESS", ...request };
-	return officialWrite("clients.guest.authorize", { id, body }, options);
+	return officialOnlyWrite("clients.guest.authorize", { id, body }, options);
 }

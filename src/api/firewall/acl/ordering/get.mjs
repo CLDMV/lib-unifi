@@ -13,7 +13,7 @@
  *
  */
 
-import { officialGet } from "../../../../lib/crud.mjs";
+import { officialOnlyGet } from "../../../../lib/crud.mjs";
 
 /**
  * @fileoverview `firewall.acl.ordering.get()` — the user-defined ACL rules'
@@ -23,5 +23,5 @@ import { officialGet } from "../../../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function get() {
-	return officialGet("firewall.acl.ordering.get");
+	return officialOnlyGet("firewall.acl.ordering.get");
 }

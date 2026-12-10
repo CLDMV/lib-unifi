@@ -35,39 +35,18 @@ import { lanesForOp } from "./lanes.mjs";
 const CLOSURE_OWNED = /^(session|detect|protect)\./;
 
 /**
- * The operations that go through the walk so far. The others still run on their own route (the report lists their rows and plan, but
- * nothing records what a call did), so their status is `not-migrated`, never `untried`.
+ * The operations that stay off the walk: the probe's own reads. Every operation that is not closure-owned and not listed here goes
+ * through the walk, so its status is `untried` until it is called, never `not-migrated`. `info` is the official `/info` read the probe
+ * makes before any call exists to walk (it feeds `official`, the Network version and the `controller` block that selection reads), and the
+ * probe's reads stay off the walk (lib-unifi#29 Q4), so the report keeps listing it as not migrated.
  */
-export const MIGRATED = Object.freeze(
-	new Set([
-		"sites.list",
-		"networks.list",
-		"networks.get",
-		"networks.update",
-		"clients.list",
-		"clients.get",
-		"clients.records",
-		"clients.fixed.ip.set",
-		"devices.list",
-		"devices.get",
-		"devices.statistics.list",
-		"devices.config.update",
-		"switching.ports.list",
-		"dns.records.list",
-		"dns.records.create",
-		"dns.records.update",
-		"dns.records.delete",
-		"dns.forward.list",
-		"dns.forward.create",
-		"dns.forward.update",
-		"radius.users.list",
-		"radius.users.create",
-		"radius.users.update",
-		"radius.users.delete",
-		"admins.list",
-		"admins.get"
-	])
-);
+const PROBE_OWNED = Object.freeze(new Set(["info"]));
+
+/**
+ * The operations that go through the walk: every operation the report lists except the probe's own reads. The list follows the table, so
+ * an operation whose leaf does not walk has to be named in `PROBE_OWNED`, or the report would say `untried` for it.
+ */
+export const MIGRATED = Object.freeze(new Set(operationNames().filter((op) => !PROBE_OWNED.has(op))));
 
 /** The legacy-only operations: their leaves always walk confined to the legacy lane, so the plan is computed the same way. */
 const LEGACY_CONFINED = Object.freeze(

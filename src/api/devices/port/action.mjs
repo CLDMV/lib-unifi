@@ -13,7 +13,7 @@
  *
  */
 
-import { officialWrite } from "../../../lib/crud.mjs";
+import { officialOnlyWrite } from "../../../lib/crud.mjs";
 import { ValidationError } from "../../../lib/errors.mjs";
 
 /**
@@ -25,7 +25,7 @@ import { ValidationError } from "../../../lib/errors.mjs";
  * @param {number|string} portIdx the port index (the device detail's `ports[].idx`)
  * @param {object} [request] the port action request, `{ action: "POWER_CYCLE" }` by default
  * @param {{ dryRun?: boolean }} [options]
- * @returns {Promise<object>} `{ ok: true, capability: "official", response }`, or the
+ * @returns {Promise<object>} `{ ok: true, capability: "official", response, row, attempts }`, or the
  *   dry-run description — a dry run sends nothing
  * @throws {ValidationError} on a missing id/port index or a bad action request
  * @throws {CapabilityError} when the official surface is unavailable
@@ -43,5 +43,5 @@ export default async function action(id, portIdx, request = { action: "POWER_CYC
 			'the port action request must be { action: "POWER_CYCLE" } — the one action the Integration API documents'
 		);
 	}
-	return officialWrite("devices.port.action", { id, portIdx, body: request }, options);
+	return officialOnlyWrite("devices.port.action", { id, portIdx, body: request }, options);
 }

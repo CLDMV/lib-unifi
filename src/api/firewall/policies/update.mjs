@@ -13,7 +13,7 @@
  *
  */
 
-import { officialWrite } from "../../../lib/crud.mjs";
+import { officialOnlyWrite } from "../../../lib/crud.mjs";
 import { ValidationError } from "../../../lib/errors.mjs";
 
 /**
@@ -22,8 +22,8 @@ import { ValidationError } from "../../../lib/errors.mjs";
  *
  * @param {object} body the request body, exactly as the Integration API documents it
  * @param {{ dryRun?: boolean }} [options]
- * @returns {Promise<object>} `{ ok: true, capability: "official", response }`, or the
- *   dry-run description `{ dryRun: true, capability: "official", request: { method, url, body } }`
+ * @returns {Promise<object>} `{ ok: true, capability: "official", response, row, attempts }`, or the
+ *   dry-run description `{ dryRun: true, capability: "official", request: { method, url, body }, row, candidates }`
  *   — a dry run sends nothing
  * @throws {ValidationError} on a missing id or body
  * @throws {CapabilityError} when the official surface is unavailable
@@ -35,5 +35,5 @@ export default async function run(id, body, options = {}) {
 	if (typeof id !== "string" || id.trim() === "") {
 		throw new ValidationError("VALIDATION_ID_REQUIRED", "the resource id is required");
 	}
-	return officialWrite("firewall.policies.update", { id, body }, options);
+	return officialOnlyWrite("firewall.policies.update", { id, body }, options);
 }

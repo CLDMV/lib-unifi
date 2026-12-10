@@ -225,7 +225,8 @@ export async function officialPages(leafName, options = {}) {
 
 /**
  * Lists an official collection through its route-table name, gated on the
- * probed official surface (the leaves' entry point).
+ * probed official surface. The official-only leaves use `officialOnlyRead` (the walk); this direct read is what `topology.build` calls
+ * for the three lists it reads from the official lane alone.
  * @param {string} leafName e.g. "clients.list"
  * @param {{ maxPages?: number, idOf?: (item: any) => string|null }} [options]
  * @returns {Promise<any[]>}
@@ -265,6 +266,70 @@ export async function officialWrite(leafName, vars = {}, options = {}) {
 	const plan = await transports().call(leafName, { ...vars, table: "official", dryRun });
 	if (dryRun) return plan;
 	return { ok: true, capability: "official", response: plan };
+}
+
+/**
+ * The refusal an official-only operation raises when no row could be tried, in the leaf's own words (what `officialGate` said).
+ * @param {string} op the route-table leaf name, e.g. "wlans.list"
+ * @returns {(report: object) => CapabilityError}
+ */
+const officialOnlyRefusal = (op) => (report) => officialOnly(gateCapability(op), report);
+
+/**
+ * Lists an official-only collection through the walk: its one official row, paged, with the sanity checks of `officialPages`. The leaf
+ * keeps its own refusal when the official surface is unusable (nothing is sent); a refusal of the row is that row's own `ApiError` with the
+ * attempt on it (a lone row's error is rethrown, never `CAPABILITY_UNAVAILABLE`).
+ * @param {string} op the route-table leaf name, e.g. "wlans.list"
+ * @param {{ idOf?: ((item: any) => string|null)|null }} [options] `idOf` enables the repeated-id check; null skips it
+ * @returns {Promise<any[]>} every item across the pages
+ */
+export async function officialOnlyRead(op, options = {}) {
+	const { idOf } = options;
+	const result = await walkRead(op, {
+		confine: { lane: "official" },
+		unavailable: officialOnlyRefusal(op),
+		...(idOf !== undefined ? { idOf } : {})
+	});
+	return result.data;
+}
+
+/**
+ * Reads one official-only resource through the walk (a detail read, or a single answer such as an ordering).
+ * @param {string} op the route-table leaf name, e.g. "wlans.get"
+ * @param {{ id?: string|number, portIdx?: string|number }} [vars] the route's id slots
+ * @returns {Promise<any>} the resource as the API answers it
+ */
+export async function officialOnlyGet(op, vars = {}) {
+	const result = await walkRead(op, {
+		vars: { id: vars?.id, portIdx: vars?.portIdx },
+		confine: { lane: "official" },
+		paged: false,
+		unavailable: officialOnlyRefusal(op)
+	});
+	return result.data;
+}
+
+/**
+ * Runs one official-only write (POST/PUT/PATCH/DELETE) through the walk, honoring `dryRun` like every write: it is snapshotted once off the
+ * caller's options (review S-2) and sends nothing. An answer carries `row` and `attempts` on top of `{ ok, capability, response }`; a dry
+ * run adds `row` and `candidates` to the closure's plan; a failure carries `attempts` and `writeState`.
+ * @param {string} op the route-table leaf name, e.g. "wlans.create"
+ * @param {{ id?: string|number, portIdx?: string|number, body?: object|null }} [vars]
+ * @param {{ dryRun?: boolean }} [options]
+ * @returns {Promise<object>}
+ */
+export async function officialOnlyWrite(op, vars = {}, options = {}) {
+	const dryRun = options?.dryRun === true;
+	return walkWrite(
+		op,
+		{
+			vars: { id: vars?.id, portIdx: vars?.portIdx },
+			input: vars?.body ?? null,
+			confine: { lane: "official" },
+			unavailable: officialOnlyRefusal(op)
+		},
+		{ dryRun }
+	);
 }
 
 /**

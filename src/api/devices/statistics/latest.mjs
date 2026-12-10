@@ -15,7 +15,7 @@
 
 import { self } from "@cldmv/slothlet/runtime";
 import { CapabilityError, ValidationError } from "../../../lib/errors.mjs";
-import { officialGet } from "../../../lib/crud.mjs";
+import { officialOnlyGet } from "../../../lib/crud.mjs";
 
 /**
  * @fileoverview `devices.statistics.latest(id)` — one device's latest
@@ -39,5 +39,5 @@ export default async function latest(id) {
 			{ capability: "devices", hint: "devices.statistics.list() reads the legacy stat rows when legacy credentials are given" }
 		);
 	}
-	return officialGet("devices.statistics.latest", { id });
+	return officialOnlyGet("devices.statistics.latest", { id });
 }

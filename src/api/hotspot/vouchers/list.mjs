@@ -13,7 +13,7 @@
  *
  */
 
-import { officialRead } from "../../../lib/crud.mjs";
+import { officialOnlyRead } from "../../../lib/crud.mjs";
 
 /**
  * @fileoverview `hotspot.vouchers.list()` — the site's guest hotspot vouchers (code,
@@ -24,5 +24,5 @@ import { officialRead } from "../../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function list() {
-	return officialRead("hotspot.vouchers.list", { idOf: (item) => item?.id });
+	return officialOnlyRead("hotspot.vouchers.list", { idOf: (item) => item?.id });
 }

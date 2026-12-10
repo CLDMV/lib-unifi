@@ -13,7 +13,7 @@
  *
  */
 
-import { officialWrite } from "../../../../lib/crud.mjs";
+import { officialOnlyWrite } from "../../../../lib/crud.mjs";
 import { ValidationError } from "../../../../lib/errors.mjs";
 
 /**
@@ -22,8 +22,8 @@ import { ValidationError } from "../../../../lib/errors.mjs";
  *
  * @param {object} ordering the ordering object, exactly as the Integration API documents it
  * @param {{ dryRun?: boolean }} [options]
- * @returns {Promise<object>} `{ ok: true, capability: "official", response }`, or the
- *   dry-run description `{ dryRun: true, capability: "official", request: { method, url, body } }`
+ * @returns {Promise<object>} `{ ok: true, capability: "official", response, row, attempts }`, or the
+ *   dry-run description `{ dryRun: true, capability: "official", request: { method, url, body }, row, candidates }`
  *   — a dry run sends nothing
  * @throws {ValidationError} on a missing id or body
  * @throws {CapabilityError} when the official surface is unavailable
@@ -32,5 +32,5 @@ export default async function run(ordering, options = {}) {
 	if (ordering === null || typeof ordering !== "object" || Array.isArray(ordering)) {
 		throw new ValidationError("VALIDATION_BODY", "the ordering object must be exactly as the Integration API documents it");
 	}
-	return officialWrite("firewall.acl.ordering.set", { body: ordering }, options);
+	return officialOnlyWrite("firewall.acl.ordering.set", { body: ordering }, options);
 }

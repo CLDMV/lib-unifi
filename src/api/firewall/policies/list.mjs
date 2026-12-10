@@ -13,7 +13,7 @@
  *
  */
 
-import { officialRead } from "../../../lib/crud.mjs";
+import { officialOnlyRead } from "../../../lib/crud.mjs";
 
 /**
  * @fileoverview `firewall.policies.list()` — the site's traffic firewall policies
@@ -25,5 +25,5 @@ import { officialRead } from "../../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function list() {
-	return officialRead("firewall.policies.list", { idOf: (item) => item?.id });
+	return officialOnlyRead("firewall.policies.list", { idOf: (item) => item?.id });
 }

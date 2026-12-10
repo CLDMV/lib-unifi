@@ -13,7 +13,7 @@
  *
  */
 
-import { officialWrite } from "../../../lib/crud.mjs";
+import { officialOnlyWrite } from "../../../lib/crud.mjs";
 import { ValidationError } from "../../../lib/errors.mjs";
 
 /**
@@ -23,7 +23,7 @@ import { ValidationError } from "../../../lib/errors.mjs";
  *
  * @param {string} id the client id
  * @param {{ dryRun?: boolean }} [options]
- * @returns {Promise<object>} `{ ok: true, capability: "official", response }`, or the
+ * @returns {Promise<object>} `{ ok: true, capability: "official", response, row, attempts }`, or the
  *   dry-run description — a dry run sends nothing
  * @throws {ValidationError} on a missing id
  * @throws {CapabilityError} when the official surface is unavailable
@@ -32,5 +32,5 @@ export default async function unauthorize(id, options = {}) {
 	if (typeof id !== "string" || id.trim() === "") {
 		throw new ValidationError("VALIDATION_ID_REQUIRED", "the client id is required");
 	}
-	return officialWrite("clients.guest.unauthorize", { id, body: { action: "UNAUTHORIZE_GUEST_ACCESS" } }, options);
+	return officialOnlyWrite("clients.guest.unauthorize", { id, body: { action: "UNAUTHORIZE_GUEST_ACCESS" } }, options);
 }

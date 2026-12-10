@@ -13,7 +13,7 @@
  *
  */
 
-import { officialRead } from "../../../lib/crud.mjs";
+import { officialOnlyRead } from "../../../lib/crud.mjs";
 
 /**
  * @fileoverview `firewall.zones.list()` — the site's firewall zones (the predefined
@@ -25,5 +25,5 @@ import { officialRead } from "../../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function list() {
-	return officialRead("firewall.zones.list", { idOf: (item) => item?.id });
+	return officialOnlyRead("firewall.zones.list", { idOf: (item) => item?.id });
 }

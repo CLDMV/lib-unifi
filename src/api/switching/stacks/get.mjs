@@ -13,7 +13,7 @@
  *
  */
 
-import { officialGet } from "../../../lib/crud.mjs";
+import { officialOnlyGet } from "../../../lib/crud.mjs";
 import { ValidationError } from "../../../lib/errors.mjs";
 
 /**
@@ -30,5 +30,5 @@ export default async function get(id) {
 	if (typeof id !== "string" || id.trim() === "") {
 		throw new ValidationError("VALIDATION_ID_REQUIRED", "the resource id is required");
 	}
-	return officialGet("switching.stacks.get", { id: id });
+	return officialOnlyGet("switching.stacks.get", { id: id });
 }

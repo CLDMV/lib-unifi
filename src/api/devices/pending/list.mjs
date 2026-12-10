@@ -13,7 +13,7 @@
  *
  */
 
-import { officialRead } from "../../../lib/crud.mjs";
+import { officialOnlyRead } from "../../../lib/crud.mjs";
 
 /**
  * @fileoverview `devices.pending.list()` — devices awaiting adoption (the Integration
@@ -26,5 +26,5 @@ import { officialRead } from "../../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function list() {
-	return officialRead("devices.pending.list", { idOf: (item) => item?.macAddress ?? item?.id });
+	return officialOnlyRead("devices.pending.list", { idOf: (item) => item?.macAddress ?? item?.id });
 }

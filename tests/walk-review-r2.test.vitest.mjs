@@ -271,7 +271,9 @@ describe("N3: not-migrated operations and the plan of a confined operation", () 
 		);
 		expect(out["x.list"].status).toBe("not-migrated");
 		const real = await buildOperations({ official: true, endpointVersion: "unifi_os_v2", controller: UNKNOWN }, { log: memoryLog() });
-		expect(real["wlans.list"].status).toBe("not-migrated");
+		// Every official-only operation is on the walk now; `info`, the probe's own read, is the one that is not.
+		expect(real.info.status).toBe("not-migrated");
+		expect(real["wlans.list"].status).toBe("untried");
 		expect(real["radius.users.list"].status).toBe("untried");
 		expect(real["networks.list"].status).toBe("untried");
 	});

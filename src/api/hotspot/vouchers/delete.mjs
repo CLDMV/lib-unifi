@@ -13,7 +13,7 @@
  *
  */
 
-import { officialWrite } from "../../../lib/crud.mjs";
+import { officialOnlyWrite } from "../../../lib/crud.mjs";
 import { ValidationError } from "../../../lib/errors.mjs";
 
 /**
@@ -26,7 +26,7 @@ import { ValidationError } from "../../../lib/errors.mjs";
  *
  * @param {string} id the voucher id — required
  * @param {{ dryRun?: boolean }} [options]
- * @returns {Promise<object>} `{ ok: true, capability: "official", response }`, or the
+ * @returns {Promise<object>} `{ ok: true, capability: "official", response, row, attempts }`, or the
  *   dry-run description — a dry run sends nothing
  * @throws {ValidationError} on a missing or falsy id
  * @throws {CapabilityError} when the official surface is unavailable
@@ -42,5 +42,5 @@ export default async function run(id, options = {}) {
 			"hotspot.vouchers.delete needs the voucher id — deleting every voucher is hotspot.vouchers.purge()"
 		);
 	}
-	return officialWrite("hotspot.vouchers.delete", { id }, options);
+	return officialOnlyWrite("hotspot.vouchers.delete", { id }, options);
 }

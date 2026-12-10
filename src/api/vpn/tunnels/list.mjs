@@ -13,7 +13,7 @@
  *
  */
 
-import { officialRead } from "../../../lib/crud.mjs";
+import { officialOnlyRead } from "../../../lib/crud.mjs";
 
 /**
  * @fileoverview `vpn.tunnels.list()` — the site-to-site VPN tunnels (ipsec, wireguard,
@@ -24,5 +24,5 @@ import { officialRead } from "../../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function list() {
-	return officialRead("vpn.tunnels.list", { idOf: (item) => item?.id });
+	return officialOnlyRead("vpn.tunnels.list", { idOf: (item) => item?.id });
 }

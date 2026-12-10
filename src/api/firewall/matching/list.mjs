@@ -13,7 +13,7 @@
  *
  */
 
-import { officialRead } from "../../../lib/crud.mjs";
+import { officialOnlyRead } from "../../../lib/crud.mjs";
 
 /**
  * @fileoverview `firewall.matching.list()` — the site's traffic matching lists (the
@@ -24,5 +24,5 @@ import { officialRead } from "../../../lib/crud.mjs";
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function list() {
-	return officialRead("firewall.matching.list", { idOf: (item) => item?.id });
+	return officialOnlyRead("firewall.matching.list", { idOf: (item) => item?.id });
 }
