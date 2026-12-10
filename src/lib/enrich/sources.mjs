@@ -23,12 +23,13 @@
  * no id, MAC, host or body).
  *
  * Both caches are per library instance (slothlet loads one copy of this module per instance, like `session.mjs`) and keyed to the
- * session epoch, so a login, a re-login or `capabilities({ refresh: true })` drops them.
+ * connection token (`epochToken()`), the one the row cache uses: a 401 re-login or a refresh against the same controller keeps them, and
+ * they drop only when a probe reads a different controller. The networks also expire after five minutes and drop on a network write.
  */
 
 import { context } from "@cldmv/slothlet/runtime";
 import { walkRead } from "../crud.mjs";
-import { currentEpochToken } from "../epoch.mjs";
+import { epochToken } from "../session.mjs";
 import { normalizeMac } from "../normalize/client.mjs";
 import { officialNetworkFromDetail } from "../normalize/network.mjs";
 import { prepareNetworks } from "./rules.mjs";
@@ -92,7 +93,7 @@ export function networksGeneration() {
  * @returns {Promise<void>}
  */
 export async function rememberNetworks(lane, networks, startedAt = generation) {
-	const epoch = await currentEpochToken();
+	const epoch = epochToken();
 	// A network write that landed while the read was out makes what it read stale.
 	if (startedAt !== generation) return;
 	networkEntries.set(laneKey(lane), { networks: prepareNetworks(networks), epoch, at: Date.now() });
@@ -119,7 +120,7 @@ async function readLaneNetworks(lane) {
  */
 export async function networksFor(lane) {
 	const key = laneKey(lane);
-	const epoch = await currentEpochToken();
+	const epoch = epochToken();
 	const hit = networkEntries.get(key);
 	if (hit && hit.epoch === epoch && Date.now() - hit.at < NETWORKS_MAX_AGE_MS) {
 		statusOf(lane).status = "cached";
@@ -184,7 +185,7 @@ async function readMac(id) {
  * @returns {Promise<Map<string, string>>} id to normalised MAC
  */
 export async function macsFor(ids) {
-	const epoch = await currentEpochToken();
+	const epoch = epochToken();
 	const now = Date.now();
 	const found = new Map();
 	const waits = [];

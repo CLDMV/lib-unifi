@@ -32,11 +32,11 @@ import { enrichClients, enrichEnabled } from "../../lib/enrich/index.mjs";
  *
  * Enrichment (on unless `enrich: false` here or on createUnifi) then derives, without replacing any value the row has:
  * - `mac` on the official lane, from each client's detail (the overview carries none): at most 4 detail reads at a time, cached per
- *   instance until the next login or refresh. A failed read leaves that row's `mac` null and never fails the list.
+ *   instance for as long as it talks to the same controller (a 401 re-login or a refresh keeps them). A failed read leaves that row's `mac` null and never fails the list.
  * - `hostname` from the row's `name` when the row has no hostname.
  * - `type` on legacy rows from `is_wired`, and `isWired` on both lanes; absent when the row does not say.
  * - `networkId` and `network` for a row that names no network, by placing its address on the same lane's networks (most specific
- *   subnet wins). The networks are read once and cached (any network write through this instance, a login or a refresh drops them).
+ *   subnet wins). The networks are read once and cached (any network write through this instance drops them, and so does a probe that reads a different controller; they also expire after 5 minutes).
  *
  * When both API paths are available the official list is also merged with the legacy records: the official clients page carries no
  * fixed-IP flag, so the merged client takes its `fixed` IP and its network NAME from the `rest/user` record the controller keeps for
