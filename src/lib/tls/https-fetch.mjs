@@ -127,7 +127,7 @@ export function createHttpsFetch(agent, { isClosed = () => false } = {}) {
 					return;
 				}
 				try {
-					settle(resolve, buildResponse(res, method, redirect));
+					settle(resolve, buildResponse(res, method, redirect, signal));
 				} catch (err) {
 					res.destroy();
 					settle(reject, err instanceof TypeError ? err : failed(err));
@@ -159,6 +159,10 @@ function prepare(input, init) {
 		url = new URL(input);
 	} catch (cause) {
 		throw new TypeError("Failed to parse URL", { cause });
+	}
+	// As real fetch does: a URL with userinfo is refused (it would otherwise send Basic auth). The value is not echoed.
+	if (url.username !== "" || url.password !== "") {
+		throw new TypeError("a URL that includes credentials is not accepted (the value is not echoed)");
 	}
 	if (url.protocol !== "https:") {
 		throw new TlsPinError("TLS_PIN_NOT_HTTPS", `the pinned fetch only connects over https: ${url.protocol} is refused`, {
@@ -197,10 +201,11 @@ function prepare(input, init) {
  * @param {import("node:http").IncomingMessage} res
  * @param {string} method
  * @param {"manual"|"error"} redirect
+ * @param {AbortSignal|null} signal
  * @returns {Response}
  * @throws {TypeError} an unusable status, a redirect under `redirect: "error"`, or an encoding it cannot decode
  */
-function buildResponse(res, method, redirect) {
+function buildResponse(res, method, redirect, signal) {
 	const status = res.statusCode;
 	// `Response` takes 200-599 only (a 1xx never reaches here: Node hands those to its own events).
 	if (!(status >= 200 && status <= 599)) throw failed(new RangeError(`unusable status ${status}`));
@@ -228,7 +233,7 @@ function buildResponse(res, method, redirect) {
 			// pipeline() carries a destroy-with-error on `res` to the decoder, and a cancel on the decoder back to `res`.
 			source = pipeline(res, make(), () => {});
 		}
-		body = Readable.toWeb(source);
+		body = Readable.toWeb(terminatedOnError(source, signal));
 	}
 	try {
 		return new Response(body, { status, statusText: res.statusMessage ?? "", headers });
@@ -236,4 +241,31 @@ function buildResponse(res, method, redirect) {
 		// A reason phrase the constructor refuses is dropped.
 		return new Response(body, { status, statusText: "", headers });
 	}
+}
+
+/**
+ * Wraps a body stream so a failure of the connection reads as real fetch's `TypeError("terminated")`, with the original error
+ * as its `cause`. An abort is the exception: the signal's own reason passes through, so an `AbortSignal.timeout` still reads
+ * as a `TimeoutError`. Backpressure and cancel carry through to `source`.
+ *
+ * @param {import("node:stream").Readable} source
+ * @param {AbortSignal|null} signal
+ * @returns {Readable}
+ */
+function terminatedOnError(source, signal) {
+	const out = new Readable({
+		read() {
+			source.resume();
+		},
+		destroy(err, callback) {
+			source.destroy();
+			callback(err);
+		}
+	});
+	source.on("data", (chunk) => {
+		if (!out.push(chunk)) source.pause();
+	});
+	source.on("end", () => out.push(null));
+	source.on("error", (err) => out.destroy(signal && err === signal.reason ? err : new TypeError("terminated", { cause: err })));
+	return out;
 }
