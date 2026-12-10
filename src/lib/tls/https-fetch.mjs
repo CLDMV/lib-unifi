@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T22:34:23-08:00 (1796884463)
+ *	@Last modified time: 2026-12-09T22:36:03-08:00 (1796884563)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -127,9 +127,6 @@ export function createHttpsFetch(agent, { isClosed = () => false } = {}) {
 				settle(reject, failed(err));
 				bodyHandle?.fail(new TypeError("terminated", { cause: err }));
 				cleanup();
-				// A request that has been sent and not answered reports "socket hang up" when its socket closes; that event would reach no
-				// listener after a shutdown. Marking the socket as errored suppresses it (Node checks this flag before emitting).
-				if (request?.socket) request.socket._hadError = true;
 				request?.destroy();
 				response?.destroy();
 			};
