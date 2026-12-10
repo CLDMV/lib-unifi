@@ -16,7 +16,7 @@ await unifi.capabilities(); // { networks, clients, fixedIp, ip: { device, clien
 await unifi.networks.list(); // every network/VLAN: id, name, vlan, cidr, gateway, dhcp { range, leaseSec }, dns { servers, domain }, kind
 await unifi.networks.update(id, { dns: ["192.0.2.53"], domain: "lan.example.com" });
 await unifi.clients.list({ active: true }); // mac, ip, hostname, network, fixed — the official list is enriched from the legacy records when both paths serve
-await unifi.clients.fixed.ip.set("00:00:5e:00:53:01", "192.0.2.10"); // resolves the MAC to the controller _id first; answers { ok, payloadForm, … }
+await unifi.clients.fixed.ip.set("00:00:5e:00:53:01", "192.0.2.10"); // resolves the MAC to the controller _id first; answers { ok, payloadForm, row, attempts, … }
 await unifi.devices.ip.set("00:00:5e:00:53:31", "192.0.2.50"); // an adopted AP or switch (gateways are refused): the address goes into its own config_network; answers { ok, write: "device-config", … }
 await unifi.dns.records.list();
 await unifi.dns.forward.set({ domain, target }); // the Forward Domain rules

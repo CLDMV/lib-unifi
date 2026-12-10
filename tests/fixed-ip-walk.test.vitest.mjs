@@ -23,6 +23,8 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import { createUnifi } from "@cldmv/lib-unifi";
 import { idLanes, rowCache, walkLog } from "../src/lib/session.mjs";
+import { FIXED_IP_FORMS } from "../src/lib/normalize/fixed-ip.mjs";
+import { ROWS } from "../src/lib/rows/table.mjs";
 import { legacyRoutes, mockFetch, CONTROLLER } from "./helpers/routes.mjs";
 
 const LEGACY_CREDS = { legacy: { username: "digby", password: "doc-password" } };
@@ -118,6 +120,12 @@ describe("the result and the report name the row", () => {
 	});
 });
 
+describe("the table row and the body builder agree", () => {
+	test("the row's forms are the forms the handler builds, in the same order", () => {
+		expect(ROWS.find((row) => row.id === ROW).forms).toEqual([...FIXED_IP_FORMS]);
+	});
+});
+
 describe("the refusal rule is the walk's, and #34's", () => {
 	// A permission or session code is the controller judging the caller, not refusing the body: the old payload would meet the same answer.
 	test.each([
@@ -137,7 +145,7 @@ describe("the refusal rule is the walk's, and #34's", () => {
 		await unifi.slothlet.shutdown();
 	});
 
-	test("the first form is never sent again after the fallback: a later write starts with network_id again (the row is cached, not the form)", async () => {
+	test("a later write starts with network_id again after a fallback (the row is cached, not the form)", async () => {
 		const { unifi, fetch } = await open([
 			recordRoute(),
 			putRoute({ withNetworkId: true, status: 400, body: errorBody("api.err.InvalidPayload") }),
