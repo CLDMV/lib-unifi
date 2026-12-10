@@ -295,6 +295,63 @@ function cookieHeader(cookies) {
 		.join("; ");
 }
 
+/** The most a legacy data answer may hold: well above the largest real list a controller sends, far below what could exhaust memory. */
+const MAX_BODY_BYTES = 16 * 1024 * 1024;
+/** The most a host detection answer may hold: the answers read are a few bytes ("Cannot GET /api"). */
+const MAX_DETECT_BODY_BYTES = 65536;
+
+/**
+ * Releases a response body that will not be read, never awaiting it and never throwing.
+ * @param {Response} res
+ */
+function dropBody(res) {
+	try {
+		res.body?.cancel?.()?.catch?.(() => {});
+	} catch {
+		// Nothing left to release.
+	}
+}
+
+/**
+ * Reads a response body as text, at most `limit` bytes: a declared `Content-Length` over the limit fails before anything is read, and
+ * a stream that grows past it is cancelled and fails. Both are a `TransportError` with code `TRANSPORT_BODY_TOO_LARGE`. A response with
+ * no body stream (a fetch-like that only offers `text()`) is read through `text()` and checked afterwards: the limit cannot bound what
+ * such a fetch buffers. The request's own timeout bounds how long the read can take.
+ * @param {Response} res
+ * @param {number} limit bytes
+ * @returns {Promise<string>}
+ * @throws {TransportError} TRANSPORT_BODY_TOO_LARGE
+ */
+async function readBodyText(res, limit) {
+	const tooLarge = () => new TransportError("TRANSPORT_BODY_TOO_LARGE", `response body is over ${limit} bytes`);
+	const declared = Number(res.headers?.get?.("content-length"));
+	if (Number.isFinite(declared) && declared > limit) {
+		dropBody(res);
+		throw tooLarge();
+	}
+	const body = res.body;
+	if (!body || typeof body.getReader !== "function") {
+		const text = typeof res.text === "function" ? String((await res.text()) ?? "") : "";
+		if (Buffer.byteLength(text) > limit) throw tooLarge();
+		return text;
+	}
+	const reader = body.getReader();
+	const decoder = new TextDecoder();
+	let text = "";
+	let size = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		size += value.byteLength;
+		if (size > limit) {
+			reader.cancel().catch(() => {});
+			throw tooLarge();
+		}
+		text += decoder.decode(value, { stream: true });
+	}
+	return text + decoder.decode();
+}
+
 /**
  * Builds the per-instance legacy auth closure.
  *
@@ -520,7 +577,7 @@ export function createLegacyAuth(auth) {
 
 	/** Parses a response body as JSON, tolerating an empty body. */
 	async function parseBody(res) {
-		const text = await res.text();
+		const text = await readBodyText(res, MAX_BODY_BYTES);
 		if (text.trim() === "") return null;
 		try {
 			return JSON.parse(text);
@@ -743,7 +800,7 @@ export function createLegacyAuth(auth) {
 				redirect: "manual"
 			});
 			if (!res.ok) return null;
-			const body = await res.json();
+			const body = JSON.parse(await readBodyText(res, MAX_BODY_BYTES));
 			return { data: body?.data?.[0] ?? null, body };
 		} catch (err) {
 			const pinFailure = findTlsPinError(err);
@@ -780,8 +837,14 @@ export function createLegacyAuth(auth) {
 				// Detection fetches carry no credentials, and a redirect must not be
 				// followed off the controller either.
 				const res = await auth.fetch(`${hostUrl}${path}`, { signal, redirect: "manual" });
-				const text = await res.text();
-				if (res.ok || text.includes("Cannot GET /api")) return kind;
+				// A 2xx answer is the device's; its body is not needed, so it is released unread.
+				if (res.ok) {
+					dropBody(res);
+					return kind;
+				}
+				// Over the limit the read fails and, like any failure here, only means "not this device type".
+				const text = await readBodyText(res, MAX_DETECT_BODY_BYTES);
+				if (text.includes("Cannot GET /api")) return kind;
 			} catch (err) {
 				// A pin mismatch ends the detection; any other failure only means "not this device type".
 				const pinFailure = findTlsPinError(err);
