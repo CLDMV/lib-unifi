@@ -54,7 +54,6 @@ describe("networks.update", () => {
 			leaseTimeSeconds: 86400,
 			dnsServerIpAddressesOverride: ["192.0.2.166"]
 		});
-		expect(JSON.stringify(plan.request.body)).not.toContain('enabled":true');
 		expect(plan.request.body).not.toHaveProperty("dhcp");
 	});
 

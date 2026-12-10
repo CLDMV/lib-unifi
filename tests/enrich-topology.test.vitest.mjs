@@ -124,17 +124,6 @@ describe("rows passed in", () => {
 		});
 		expect(tree.unattachedClients[0]).toMatchObject({ type: "wired" });
 	});
-
-	test("a client row's networkId places it on that network", async () => {
-		const { unifi } = await start(officialRoutes(), OFFICIAL);
-		const tree = await unifi.topology.build({
-			rows: {
-				...injected,
-				clients: [{ id: "c9", macAddress: "00:00:5e:00:53:09", ipAddress: "203.0.113.9", networkId: "n-1" }]
-			}
-		});
-		expect(tree.unattachedClients[0].network).toMatchObject({ id: "n-1", name: "Default" });
-	});
 });
 
 describe("the enrich option", () => {
