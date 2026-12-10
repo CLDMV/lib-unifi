@@ -15,7 +15,7 @@
 
 import { context } from "@cldmv/slothlet/runtime";
 import { transportsFor } from "#registry";
-import { CapabilityError, TransportError } from "./errors.mjs";
+import { CapabilityError, TransportError, ValidationError } from "./errors.mjs";
 import { envelopeData } from "./transport/request.mjs";
 import { ROWS } from "./rows/table.mjs";
 import { handlerFor } from "./rows/handlers.mjs";
@@ -361,10 +361,11 @@ const OBJECT_ID = /^[0-9a-f]{24}$/i;
 /**
  * The lane an id-bearing operation uses for one id. The lane that returned the id wins (recorded from every list read, per instance, not
  * scoped to the session epoch, so a re-login or a transient refusal that moved the list reads to the other lane does not move the id).
- * An id nothing remembers falls back to `laneOf`, and then to a shape guard: a UUID is never sent to a legacy id route, and a 24-hex
- * ObjectId never to an official one. MACs are not guarded (the legacy detail reads take them, as they always did).
+ * An id nothing remembers falls back to `laneOf`. Either way the lane then goes through a shape guard: a UUID is never sent to a legacy
+ * id route, and a 24-hex ObjectId never to an official one (a `ValidationError` with code `VALIDATION_ID_LANE`, nothing sent). MACs are
+ * not guarded (the legacy detail reads take them, as they always did).
  *
- * Returns null when no lane can serve the id, and the caller refuses without a request. A remembered lane that is no longer usable
+ * Returns null when no lane names itself for the id, and the caller refuses without a request. A remembered lane that is no longer usable
  * (the probe now says the collection is not served there) is not replaced by the other lane: the walk finds no usable row and the call
  * fails closed, until the next list call records the lane the ids come from now.
  * @param {string} listOp the list operation the id came from, e.g. "networks.list"
@@ -372,23 +373,34 @@ const OBJECT_ID = /^[0-9a-f]{24}$/i;
  * @param {string} id
  * @param {{ legacySession?: boolean }} [options]
  * @returns {Promise<"official"|"legacy"|null>}
+ * @throws {ValidationError} VALIDATION_ID_LANE when the id's format does not fit the lane
  */
 export async function laneForId(listOp, probed, id, options = {}) {
-	const known = idLanes.get(context.unifi.site, collectionOf(listOp), String(id).trim());
-	if (known) return known;
-	const lane = await laneOf(listOp, probed, options);
-	if (lane === "legacy" && UUID_ID.test(String(id).trim())) return null;
-	if (lane === "official" && OBJECT_ID.test(String(id).trim())) return null;
+	const text = String(id).trim();
+	const lane = idLanes.get(context.unifi.site, collectionOf(listOp), text) ?? (await laneOf(listOp, probed, options));
+	// The shape guard covers a remembered lane too: an id in the other lane's format is refused whichever way the lane was chosen.
+	if (lane === "legacy" && UUID_ID.test(text)) throw idLaneError("official", "legacy");
+	if (lane === "official" && OBJECT_ID.test(text)) throw idLaneError("legacy", "official");
 	return lane;
 }
 
-/** The ids a list answer carries (`id` on the official lane, `_id` on the legacy one). */
-function idsOf(rows) {
+/**
+ * The refusal of an id that is in one lane's format when the call is bound for the other lane. It names the id's format and the route, not
+ * the surface (the surface may be fine), and nothing is sent.
+ * @param {"official"|"legacy"} format the lane whose format the id has
+ * @param {"official"|"legacy"} route the lane the call is bound for
+ * @returns {ValidationError}
+ */
+function idLaneError(format, route) {
+	return new ValidationError("VALIDATION_ID_LANE", `this id is in the ${format} format and can't be sent to the ${route} route`);
+}
+
+/** The ids a list answer carries: each lane's own key only (`id` on the official lane, `_id` on the legacy one). */
+function idsOf(rows, lane) {
+	const key = lane === "official" ? "id" : "_id";
 	const ids = [];
 	for (const item of Array.isArray(rows) ? rows : []) {
-		for (const key of ["id", "_id"]) {
-			if (typeof item?.[key] === "string" && item[key] !== "") ids.push(item[key]);
-		}
+		if (typeof item?.[key] === "string" && item[key] !== "") ids.push(item[key]);
 	}
 	return ids;
 }
@@ -488,7 +500,7 @@ export async function walkRead(op, options = {}) {
 	const row = rowById.get(result.row.id);
 	const unwrapped = row.lane === "legacy" ? envelopeData(result.data) : result.data;
 	if (ID_LISTS.has(op)) {
-		for (const id of idsOf(unwrapped)) idLanes.set(base.options.siteKey, collectionOf(op), id, row.lane);
+		for (const id of idsOf(unwrapped, row.lane)) idLanes.set(base.options.siteKey, collectionOf(op), id, row.lane);
 	}
 	const normalise = handlerFor(row.id)?.normalise;
 	return {
