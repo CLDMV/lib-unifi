@@ -59,6 +59,33 @@ function firstReadable(sources) {
 	return { chosen: first && { version: first.value, from: first.from, raw: first.raw }, readable };
 }
 
+/** The places a Network version can be read from, best first. */
+const networkSources = (sysinfo, official) => [
+	{ from: "official.applicationVersion", value: official?.applicationVersion },
+	{ from: "sysinfo.version", value: sysinfo.version },
+	{ from: "sysinfo.server_version", value: sysinfo.server_version }
+];
+
+/** The places a UniFi OS version can be read from, best first. */
+const osSources = (sysinfo) => [
+	{ from: "sysinfo.console_display_version", value: sysinfo.console_display_version },
+	{ from: "sysinfo.udm_version", value: sysinfo.udm_version }
+];
+
+/**
+ * Every version a probe could read, each under the source it came from, not only the one the controller block chose. The row cache compares
+ * each source only with its own earlier reading (a source that was not readable this time says nothing).
+ * @param {object} inputs the same inputs `buildController` takes
+ * @returns {Record<string, string>} `network@<source>` / `os@<source>` to the numeric version
+ */
+export function versionReadings(inputs = {}) {
+	const sysinfo = inputs.sysinfo && typeof inputs.sysinfo === "object" ? inputs.sysinfo : {};
+	const out = {};
+	for (const { from, value } of firstReadable(networkSources(sysinfo, inputs.official ?? null)).readable) out[`network@${from}`] = value;
+	for (const { from, value } of firstReadable(osSources(sysinfo)).readable) out[`os@${from}`] = value;
+	return out;
+}
+
 /**
  * Builds the `controller` block.
  * @param {{
@@ -101,20 +128,13 @@ export function buildController(inputs = {}) {
 	}
 
 	// --- Network version: official info, then sysinfo.version, then sysinfo.server_version ---
-	const network = firstReadable([
-		{ from: "official.applicationVersion", value: official?.applicationVersion },
-		{ from: "sysinfo.version", value: sysinfo.version },
-		{ from: "sysinfo.server_version", value: sysinfo.server_version }
-	]);
+	const network = firstReadable(networkSources(sysinfo, official));
 	if (network.readable.some((r) => r.value !== network.chosen.version)) {
 		conflicts.push({ field: "network.version", values: network.readable.map(({ from, value }) => ({ from, value })) });
 	}
 
 	// --- OS version: console_display_version, then udm_version ---
-	const os = firstReadable([
-		{ from: "sysinfo.console_display_version", value: sysinfo.console_display_version },
-		{ from: "sysinfo.udm_version", value: sysinfo.udm_version }
-	]);
+	const os = firstReadable(osSources(sysinfo));
 
 	return {
 		surface,

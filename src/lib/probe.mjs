@@ -15,7 +15,7 @@
 
 import { ipCapabilities } from "./ip-lane.mjs";
 import { adoptController, getProbeCache, setProbeCache } from "./session.mjs";
-import { buildController } from "./controller.mjs";
+import { buildController, versionReadings } from "./controller.mjs";
 import { OFFICIAL_BASE_PATH } from "./config.mjs";
 import { transports } from "./crud.mjs";
 import { officialInfo, resolveOfficialSiteId } from "./transport/official.mjs";
@@ -327,7 +327,7 @@ export async function runProbe(options = {}) {
 	// Which API carries each address write (a table decision, see ip-lane.mjs).
 	result.ip = ipCapabilities(result);
 	// A refresh keeps the row cache when the controller is the same one; a different controller drops it (the epoch bumps).
-	adoptController(result);
+	adoptController(result, versionReadings(controllerInputs));
 	setProbeCache(result);
 	return result;
 }

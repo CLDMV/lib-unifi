@@ -42,7 +42,7 @@ let epoch = 0;
 
 /**
  * What the probes have read of the controller so far, one entry per thing read: `surface`, `network@<source>` and `os@<source>`, where
- * the source is the field the version came from (the official `/info`, sysinfo). A version is only compared with an earlier one from the
+ * the source is the field the version came from (the official `/info`, each sysinfo field). A version is only compared with an earlier one from the
  * same source: when the official lane is down the Network version comes from sysinfo, which can differ from the official one on the same
  * controller, and that is not a change.
  * @type {Record<string, string>}
@@ -82,33 +82,36 @@ export function bumpEpoch() {
 }
 
 /**
- * What a probe report says of the controller: the surface and the Network and UniFi OS versions, keyed as `known` is. Anything the probe
- * could not read is left out (unknown, not different). Which lanes answered is not part of it: a lane that is briefly unreachable is the
- * same controller. Credentials and addresses are not part of it either; both are fixed at compose time, so a change of either is a new
- * instance.
- * @param {{ controller?: { surface?: string|null, network?: { version?: string|null, from?: string|null }, os?: { version?: string|null, from?: string|null } }|null }} report
+ * What a probe read of the controller: the surface, the versions the report's `controller` block chose and, in `readings`, every Network and
+ * UniFi OS version the probe could read under the source it came from (`versionReadings`). Anything the probe could not read is left out (unknown,
+ * not different). Which lanes answered is not part of it: a lane that is briefly unreachable is the same controller. Credentials and
+ * addresses are not part of it either; both are fixed at compose time, so a change of either is a new instance.
+ * @param {{ controller?: { surface?: string|null }|null }} report
+ * @param {Record<string, string>} [readings] `versionReadings` of the probe's inputs
  * @returns {Record<string, string>}
  */
-export function controllerIdentity(report) {
+export function controllerIdentity(report, readings = {}) {
 	const c = report?.controller ?? {};
 	const read = {
 		"surface": c.surface,
 		[`network@${c.network?.from ?? ""}`]: c.network?.version,
 		[`os@${c.os?.from ?? ""}`]: c.os?.version
 	};
-	return Object.fromEntries(Object.entries(read).filter(([, value]) => typeof value === "string" && value !== ""));
+	const chosen = Object.fromEntries(Object.entries(read).filter(([, value]) => typeof value === "string" && value !== ""));
+	return { ...chosen, ...readings };
 }
 
 /**
  * Records what a probe just read of the controller. A thing counts as changed only when this probe read it and an earlier probe read a
- * different value for the same thing: one the probe could not read is unknown, and one that was unknown and is now read, or a version from
- * a source no earlier probe used, is not a change either. The values read are merged into the last known ones. A change bumps the epoch,
- * which drops the row cache (its entries are keyed to the old token); otherwise everything is left alone.
+ * different value for the same thing (a version is compared with the earlier reading from the same source). One the probe could not read
+ * is unknown, and one that was unknown and is now read is not a change either. The values read are merged into the last known ones. A
+ * change bumps the epoch, which drops the row cache (its entries are keyed to the old token); otherwise everything is left alone.
  * @param {object} report the probe result
+ * @param {Record<string, string>} [readings] `versionReadings` of the probe's inputs
  * @returns {boolean} true when the controller changed
  */
-export function adoptController(report) {
-	const seen = controllerIdentity(report);
+export function adoptController(report, readings = {}) {
+	const seen = controllerIdentity(report, readings);
 	const changed = Object.entries(seen).some(([key, value]) => key in known && known[key] !== value);
 	known = { ...known, ...seen };
 	if (changed) bumpEpoch();
