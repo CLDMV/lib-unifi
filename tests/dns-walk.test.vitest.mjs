@@ -61,6 +61,15 @@ const restRoutes = () => [
 	{ method: "PUT", path: new RegExp(`${REST}/[^/]+$`), body: fixture("legacy/static-dns-updated") }
 ];
 
+/** One refusal of `path`: the first request after `arm()` answers 404, every later one is served normally. */
+function once(path, method = "GET") {
+	const state = { armed: false, used: false };
+	return {
+		arm: () => (state.armed = true),
+		route: { method, path, status: 404, body: PROBLEM, match: () => state.armed && !state.used && (state.used = true) }
+	};
+}
+
 const sent = (fetch, method, fragment) => fetch.calls.filter((c) => c.method === method && c.pathname.includes(fragment));
 const operation = async (unifi, op) => (await unifi.capabilities()).operations[op];
 
@@ -93,6 +102,22 @@ describe("dns.records.list: official first, the static-DNS rows after it", () =>
 			after: ["dns.records.list@official:dns-policies"]
 		});
 		expect(sent(fetch, "GET", "rest/static-dns")).toEqual([]);
+		await unifi.slothlet.shutdown();
+	});
+
+	test("a real empty list from the row that answered after a refusal is the answer", async () => {
+		const { state, refuse } = breaker();
+		const emptyV2 = { path: V2, body: { meta: { rc: "ok" }, data: [] } };
+		const fetch = mockFetch([refuse(POLICIES), emptyV2, ...officialRoutes(), ...legacyRoutes()]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
+		await unifi.capabilities();
+		state.on = true;
+		expect(await unifi.dns.records.list()).toEqual([]);
+		expect(await operation(unifi, "dns.records.list")).toMatchObject({
+			status: "answered",
+			row: "dns.records.list@legacy:v2-static-dns",
+			reason: "fallback"
+		});
 		await unifi.slothlet.shutdown();
 	});
 
@@ -197,23 +222,86 @@ describe("dns.forward.set stays in the lane of its read and walks that lane's fa
 		await unifi.slothlet.shutdown();
 	});
 
-	test("once a list read has moved to the legacy lane, the write goes there and never to the official policies", async () => {
+	test("an earlier list read that fell back to legacy does not move the write: with the official read still refused it fails closed", async () => {
 		const { state, refuse } = breaker();
 		const fetch = mockFetch([refuse(POLICIES), ...officialRoutes(), ...legacyRoutes()]);
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
 		await unifi.capabilities();
 		state.on = true;
 		await unifi.dns.records.list();
-		const result = await unifi.dns.forward.set({ domain: "LAN.example.com", target: "192.0.2.53" });
-		expect(result).toMatchObject({
-			ok: true,
-			capability: "legacy",
-			created: false,
-			id: FORWARD_ID,
-			row: { id: "dns.forward.update@legacy:v2-static-dns-id" }
+		const mark = fetch.calls.length;
+		await expect(unifi.dns.forward.set({ domain: "LAN.example.com", target: "192.0.2.53" })).rejects.toMatchObject({ status: 404 });
+		const after = fetch.calls.slice(mark);
+		expect(after.filter((c) => c.method !== "GET" && !c.pathname.includes("login"))).toEqual([]);
+		expect(after.filter((c) => c.pathname.includes("static-dns"))).toEqual([]);
+		await unifi.slothlet.shutdown();
+	});
+
+	test("forward.list before forward.set does not move the write either: no POST to the static-DNS collection", async () => {
+		const { state, refuse } = breaker();
+		const fetch = mockFetch([refuse(POLICIES), ...officialRoutes(), ...legacyRoutes()]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
+		await unifi.capabilities();
+		state.on = true;
+		expect(await unifi.dns.forward.list()).toHaveLength(1);
+		const mark = fetch.calls.length;
+		await expect(unifi.dns.forward.set({ domain: "new.example.com", target: "192.0.2.53" })).rejects.toMatchObject({ status: 404 });
+		expect(fetch.calls.slice(mark).filter((c) => c.method !== "GET" && !c.pathname.includes("login"))).toEqual([]);
+		await unifi.slothlet.shutdown();
+	});
+
+	test("a transient official 404 on a list, then healthy again: forward.set goes to the official policies", async () => {
+		const refusal = once(POLICIES);
+		const fetch = mockFetch([refusal.route, ...officialRoutes(), ...legacyRoutes()]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
+		await unifi.capabilities();
+		refusal.arm();
+		expect(await unifi.dns.records.list()).toHaveLength(3);
+		const result = await unifi.dns.forward.set({ domain: "lan.example.com", target: "198.51.100.166" });
+		expect(result).toMatchObject({ ok: true, capability: "official", id: FORWARD_POLICY_ID });
+		expect(sent(fetch, "PUT", `${POLICIES}/${FORWARD_POLICY_ID}`)).toHaveLength(1);
+		expect(sent(fetch, "PUT", "static-dns")).toEqual([]);
+		await unifi.slothlet.shutdown();
+	});
+
+	test("the same after a re-login", async () => {
+		const refusal = once(POLICIES);
+		const unauthorized = { armed: false, used: false };
+		const fetch = mockFetch([
+			refusal.route,
+			{
+				path: `${LEGACY_ROOT}/s/default/rest/portconf`,
+				status: 401,
+				body: { meta: { rc: "error", msg: "api.err.LoginRequired" } },
+				match: () => unauthorized.armed && !unauthorized.used && (unauthorized.used = true)
+			},
+			...officialRoutes(),
+			...legacyRoutes()
+		]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
+		await unifi.capabilities();
+		refusal.arm();
+		await unifi.dns.records.list();
+		unauthorized.armed = true;
+		await unifi.switching.ports.list();
+		const result = await unifi.dns.forward.set({ domain: "lan.example.com", target: "198.51.100.166" });
+		expect(result).toMatchObject({ ok: true, capability: "official" });
+		expect(sent(fetch, "PUT", `${POLICIES}/${FORWARD_POLICY_ID}`)).toHaveLength(1);
+		expect(sent(fetch, "PUT", "static-dns")).toEqual([]);
+		await unifi.slothlet.shutdown();
+	});
+
+	test("errors from forward.set name dns.forward and dns.forward.set", async () => {
+		const { state, refuse } = breaker();
+		const fetch = mockFetch([refuse(V2), refuse(REST, "GET", 400, BAD_REQUEST), ...restRoutes(), ...legacyRoutes()]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
+		await unifi.capabilities();
+		state.on = true;
+		await expect(unifi.dns.forward.set({ domain: "lan.example.com", target: "192.0.2.53" })).rejects.toMatchObject({
+			code: "CAPABILITY_UNAVAILABLE",
+			capability: "dns.forward",
+			operation: "dns.forward.set"
 		});
-		expect(sent(fetch, "PUT", `${V2}/${FORWARD_ID}`)).toHaveLength(1);
-		expect(sent(fetch, "PUT", "dns/policies")).toEqual([]);
 		await unifi.slothlet.shutdown();
 	});
 
@@ -354,6 +442,20 @@ describe("the official-only DNS writes go through the walk and never reach a sta
 		await unifi.slothlet.shutdown();
 	});
 
+	test("an id in the legacy format is refused on the official update and delete routes before any request", async () => {
+		const fetch = mockFetch([...officialRoutes(), ...legacyRoutes()]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
+		await unifi.capabilities();
+		const mark = fetch.calls.length;
+		const objectId = "5e5e5e5e5e5e5e5e5e5e5e5e";
+		const refused = { name: "ValidationError", code: "VALIDATION_ID_LANE", message: expect.stringContaining("legacy format") };
+		await expect(unifi.dns.records.update(objectId, POLICY)).rejects.toMatchObject(refused);
+		await expect(unifi.dns.records.update(objectId, POLICY, { dryRun: true })).rejects.toMatchObject(refused);
+		await expect(unifi.dns.records.delete(objectId)).rejects.toMatchObject(refused);
+		expect(fetch.calls.slice(mark)).toEqual([]);
+		await unifi.slothlet.shutdown();
+	});
+
 	test("a legacy-only instance refuses all three before any request", async () => {
 		const fetch = mockFetch(legacyRoutes());
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
@@ -381,6 +483,7 @@ describe("the report carries the DNS operations as migrated", () => {
 			"dns.records.create",
 			"dns.records.update",
 			"dns.records.delete",
+			"dns.forward.list",
 			"dns.forward.create",
 			"dns.forward.update"
 		]) {
