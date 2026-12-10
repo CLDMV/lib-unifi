@@ -179,19 +179,17 @@ describe("a run of failures stops the call's remaining reads", () => {
 		expect((await unifi.capabilities()).enrich.sources["clientMacs@official"].lastRead).toMatchObject({ skipped: 0 });
 	});
 
-	test("the skipped clients are read on the next call (nothing was learned about them)", async () => {
+	test("the clients a call skipped are the ones the next call reads, not the ones that just failed", async () => {
 		const { routes } = manyClients(24, () => ({ status: 500, body: { statusCode: 500, message: "boom" } }));
 		const fetch = slowed(mockFetch(routes), 10);
 		const { unifi } = await start(null, OFFICIAL, { fetch });
 		await unifi.clients.list();
 		const first = idsRead(fetch.calls);
 		const mark = fetch.calls.length;
-		vi.useFakeTimers({ toFake: ["Date"] });
-		vi.setSystemTime(new Date(Date.now() + 61_000));
 		await unifi.clients.list();
 		const second = idsRead(since(fetch, mark));
-		expect(second.size).toBeGreaterThan(0);
-		expect([...second].some((id) => !first.has(id))).toBe(true);
+		expect(second.size).toBeGreaterThanOrEqual(4);
+		expect([...second].every((id) => !first.has(id))).toBe(true);
 	});
 });
 
