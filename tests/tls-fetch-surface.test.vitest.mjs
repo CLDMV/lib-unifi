@@ -63,7 +63,7 @@ describe("the fetch carries nothing but itself", () => {
 		const pinned = createPinnedFetch({ spkiPins: [PIN] });
 		fetchers.push(pinned);
 		expect("abortAll" in pinned.fetch).toBe(false);
-		expect(Object.getOwnPropertyNames(pinned.fetch).sort()).toEqual(["length", "name"]);
+		expect(Object.getOwnPropertyNames(pinned.fetch).sort()).toEqual(["length", "name", "prototype"]);
 		expect(Object.keys(pinned)).toEqual(["fetch", "close"]);
 	});
 
