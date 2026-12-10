@@ -75,19 +75,22 @@ describe("fixed-IP write: which first answers fall back (#34)", () => {
 
 	// 404 and 405 name the route (or the record), which is the same for both payloads: a second PUT cannot do better,
 	// so the first answer is surfaced as it is.
-	test.each([403, 404, 405, 500, 502, 503])("%i: exactly one PUT, and the controller's error is surfaced unchanged", async (status) => {
-		const { unifi, fetch } = await open([
-			recordRoute,
-			putRoute({ withNetworkId: true, status, body: errorBody("api.err.Doc") }),
-			putRoute({ withNetworkId: false })
-		]);
-		const err = await unifi.clients.fixed.ip.set(MAC, "192.0.2.81").catch((e) => e);
-		expect(err).toMatchObject({ name: "ApiError", code: "API_ERROR", status, controllerCode: "api.err.Doc" });
-		const puts = putCalls(fetch);
-		expect(puts).toHaveLength(1);
-		expect(bodyOf(puts[0])).toEqual(NEW_PAYLOAD);
-		await unifi.slothlet.shutdown();
-	});
+	test.each([403, 404, 405, 409, 422, 429, 500, 502, 503])(
+		"%i: exactly one PUT, and the controller's error is surfaced unchanged",
+		async (status) => {
+			const { unifi, fetch } = await open([
+				recordRoute,
+				putRoute({ withNetworkId: true, status, body: errorBody("api.err.Doc") }),
+				putRoute({ withNetworkId: false })
+			]);
+			const err = await unifi.clients.fixed.ip.set(MAC, "192.0.2.81").catch((e) => e);
+			expect(err).toMatchObject({ name: "ApiError", code: "API_ERROR", status, controllerCode: "api.err.Doc" });
+			const puts = putCalls(fetch);
+			expect(puts).toHaveLength(1);
+			expect(bodyOf(puts[0])).toEqual(NEW_PAYLOAD);
+			await unifi.slothlet.shutdown();
+		}
+	);
 
 	// A 401 is the transport's own session handling: it logs in again and replays the same request. The old payload
 	// never goes out, and the error is surfaced as it is when the replay is refused too.
@@ -99,7 +102,7 @@ describe("fixed-IP write: which first answers fall back (#34)", () => {
 		]);
 		await expect(unifi.clients.fixed.ip.set(MAC, "192.0.2.81")).rejects.toMatchObject({ code: "API_ERROR", status: 401 });
 		const puts = putCalls(fetch);
-		expect(puts.length).toBeGreaterThan(0);
+		expect(puts).toHaveLength(2);
 		expect(puts.map(bodyOf).every((body) => "network_id" in body)).toBe(true);
 		await unifi.slothlet.shutdown();
 	});
@@ -147,6 +150,26 @@ describe("fixed-IP write: which first answers fall back (#34)", () => {
 		const err = await unifi.clients.fixed.ip.set(MAC, "192.0.2.81").catch((e) => e);
 		expect(err).toMatchObject({ code: "FIXED_IP_WRITE_FAILED" });
 		expect(err.attempts.map((a) => a.status)).toEqual([400, 500]);
+		expect(putCalls(fetch)).toHaveLength(2);
+		expect(err.message).toContain("so whether it was applied is unknown");
+		expect(err.message).toContain("re-read the client record before trying again");
+		expect(err.message).toContain("(400)");
+		expect(err.message).toContain("answered 500");
+		expect(err.message).not.toContain("both with and without network_id");
+		await unifi.slothlet.shutdown();
+	});
+
+	test("a 400 first, then a 400 on the fallback: the plain 'rejected both' wording stays", async () => {
+		const { unifi, fetch } = await open([
+			recordRoute,
+			putRoute({ withNetworkId: true, status: 400, body: errorBody("api.err.InvalidPayload") }),
+			putRoute({ withNetworkId: false, status: 400, body: errorBody("api.err.InvalidPayload") })
+		]);
+		const err = await unifi.clients.fixed.ip.set(MAC, "192.0.2.81").catch((e) => e);
+		expect(err).toMatchObject({ code: "FIXED_IP_WRITE_FAILED" });
+		expect(err.message).toContain("rejected the fixed-IP write");
+		expect(err.message).toContain("both with and without network_id");
+		expect(err.message).not.toContain("unknown");
 		expect(putCalls(fetch)).toHaveLength(2);
 		await unifi.slothlet.shutdown();
 	});
