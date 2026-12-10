@@ -14,7 +14,6 @@
  */
 
 import { ipCapabilities } from "./ip-lane.mjs";
-import { context } from "@cldmv/slothlet/runtime";
 import { bumpEpoch, getProbeCache, setProbeCache } from "./session.mjs";
 import { buildController } from "./controller.mjs";
 import { OFFICIAL_BASE_PATH } from "./config.mjs";
@@ -219,8 +218,9 @@ async function probeLegacy(siteKey) {
  * Every request the probe sends goes through the per-instance closures, so the
  * `fetch` and `timeoutMs` it uses are the settings `createUnifi` validated at
  * compose time; a `context.run({ unifi: { ... } })` override of either has no
- * effect on it. The context only supplies the non-secret availability flags
- * and labels (`site`, `hasApiKey`, `hasLegacy`, `tls`). A pin mismatch rejects the probe
+ * effect on it. The non-secret availability flags and labels (`site`, `hasApiKey`,
+ * `hasLegacy`, `officialBase`, `tls`) come from the same compose-time snapshot (the `probe.inputs` entry read), so an override of
+ * those does not change the cached report either. A pin mismatch rejects the probe
  * with the `TlsPinError` and nothing is cached.
  * @param {{ refresh?: boolean }} [options]
  * @returns {Promise<object>} the capability report
@@ -233,7 +233,8 @@ export async function runProbe(options = {}) {
 		// A refresh starts a new epoch: no route choice cached before it is trusted after it.
 		bumpEpoch();
 	}
-	const config = context.unifi;
+	// The compose-time snapshot, never the call context: a context override changes neither the report nor the site probed.
+	const config = await transports().call("probe.inputs");
 	const siteKey = config.site;
 	const result = {
 		networks: "none",

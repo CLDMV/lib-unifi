@@ -218,9 +218,20 @@ export async function createUnifi(config = {}) {
 			timeoutMs: settings.timeoutMs,
 			userAgent: settings.userAgent
 		});
+		// What the capability probe reports on and probes with: captured once here, like `fetch` and `timeoutMs`, so a call-context
+		// override of `site`, the credential flags or `tls` cannot change a cached report or redirect its reads. Non-secret values only.
+		const probeInputs = Object.freeze({
+			site: settings.site,
+			hasApiKey: sealed.apiKey !== null,
+			hasLegacy: Boolean(sealed.legacy.username) && sealed.legacy.password !== null && sealed.legacy.password !== undefined,
+			officialBase: settings.officialBase,
+			tls: Object.freeze({ spkiPins: settings.tls.spkiPins, pinned: settings.tls.pinned })
+		});
 		const entry = Object.freeze({
 			call: async (leafName, args = {}) => {
 				if (closed) throw shutdownRefusal();
+				// Not a request: the probe's compose-time inputs. A fresh copy each time.
+				if (leafName === "probe.inputs") return structuredClone(probeInputs);
 				const table = args?.table;
 				if (table === "legacy") return legacyAuth.call(leafName, args);
 				if (table === "official") return officialTransport.call(leafName, args);
@@ -259,8 +270,8 @@ export async function createUnifi(config = {}) {
 					...settings,
 					// Non-secret availability flags the probe gates on (the VALUES are
 					// only inside the closures — which the context does not carry).
-					hasApiKey: sealed.apiKey !== null,
-					hasLegacy: Boolean(sealed.legacy.username) && sealed.legacy.password !== null && sealed.legacy.password !== undefined,
+					hasApiKey: probeInputs.hasApiKey,
+					hasLegacy: probeInputs.hasLegacy,
 					// The registry binding's per-instance handle (a frozen nullary
 					// function — see above for why not a frozen {}): the leaves look
 					// their transport entry up with it. No credential, no transport —
