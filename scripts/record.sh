@@ -12,6 +12,12 @@ if [ ! -f "$env_file" ]; then
 	exit 1
 fi
 
+# The recorder runs from the repo root, so a relative path is made absolute against where the command was run first.
+case "$env_file" in
+	/*) ;;
+	*) env_file="$PWD/$env_file" ;;
+esac
+
 cd "$(dirname "$0")/.." || exit 1
 
 if [ "$#" -eq 0 ]; then
