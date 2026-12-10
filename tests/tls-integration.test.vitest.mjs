@@ -156,7 +156,7 @@ describe("the wrong pin", () => {
 		expect(server.stats.requests).toHaveLength(0);
 	});
 
-	test("a legacy login is a TlsPinError, not an AuthError, and the :443 and :8443 attempts both send nothing", async () => {
+	test("a legacy login is a TlsPinError, not an AuthError, and the :443 and :8443 attempts both send nothing", async ({ skip }) => {
 		const server = await controller(legacyRoutes());
 		// The legacy fallback goes to the same host on :8443. A second mismatching server there proves it sends nothing either.
 		let fallback = null;
@@ -171,12 +171,12 @@ describe("the wrong pin", () => {
 		expect(err.code).toBe("TLS_PIN_MISMATCH");
 		expect(server.stats.requests).toHaveLength(0);
 		expect(server.stats.bytes).toBe(0);
-		if (fallback) {
-			await expect.poll(() => fallback.stats.closed, { timeout: 5000 }).toBe(fallback.stats.connections);
-			expect(fallback.stats.connections).toBeGreaterThan(0);
-			expect(fallback.stats.requests).toHaveLength(0);
-			expect(fallback.stats.bytes).toBe(0);
-		}
+		// The :8443 half needs the port: say so when it is taken, instead of passing without it.
+		if (!fallback) skip("127.0.0.1:8443 is in use here, so the fallback attempt could not be observed (the :443 half above passed)");
+		await expect.poll(() => fallback.stats.closed, { timeout: 5000 }).toBe(fallback.stats.connections);
+		expect(fallback.stats.connections).toBeGreaterThan(0);
+		expect(fallback.stats.requests).toHaveLength(0);
+		expect(fallback.stats.bytes).toBe(0);
 	});
 
 	test("a write rejects with the TlsPinError and puts nothing on the wire", async () => {
