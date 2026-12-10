@@ -32,8 +32,8 @@ export const MAX_SPKI_PINS = 32;
 const BASE64_DIGEST = /^[A-Za-z0-9+/]{43}=?$/;
 /** 32 bytes of hex, optionally colon-separated (`openssl dgst` prints the colon form). */
 const HEX_DIGEST = /^(?:[0-9A-Fa-f]{2}:?){31}[0-9A-Fa-f]{2}$/;
-/** An optional `sha256/` or `sha256//` prefix (any case). */
-const PREFIX = /^sha256\/{1,2}/i;
+/** The `sha256/` prefix (any case); curl's `sha256//` carries one more slash. */
+const PREFIX = /^sha256\//i;
 
 /**
  * Parses one SPKI pin. Accepts `sha256/<base64>` (the prefix is case-insensitive), `sha256//<base64>` (curl's
@@ -47,13 +47,17 @@ export function parseSpkiPin(text) {
 	if (typeof text !== "string") return null;
 	const trimmed = text.trim();
 	const prefixed = PREFIX.test(trimmed);
-	const body = prefixed ? trimmed.replace(PREFIX, "") : trimmed;
-	let digest = null;
-	if (BASE64_DIGEST.test(body)) digest = Buffer.from(body, "base64");
-	// Hex is accepted bare only: a hex digest behind `sha256/` is not a spelling anyone prints.
-	else if (!prefixed && HEX_DIGEST.test(body)) digest = Buffer.from(body.replaceAll(":", ""), "hex");
-	if (digest === null || digest.length !== DIGEST_BYTES) return null;
-	return digest;
+	// The prefix is `sha256/`, or curl's `sha256//`: the second slash is the prefix's, unless the digest itself starts with
+	// one (a key in sixty-four does). The two readings differ in length, so at most one of them is a digest.
+	const afterPrefix = prefixed ? trimmed.slice("sha256/".length) : trimmed;
+	for (const body of prefixed && afterPrefix.startsWith("/") ? [afterPrefix, afterPrefix.slice(1)] : [afterPrefix]) {
+		let digest = null;
+		if (BASE64_DIGEST.test(body)) digest = Buffer.from(body, "base64");
+		// Hex is accepted bare only: a hex digest behind `sha256/` is not a spelling anyone prints.
+		else if (!prefixed && HEX_DIGEST.test(body)) digest = Buffer.from(body.replaceAll(":", ""), "hex");
+		if (digest !== null && digest.length === DIGEST_BYTES) return digest;
+	}
+	return null;
 }
 
 /**
