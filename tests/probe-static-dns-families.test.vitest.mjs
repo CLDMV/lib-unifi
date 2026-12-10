@@ -32,7 +32,7 @@ const BAD_REQUEST = { meta: { rc: "error", msg: "api.err.Invalid" } };
 /** The two static-DNS collections on a UniFi OS console (login on /api/auth/login, requests on /proxy/network). */
 const OS_V2 = "/proxy/network/v2/api/site/default/static-dns";
 const OS_REST = `${LEGACY_ROOT}/s/default/rest/static-dns`;
-/** The same two on a standalone controller (login on /api/login, requests on /). */
+/** The rest collection on a standalone controller (login on /api/login, requests on /); its v2 route is never served in these tests. */
 const SA_REST = "/api/s/default/rest/static-dns";
 
 /** A UniFi OS console whose sysinfo and sites both fail: the probe's endpointVersion is "legacy" and no Network version is read. */

@@ -15,7 +15,7 @@
 
 /**
  * @fileoverview Row selection: which rows cover a controller, which is the most specific, and the order the walk tries them in.
- * Pure functions, no I/O. Nothing calls them yet.
+ * Pure functions, no I/O. The walk (`walk.mjs`) orders every operation's rows with them, and the probe's static-DNS check uses them for its own order.
  *
  * The rule: the most specific covering row first (a strictly nested range wins, else more bounds), ties by table order; then every other candidate in table order (newest to oldest).
  * When no row covers the controller the walk starts at the newest candidate. A row with an unbounded Network range covers an unknown

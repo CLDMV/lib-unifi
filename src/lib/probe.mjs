@@ -43,11 +43,9 @@ import { classify, envelopeError } from "./classify.mjs";
  *    and `/proxy/protect/api`. `rest/networkconf` and `stat/sta` prove the
  *    networks/clients reads, `rest/user/{id}` the fixed-IP write. Static DNS
  *    records live on `v2/api/site/{site}/static-dns` (UniFi OS) or
- *    `api/s/{site}/rest/static-dns` (older). Each ready family is tried
- *    in the walk's order and the first to answer is named in `dns.family`; a reachable static-dns collection classifies
- *    `dns.records: "legacy"`, and classifies
- *    `dns.forward: "legacy"` only when the Network application version is
- *    known to carry Forward Domain (>= 9), else `"none"`.
+ *    `api/s/{site}/rest/static-dns` (older). Each ready family is tried in the walk's order and the first to answer is named in
+ *    `dns.family`; a reachable static-dns collection classifies `dns.records: "legacy"`, and classifies `dns.forward: "legacy"` only
+ *    when the Network application version is known to carry Forward Domain (>= 9), else `"none"`.
  * 3. **None**: neither surface answered, or no credentials were given.
  */
 
@@ -119,8 +117,9 @@ async function legacyStaticDns(siteKey, controller) {
 		if (error === null) error = envelopeError(body, row);
 		const outcome = (error === null ? classify({ body }, { row }) : classify({ error }, { row })).outcome;
 		if (outcome === "terminal") return null;
-		// A 2xx with no body says nothing about the family: not an answer, and not a refusal worth stopping on.
-		if (outcome === "answered" && body !== null && body !== undefined) return row.family;
+		// A 2xx with no body stops the check at none, as a lone row always did: the walk would take that answer from this row (and cache it),
+		// so naming another family here would send the leaves to a collection the report doesn't name.
+		if (outcome === "answered") return body == null ? null : row.family;
 	}
 	return null;
 }
