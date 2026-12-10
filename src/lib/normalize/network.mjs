@@ -52,7 +52,35 @@ export function netmaskToPrefix(mask) {
 }
 
 /**
+ * Reads a legacy `ip_subnet` value (`host/prefix`, e.g. `192.0.2.1/24`).
+ * @param {unknown} value
+ * @returns {{ gateway: string, cidr: string }|null} the host address as given and the network address (host bits masked)
+ *   with the prefix, or null when the value is not an IPv4 address with a 0-32 prefix
+ */
+function parseIpSubnet(value) {
+	if (typeof value !== "string") return null;
+	const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(value);
+	if (!match) return null;
+	const octets = match.slice(1, 5).map(Number);
+	const prefix = Number(match[5]);
+	if (octets.some((octet) => octet > 255) || prefix > 32) return null;
+	const host = octets.reduce((total, octet) => total * 256 + octet, 0);
+	const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+	const network = (host & mask) >>> 0;
+	const dotted = [network >>> 24, (network >>> 16) & 255, (network >>> 8) & 255, network & 255].join(".");
+	return { gateway: octets.join("."), cidr: `${dotted}/${prefix}` };
+}
+
+/**
  * Normalizes one legacy `rest/networkconf` row.
+ *
+ * Address precedence: `ip_subnet` (what current controllers send: CIDR with the
+ * gateway as the host part, so `192.0.2.1/24` gives gateway `192.0.2.1` and cidr
+ * `192.0.2.0/24`) is read first. A row without it, or with a malformed one (no
+ * prefix, prefix over 32, not an IPv4 address), falls back to `ipaddr` +
+ * `ipaddr_subnet` (the netmask pair older controllers send, cidr kept as
+ * `ipaddr/prefix`), and a row with neither (WAN rows) has `cidr` and `gateway`
+ * null. A malformed value never throws. IPv6 (`ipv6_subnet`) is not modeled.
  * @param {object} row
  * @returns {object|null} the normalized network, or null for a row lib-unifi
  *   does not report (WAN networks)
@@ -61,8 +89,9 @@ export function legacyNetworkFromRow(row) {
 	if (!row || typeof row !== "object") return null;
 	if (row.purpose === "wan") return null;
 
+	const subnet = parseIpSubnet(row.ip_subnet);
 	const prefix = netmaskToPrefix(row.ipaddr_subnet);
-	const cidr = prefix !== null && row.ipaddr ? `${row.ipaddr}/${prefix}` : null;
+	const cidr = subnet ? subnet.cidr : prefix !== null && row.ipaddr ? `${row.ipaddr}/${prefix}` : null;
 	const servers = row.dhcpd_dns_enabled
 		? [row.dhcpd_dns_1, row.dhcpd_dns_2, row.dhcpd_dns_3, row.dhcpd_dns_4].filter((ip) => typeof ip === "string" && ip !== "")
 		: [];
@@ -73,7 +102,7 @@ export function legacyNetworkFromRow(row) {
 		name: row.name ?? null,
 		vlan: typeof row.vlan === "number" && row.vlan_enabled !== false ? row.vlan : null,
 		cidr,
-		gateway: row.ipaddr ?? null,
+		gateway: subnet ? subnet.gateway : (row.ipaddr ?? null),
 		dhcp: {
 			range: dhcpEnabled ? [row.dhcpd_start, row.dhcpd_stop] : null,
 			leaseSec: typeof row.dhcpd_leasetime === "number" ? row.dhcpd_leasetime : null
