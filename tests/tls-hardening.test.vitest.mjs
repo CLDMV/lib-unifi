@@ -100,7 +100,11 @@ describe("S-1: a signal that is not an AbortSignal", () => {
 });
 
 describe("S-2: RSA and a known-answer pin", () => {
-	const rsaKey = () => createPrivateKey({ key: Buffer.from(RSA_KEY_DER_BASE64, "base64"), format: "der", type: "pkcs1" });
+	const rsaKey = () =>
+		createPrivateKey({ key: Buffer.from(RSA_KEY_DER_BASE64, "base64"), format: "der", type: "pkcs1" }).export({
+			type: "pkcs1",
+			format: "pem"
+		});
 
 	test("the vector is what it says: an RSA certificate whose SPKI is the stored one", () => {
 		const certificate = new X509Certificate(RSA_CERT_PEM);
