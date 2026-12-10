@@ -201,7 +201,7 @@ const same = await unifi.topology.build({ rows: { devices, clients, networks } }
 
 ## RADIUS user sync: plan, then apply
 
-`radius.users.sync.plan(users, options)` takes the users you want (`{ name, password, vlan?, tunnelType?, tunnelMediumType? }`, parsed from your CSV or anywhere else) and diffs them against the site's RADIUS users. It writes nothing. `radius.users.sync.apply(plan, users, options)` takes that plan and the same `users` array and writes through `radius.users.create`, `update` and `delete`. It is a port of unifi-cli's radius-sync, with its bugs left behind (see `docs/api-coverage.md`).
+`radius.users.sync.plan(users, options)` takes the users you want (`{ name, password, vlan?, tunnelType?, tunnelMediumType? }`, parsed from your CSV or anywhere else) and diffs them against the site's RADIUS users. It writes nothing. `radius.users.sync.apply(plan, users, options)` takes that plan and the same `users` array and writes with the same requests as `radius.users.create`, `update` and `delete`, pinned to the collection the plan was read from (`plan.family`): an apply never walks on to another collection. It is a port of unifi-cli's radius-sync, with its bugs left behind (see `docs/api-coverage.md`).
 
 ```js
 const users = [{ name: "device-auth-1", password: "…", vlan: 20, tunnelType: 13, tunnelMediumType: 6 }];
