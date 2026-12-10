@@ -1,4 +1,19 @@
 /**
+ *
+ *	@Project: @cldmv/lib-unifi
+ *	@Filename: tests/classify.test.vitest.mjs
+ *	@Date: 2026-12-09T23:54:47-08:00 (1796889287)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-10T00:02:31-08:00 (1796889751)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
  * @fileoverview The refusal classifier: the one place that decides whether an answer means "this route is not served here, try the next
  * row" (refused), "the controller judged the request" (terminal), or "answered". Every row of the design's classification table, both
  * lanes, plus the origin check, the empty-answer rule and the attempt-record fields.

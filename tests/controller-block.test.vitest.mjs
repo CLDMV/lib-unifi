@@ -1,4 +1,19 @@
 /**
+ *
+ *	@Project: @cldmv/lib-unifi
+ *	@Filename: tests/controller-block.test.vitest.mjs
+ *	@Date: 2026-12-09T23:51:23-08:00 (1796889083)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-10T00:02:31-08:00 (1796889751)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
  * @fileoverview The report's `controller` block, built from what the probe saw: surface, Network version, OS version and model, each
  * with the field it came from.
  */

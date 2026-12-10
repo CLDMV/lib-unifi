@@ -1,4 +1,19 @@
 /**
+ *
+ *	@Project: @cldmv/lib-unifi
+ *	@Filename: tests/session-epoch.test.vitest.mjs
+ *	@Date: 2026-12-09T23:51:45-08:00 (1796889105)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-10T00:02:31-08:00 (1796889751)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
  * @fileoverview The session epoch: a counter that changes whenever a cached route choice could be stale. The legacy closure bumps its
  * own on every login (the first, a 401 re-login) and on `clearAll`; `session.mjs` holds the instance-level one, bumped on a refresh
  * or restart, and combines the two into the token the row cache is keyed to.

@@ -1,4 +1,19 @@
 /**
+ *
+ *	@Project: @cldmv/lib-unifi
+ *	@Filename: src/lib/walk.mjs
+ *	@Date: 2026-12-10T00:00:12-08:00 (1796889612)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-10T00:02:31-08:00 (1796889751)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
  * @fileoverview The refusal walk: runs one operation against its rows until one answers.
  *
  * Order: the cached row first, else a legacy row of the same family as a sibling operation's cached row, else the most specific covering
@@ -65,7 +80,8 @@ const skippedEntry = (row, why) => ({ row: row.id, why, ...(why === "not-ready" 
  * @param {{ size: number, summarize?: (body: unknown, index: number) => object }|null} [options.batch] the batch's request count
  * @param {boolean} [options.dryRun] send nothing: report the row the walk would try first
  * @param {(row: object, context: { form: string|null }) => unknown} [options.plan] builds the dry-run plan on the first row
- * @param {object} [options.cache] the row cache (default: this instance's `rowCache`)
+ * @param {{ get(site: string, op: string): object|null, set(site: string, op: string, entry: object): void, delete(site: string, op: string): void, entries(site: string): [string, object][] }} [options.cache]
+ *   the row cache (default: this instance's `rowCache`); `entries` lists `[op, entry]` pairs for one site
  * @param {() => number} [options.now] clock in ms, for attempt durations
  * @returns {Promise<object>} `{ data, row: { id, reason }, form, attempts, skipped, order }`, or the dry-run plan
  * @throws {import("./errors.mjs").CapabilityError} CAPABILITY_UNAVAILABLE

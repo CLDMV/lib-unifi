@@ -1,4 +1,19 @@
 /**
+ *
+ *	@Project: @cldmv/lib-unifi
+ *	@Filename: src/lib/classify.mjs
+ *	@Date: 2026-12-09T23:59:44-08:00 (1796889584)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-10T00:02:31-08:00 (1796889751)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
  * @fileoverview The refusal classifier: the one place that decides what an answer to one row's request means, for both lanes.
  *
  * - `answered`: a usable answer.

@@ -1,4 +1,19 @@
 /**
+ *
+ *	@Project: @cldmv/lib-unifi
+ *	@Filename: tests/walk.test.vitest.mjs
+ *	@Date: 2026-12-09T23:58:17-08:00 (1796889497)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-10T00:02:31-08:00 (1796889751)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
  * @fileoverview The refusal walk: order and reasons, refusal walks on and terminal never does, the per-instance row cache and its
  * invalidation, payload forms, batches, inconclusive empty answers, exhausted-walk errors, attempt records and dry runs. Every send is
  * a fake send function over hand-written rows; nothing here touches a network or a controller.

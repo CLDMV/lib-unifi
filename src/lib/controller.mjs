@@ -1,4 +1,19 @@
 /**
+ *
+ *	@Project: @cldmv/lib-unifi
+ *	@Filename: src/lib/controller.mjs
+ *	@Date: 2026-12-09T23:53:43-08:00 (1796889223)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-10T00:02:31-08:00 (1796889751)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
  * @fileoverview The capability report's `controller` block: which surface the controller serves, its Network application version, its
  * UniFi OS version and its model, each with the field it came from. Pure: the probe gathers the inputs, this module reads them.
  *
