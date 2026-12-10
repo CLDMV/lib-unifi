@@ -28,7 +28,7 @@ describe("networks.list", () => {
 				id: "11111111-2222-4333-8444-555555555555",
 				name: "Default",
 				vlan: 1,
-				cidr: "192.0.2.1/24",
+				cidr: "192.0.2.0/24",
 				gateway: "192.0.2.1",
 				dhcp: { range: null, leaseSec: 86400 },
 				dns: { servers: [], domain: "lan.example.com" },
@@ -38,7 +38,7 @@ describe("networks.list", () => {
 				id: "66666666-7777-4888-8999-000000000000",
 				name: "IoT",
 				vlan: 20,
-				cidr: "198.51.100.1/24",
+				cidr: "198.51.100.0/24",
 				gateway: "198.51.100.1",
 				dhcp: { range: null, leaseSec: 3600 },
 				dns: { servers: ["192.0.2.53", "192.0.2.54"], domain: "iot.example.com" },
@@ -60,7 +60,7 @@ describe("networks.list", () => {
 		expect(networks[0]).toMatchObject({
 			id: "11111111222243338444555555555555",
 			vlan: null, // vlan_enabled false: not a VLAN network
-			cidr: "192.0.2.1/24",
+			cidr: "192.0.2.0/24",
 			gateway: "192.0.2.1",
 			dhcp: { range: ["192.0.2.100", "192.0.2.199"], leaseSec: 86400 },
 			dns: { servers: ["192.0.2.166", "192.0.2.1"], domain: "lan.example.com" },

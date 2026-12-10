@@ -46,7 +46,7 @@ describe("legacyNetworkFromRow: ip_subnet (the real controller shape)", () => {
 describe("legacyNetworkFromRow: the ipaddr + ipaddr_subnet fallback", () => {
 	test("an older row without ip_subnet reads the pair", () => {
 		const row = { _id: "o", name: "Old", purpose: "corporate", ipaddr: "192.0.2.1", ipaddr_subnet: "255.255.255.0" };
-		expect(legacyNetworkFromRow(row)).toMatchObject({ gateway: "192.0.2.1", cidr: "192.0.2.1/24" });
+		expect(legacyNetworkFromRow(row)).toMatchObject({ gateway: "192.0.2.1", cidr: "192.0.2.0/24" });
 	});
 
 	test("ip_subnet wins when both are present", () => {
@@ -72,7 +72,7 @@ describe("legacyNetworkFromRow: malformed ip_subnet", () => {
 	];
 
 	test.each(bad)("%j with the old pair present falls back to the pair", (value) => {
-		expect(legacyNetworkFromRow({ name: "Bad", ip_subnet: value, ...pair })).toMatchObject({ gateway: "192.0.2.1", cidr: "192.0.2.1/24" });
+		expect(legacyNetworkFromRow({ name: "Bad", ip_subnet: value, ...pair })).toMatchObject({ gateway: "192.0.2.1", cidr: "192.0.2.0/24" });
 	});
 
 	test.each(bad)("%j with no old pair gives null and does not throw", (value) => {
