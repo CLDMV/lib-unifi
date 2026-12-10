@@ -81,7 +81,8 @@ async function legacyProbe(leafName, siteKey) {
 		// A pin mismatch fails the probe: it is not "this capability is absent".
 		const pinFailure = findTlsPinError(err);
 		if (pinFailure) throw pinFailure;
-		return false;
+		// An over-limit body means the route answered: the capability exists and the leaf reports the real error.
+		return err?.code === "TRANSPORT_BODY_TOO_LARGE";
 	}
 }
 
@@ -96,7 +97,8 @@ async function officialProbe(leafName) {
 	} catch (err) {
 		const pinFailure = findTlsPinError(err);
 		if (pinFailure) throw pinFailure;
-		return false;
+		// An over-limit body means the route answered: the capability exists and the leaf reports the real error.
+		return err?.code === "TRANSPORT_BODY_TOO_LARGE";
 	}
 }
 
