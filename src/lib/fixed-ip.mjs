@@ -80,7 +80,11 @@ export async function writeFixedIp({ clientId, networkId, mac, ip, dryRun }) {
 		response = await send(oldBody);
 	} catch (error) {
 		if (!isUnifiError(error, "API_ERROR")) throw error;
-		throw new FixedIpWriteError(`the controller rejected the fixed-IP write for ${mac} both with and without network_id`, {
+		// A fallback answer that is not itself a refusal (a 5xx, say) leaves the second write's state unknown.
+		const message = refusedBody(error)
+			? `the controller rejected the fixed-IP write for ${mac} both with and without network_id`
+			: `the controller refused the fixed-IP write for ${mac} with network_id (${first.error.status}); the retry without network_id answered ${error.status}, so whether it was applied is unknown: re-read the client record before trying again`;
+		throw new FixedIpWriteError(message, {
 			attempts: [attemptOf(WITH_NETWORK_ID, first.error), attemptOf(PLAIN, error)],
 			cause: error
 		});
