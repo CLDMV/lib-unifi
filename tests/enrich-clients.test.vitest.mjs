@@ -112,15 +112,15 @@ describe("official lane", () => {
 		expect(networkDetailReads(calls)).toHaveLength(2);
 	});
 
-	test("capabilities({ refresh: true }) drops both caches", async () => {
+	test("capabilities({ refresh: true }) against the same controller keeps both caches", async () => {
 		const { unifi, fetch } = await start(officialWithDetails(), OFFICIAL);
 		await unifi.clients.list();
 		await unifi.capabilities({ refresh: true });
 		const mark = fetch.calls.length;
 		await unifi.clients.list();
 		const calls = since(fetch, mark);
-		expect(clientDetailReads(calls)).toHaveLength(2);
-		expect(networkDetailReads(calls)).toHaveLength(2);
+		expect(clientDetailReads(calls)).toHaveLength(0);
+		expect(networkDetailReads(calls)).toHaveLength(0);
 	});
 
 	test("the networks are read again after five minutes, not before", async () => {

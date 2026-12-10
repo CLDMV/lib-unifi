@@ -110,14 +110,14 @@ describe("a detail read that gives no MAC is remembered", () => {
 		expect(clientDetailReads(since(fetch, mark))).toHaveLength(0);
 	});
 
-	test("a refresh forgets it: the next call asks again", async () => {
+	test("a refresh against the same controller keeps it", async () => {
 		const bare = [detailRoute(PRINTER_ID, 200, { id: PRINTER_ID }), detailRoute(THERMOSTAT_ID, 200, { id: THERMOSTAT_ID })];
 		const { unifi, fetch } = await start([...bare, ...officialRoutes()], OFFICIAL);
 		await unifi.clients.list();
 		await unifi.capabilities({ refresh: true });
 		const mark = fetch.calls.length;
 		await unifi.clients.list();
-		expect(idsRead(since(fetch, mark)).size).toBe(2);
+		expect(clientDetailReads(since(fetch, mark))).toHaveLength(0);
 	});
 });
 
