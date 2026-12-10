@@ -14,10 +14,11 @@
  */
 
 /**
- * @fileoverview The recorder's scrubber lets the Network and OS version strings through unchanged (CLDMV/lib-unifi#29): sysinfo
- * `version`, `previous_version`, `console_display_version`, `udm_version` and `build`, and the official `applicationVersion`.
- * They are not network identifiers. The names, hostnames and model fields next to them are still scrubbed. The sample values
- * are shaped the way pattern passes would rewrite them (four dotted numbers read as an IPv4 address, a 12-hex run as a MAC).
+ * @fileoverview The Network and OS version strings survive the recorder's scrubber (CLDMV/lib-unifi#29): sysinfo `version`,
+ * `previous_version`, `console_display_version`, `udm_version` and `build`, and the official `applicationVersion`. There is no
+ * special handling: the ordinary scrub leaves version text alone, and anything identifier-shaped in those fields (a hostname,
+ * a MAC, an id, an IPv4 address, alone or embedded in a version) is scrubbed like anywhere else. A four-part numeric version such
+ * as 7.5.187.0 is an IPv4-shaped value and is scrubbed as one.
  */
 
 import { describe, expect, test } from "vitest";
@@ -87,7 +88,7 @@ describe("version strings survive the scrubber", () => {
  */
 const ordinary = (value) => scrub({ data: [{ ubnt_device_type: value }] }, createScrubber(), "legacy-sysinfo").data[0].ubnt_device_type;
 
-describe("only version-shaped text passes: anything else is scrubbed exactly as before", () => {
+describe("anything identifier-shaped in a version field is scrubbed exactly as anywhere else", () => {
 	const planted = [
 		"console-host.home.arpa",
 		"v7.5.187+console-host.home.arpa",
@@ -98,7 +99,17 @@ describe("only version-shaped text passes: anything else is scrubbed exactly as 
 		// A bare 12-hex build: over-scrubbing is the safe side, so it is scrubbed.
 		"0123456789ab",
 		// A four-part numeric version is an IPv4-shaped value and is scrubbed as one: an accepted trade-off.
-		"7.5.187.0"
+		"7.5.187.0",
+		// Identifiers embedded in something that looks like a version.
+		"7.5.187+fcecda123456",
+		"7.5.187-00-00-5e-00-53-f0",
+		"7-00-00-5e-00-53-f0",
+		"7.5.187+a1b2c3d4e5f6a7b8c9d0e1f2",
+		"203.0.113.7.1",
+		"203.0.113.7-1",
+		"1.203.0.113.7",
+		"203.0.113.7+x",
+		"7.5.187+host.home.arpa1"
 	];
 	const sysinfoKeys = ["version", "previous_version", "console_display_version", "udm_version", "build"];
 

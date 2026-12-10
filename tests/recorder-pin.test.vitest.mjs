@@ -281,12 +281,29 @@ describe("refused combinations and arguments (nothing is sent)", () => {
 	});
 });
 
+describe("an unknown option is echoed only when it is plainly an option name", () => {
+	test("a host-shaped option is reported as (unknown option) and never echoed", async () => {
+		const server = await serve();
+		const { code, output } = await runCli(server, { args: ["--console-host.home.arpa"] });
+		expect(code).toBe(1);
+		expect(output).toContain("unknown or malformed argument: (unknown option)");
+		expect(output).not.toContain("console-host");
+		expect(server.stats.connections).toBe(0);
+	});
+
+	test("a plain option name is echoed", async () => {
+		const server = await serve();
+		const { output } = await runCli(server, { args: ["--nonsense"] });
+		expect(output).toContain("unknown or malformed argument: --nonsense");
+	});
+});
+
 describe("a pin error that is not a mismatch does not claim one", () => {
 	test("an http:// BASE_URL with a pin: TLS check failed with the code, exit 1, nothing sent", async () => {
 		const server = await serve();
 		const { code, output } = await runCli(server, { env: { UNIFI_SPKI_PIN: own.pin, BASE_URL: server.url.replace("https:", "http:") } });
 		expect(code).toBe(1);
-		expect(output).toContain("TLS check failed (TLS_PIN_NOT_HTTPS); nothing was sent");
+		expect(output).toContain("TLS check failed (TLS_PIN_NOT_HTTPS); the run stopped");
 		expect(output).not.toContain("mismatch");
 		expect(server.stats.connections).toBe(0);
 	});
@@ -298,7 +315,7 @@ describe("a pin error that is not a mismatch does not claim one", () => {
 			env: { BASE_URL: server.url.replace("https:", "http:") }
 		});
 		expect(code).toBe(1);
-		expect(output).toContain("TLS check failed (TLS_PIN_NOT_HTTPS); nothing was sent");
+		expect(output).toContain("TLS check failed (TLS_PIN_NOT_HTTPS); the run stopped");
 		expect(output).not.toContain("mismatch");
 		expect(server.stats.connections).toBe(0);
 	});
