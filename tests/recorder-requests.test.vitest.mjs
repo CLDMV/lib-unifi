@@ -645,7 +645,7 @@ describe("what the maintainer's run showed", () => {
 		expect(Array.isArray(radius)).toBe(true);
 		expect(radius).toHaveLength(1);
 		expect(radius[0]).toMatchObject({ vlan: 10 });
-		expect(radius[0]).not.toHaveProperty("x_password");
+		expect(JSON.stringify(radius)).not.toContain(P.token);
 		expect(radius[0].name).not.toBe(P.person);
 		expect(JSON.parse(readFileSync(join(outDir, "legacy-static-dns.json"), "utf8"))).toEqual([]);
 		// The provenance for an array file lives in index.json.

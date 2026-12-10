@@ -466,6 +466,7 @@ const DISCOVERED_KEYS = {
 		"interface_mtu_enabled",
 		"internet_access_enabled",
 		"ipv6_client_address_assignment",
+		"ipv6_interface_type",
 		"ipv6_ra_enabled",
 		"ipv6_setting_preference",
 		"ipv6_subnet",
