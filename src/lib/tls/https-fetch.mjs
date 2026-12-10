@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T21:19:52-08:00 (1796879992)
+ *	@Last modified time: 2026-12-09T21:47:00-08:00 (1796881620)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -91,6 +91,7 @@ export function createHttpsFetch(agent, { isClosed = () => false } = {}) {
 
 			let settled = false;
 			let response = null;
+			let request = null;
 			const settle = (action, value) => {
 				if (settled) return false;
 				settled = true;
@@ -105,10 +106,12 @@ export function createHttpsFetch(agent, { isClosed = () => false } = {}) {
 			};
 			const cleanup = () => signal?.removeEventListener("abort", onAbort);
 
-			let request;
+			// Registered before the request exists, so nothing can throw after it does.
+			signal?.addEventListener("abort", onAbort, { once: true });
 			try {
 				request = https.request({ ...urlToHttpOptions(url), method, headers, agent });
 			} catch (err) {
+				cleanup();
 				reject(failed(err));
 				return;
 			}
@@ -134,7 +137,6 @@ export function createHttpsFetch(agent, { isClosed = () => false } = {}) {
 				// The abort listener stays until the body is done: an abort mid-body errors the body with the reason.
 				res.once("close", cleanup);
 			});
-			signal?.addEventListener("abort", onAbort, { once: true });
 			request.end(body ?? undefined);
 		});
 	};
@@ -181,7 +183,12 @@ function prepare(input, init) {
 	}
 	// `Headers` validates names and values and joins duplicates.
 	const headers = Object.fromEntries(new Headers(init.headers).entries());
-	return { url, method, headers, body, redirect, signal: init.signal ?? null };
+	// Only a real AbortSignal: a look-alike would pass here and then fail inside an event handler once a request exists.
+	const signal = init.signal ?? null;
+	if (signal !== null && !(signal instanceof AbortSignal)) {
+		throw new TypeError("signal must be an AbortSignal (or null or undefined)");
+	}
+	return { url, method, headers, body, redirect, signal };
 }
 
 /**
