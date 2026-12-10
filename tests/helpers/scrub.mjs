@@ -583,6 +583,29 @@ ALLOWED_KEYS["legacy-device-detail"] = [
 /** The allow-list per endpoint, with the envelope keys merged in, as Sets. */
 const ALLOWED = new Map(Object.entries(ALLOWED_KEYS).map(([endpoint, keys]) => [endpoint, new Set([...BASE_KEYS, ...keys])]));
 
+/**
+ * The Network and OS version strings the recorder keeps as written (CLDMV/lib-unifi#29): they say which release a shape came
+ * from and are not network identifiers. Per endpoint, so a `version` key anywhere else keeps the ordinary scrub.
+ */
+const VERSION_KEYS = new Map([
+	["legacy-sysinfo", new Set(["version", "previous_version", "console_display_version", "udm_version", "build"])],
+	["official-info", new Set(["applicationVersion"])]
+]);
+
+/**
+ * A plain version string: letters, digits and `. _ + ~ -` only. A value with anything else in it (a colon, a space, a host
+ * name) still goes through the scrub, and so does one that is a dash-separated MAC or a uuid.
+ * @param {string} value
+ * @returns {boolean}
+ */
+function isPlainVersion(value) {
+	return (
+		/^[A-Za-z0-9._+~-]{1,64}$/.test(value) &&
+		!/^(?:[0-9a-f]{2}-){5}[0-9a-f]{2}$/i.test(value) &&
+		!new RegExp(UUID_PATTERN.source, "i").test(value)
+	);
+}
+
 /** Keys whose string values carry names/labels worth scrubbing (substring match). */
 const NAME_KEYS = /(name|hostname|user|email|comment|note|ssid|location|desc|domain|key)/i;
 
@@ -835,9 +858,11 @@ export function scrub(value, scrubber = createScrubber(), endpoint = "") {
 	if (!allowed) {
 		throw new Error(`scrub() needs a recorder endpoint the allow-list knows, got ${JSON.stringify(endpoint)}`);
 	}
+	const versionKeys = VERSION_KEYS.get(endpoint);
 	const walk = (node, key) => {
 		if (typeof node === "string") {
 			let out = node;
+			if (versionKeys?.has(key) && isPlainVersion(out)) return out;
 			if (isSecretKey(key)) return scrubber.number(out);
 			// Fields that hold an address OR a host name (a static-dns `value` is an IP for A/AAAA/forward rows and a name or free
 			// text for CNAME/MX/NS/SRV/TXT): a bare IPv4/IPv6 keeps its shape through the pattern pass below, anything else is a name.

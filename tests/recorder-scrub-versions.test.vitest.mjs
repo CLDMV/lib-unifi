@@ -70,6 +70,16 @@ describe("version strings survive the scrubber", () => {
 		expect(rendered.includes("00:00:5e:00:53:f0")).toBe(false);
 	});
 
+	test("a version key holding a dash-separated MAC or a uuid is still scrubbed", () => {
+		const out = scrub(
+			{ data: [{ version: "00-00-5e-00-53-f0", build: "1a2b3c4d-e5f6-4a7b-8c9d-0123456789ab" }] },
+			createScrubber(),
+			"legacy-sysinfo"
+		);
+		expect(out.data[0].version).not.toBe("00-00-5e-00-53-f0");
+		expect(out.data[0].build).not.toBe("1a2b3c4d-e5f6-4a7b-8c9d-0123456789ab");
+	});
+
 	test("the pass is per endpoint: a `version` key elsewhere keeps the ordinary scrub", () => {
 		const out = scrub(
 			{ data: [{ _id: "a1b2c3d4e5f6a7b8c9d0e1f2", version: "7.5.187.0", name: "Example" }] },
