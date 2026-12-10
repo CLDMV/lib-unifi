@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-11-29T11:30:00-08:00 (1795980600)
+ *	@Last modified time: 2026-12-09T17:31:19-08:00 (1796866279)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -115,6 +115,7 @@ const LEGACY_PLANS = Object.assign(Object.create(null), {
 	"devices.list": { endpoint: "device_list", method: "GET" },
 	"devices.get": { endpoint: "device_detail", method: "GET", needsId: "id" },
 	"devices.statistics.list": { endpoint: "device_stat", method: "GET" },
+	"devices.config.update": { endpoint: "device_update", method: "PUT", needsId: "id" },
 	"admins.list": { endpoint: "admin_list", method: "GET" },
 	"admins.get": { endpoint: "admin_detail", method: "GET", needsId: "id" },
 	"radius.users.list": { endpoint: "radius_list", method: "GET" },

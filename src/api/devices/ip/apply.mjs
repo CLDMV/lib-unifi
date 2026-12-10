@@ -7,14 +7,18 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-12-09T14:43:28-08:00 (1796856208)
+ *	@Last modified time: 2026-12-09T19:21:28-08:00 (1796872888)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 import { self } from "@cldmv/slothlet/runtime";
-import { CapabilityError } from "../../../lib/errors.mjs";
+import { CapabilityError, ValidationError } from "../../../lib/errors.mjs";
+import { resolveWritableLane } from "../../../lib/ip-lane.mjs";
+import { writeDeviceConfig } from "../../../lib/device-config.mjs";
+import { canonicalIpv4 } from "../../../lib/devices/ip-plan.mjs";
+import { normalizeMac } from "../../../lib/normalize/client.mjs";
 import { legacyRead } from "../../../lib/crud.mjs";
 import { resolveWriteTarget, writeFixedIp } from "../../../lib/fixed-ip.mjs";
 import { describeError, readApplyOptions, reservationIndex, validatePlan } from "../../../lib/devices/ip-plan.mjs";
@@ -22,9 +26,24 @@ import { describeError, readApplyOptions, reservationIndex, validatePlan } from 
 /**
  * @fileoverview `devices.ip.apply(plan, options)` — the write side of the fixed-IP
  * batch: takes a plan from `devices.ip.plan`, checks it, and writes only the `set`
- * entries, each as `clients.fixed.ip.set` writes it (a legacy `rest/user` write, so
- * it keeps that leaf's `network_id` first, old payload second behaviour, and its
- * unverified mark until the #1 recording).
+ * entries, by default each as `clients.fixed.ip.set` writes it: a DHCP reservation (`rest/user` `fixed_ip`) in the controller,
+ * for every kind of device (adopted gear stays on DHCP and gets its reservation like any client), so it keeps that leaf's `network_id`
+ * first, old payload second behaviour.
+ * `options.write: "device-config"` is the explicit opt-in that writes an adopted device's own `config_network` instead (`devices.ip.set`'s write;
+ * it has no real-controller capture yet). A batch carries no per-call netmask, gateway or DNS, so it serves an adopted AP or switch whose `config_network` is
+ * already static and complete (netmask, gateway and dns1). It fails every other entry with a code and a `reason` (`not-a-device`, `not-adopted`, `no-config-network`,
+ * `not-static`, `config-incomplete`, `target-off-subnet` (the target is off the block's own subnet or equals its gateway or network address; a batch has no per-call gateway), `gateway-unverified`: `DEVICE_CONFIG_UNSERVABLE`, `VALIDATION_DEVICE_NOT_ADOPTED`, `VALIDATION_DEVICE_NO_NETWORK_CONFIG`,
+ * `DEVICE_GATEWAY_UNVERIFIED`), never falling back to the reservation; a refused entry sends nothing and does not halt the run, and does not count as a batch. Convert
+ * a device that is on DHCP or incomplete with `devices.ip.set` and an explicit netmask, gateway and dns1. This mode reads `stat/device` and `stat/sta` once each and checks,
+ * before a device is written, that its live address and its static `config_network.ip` are still what the plan recorded (`stale`, `current-changed`) and that no other
+ * device or client holds the target live or in its static config (`stale`, `target-live`; a holder in the entry's `after` that this run already applied does not count);
+ * it keeps the `target-reserved` re-check and drops the reservation `current-changed` one, so a chain (`after`) stays `stale`/`target-reserved` while the device moving out of
+ * the way still has a DHCP reservation on the address: clear or move that reservation first. A plan entry with no recorded `ip` (the device was offline at plan time) is
+ * `stale`/`current-changed` under device-config. A mixed plan takes two calls: the device-config one first, then a second call on a plan made again with `kinds` for
+ * what is left (the same plan would also reserve the devices already made static); an `after` spanning both writes shows as `dependency-failed` in the first.
+ * `options.via` (`"auto"` default, `"official"`, `"legacy"`) picks the API: the documented Integration API wherever `caps.ip` says it carries the write,
+ * else legacy. No published Integration API version sets a client or device address, so every call runs on the legacy lane today and `via: "official"`
+ * is a `CapabilityError`. Every result entry and dry-run request carries `write` and `lane`.
  * The plan is checked before anything is sent: its shape, and that its `set` entries do not contradict each other
  * (one entry per MAC and per address, host addresses only, a target another entry holds only when that entry is a
  * `set` entry listed in `after`, no cycles in `after`); a plan with conflicts is refused. Each property is read once
@@ -47,7 +66,7 @@ import { describeError, readApplyOptions, reservationIndex, validatePlan } from 
  * untouched, and `requests` holds each `set` entry's `clients.fixed.ip.set` dry-run answer (the request it would send and the `payloadForm`),
  * or `{ dryRun: true, mac, ip, error }` when that entry could not be resolved. It reads the client lists once and does not check for stale entries or order anything.
  * @param {object} plan a plan from `devices.ip.plan`
- * @param {{ dryRun?: boolean, batchSize?: number, continueOnError?: boolean }} [options]
+ * @param {{ dryRun?: boolean, batchSize?: number, continueOnError?: boolean, write?: "client-reservation"|"device-config", via?: "auto"|"official"|"legacy" }} [options]
  * @returns {Promise<object>} the dry-run answer above, or
  *   `{ ok, applied, failed, stale, unknown, notAttempted, batches, results }` where each result (in the plan's order) is
  *   `{ id, mac, name, target, status: "applied"|"failed"|"stale"|"unknown"|"not-attempted", reason?, payloadForm?, rejected?, error? }`
@@ -57,7 +76,7 @@ import { describeError, readApplyOptions, reservationIndex, validatePlan } from 
  * @throws {CapabilityError} CAPABILITY_UNAVAILABLE when the legacy path is unavailable
  */
 export default async function apply(plan, options = {}) {
-	const { dryRun, batchSize, continueOnError } = readApplyOptions(options);
+	const { dryRun, batchSize, continueOnError, via, write: writeKind } = readApplyOptions(options);
 	const { fixedKnown, sets } = validatePlan(plan);
 	if (sets.length === 0) {
 		return dryRun
@@ -65,7 +84,20 @@ export default async function apply(plan, options = {}) {
 			: { ok: true, applied: 0, failed: 0, stale: 0, unknown: 0, notAttempted: 0, batches: 0, results: [] };
 	}
 	const caps = await self.capabilities();
-	if (caps.fixedIp !== "legacy") {
+	const lane = resolveWritableLane(writeKind === "device-config" ? "device" : "client", caps, via);
+	const route = { write: writeKind, lane };
+	if (writeKind === "device-config" && caps.endpointVersion === null) {
+		// Named for the write: without this the first thing to fail is the stat/sta read, which blames the clients surface.
+		throw new CapabilityError(
+			"CAPABILITY_UNAVAILABLE",
+			"the device-config write is a legacy controller API capability and the legacy path is unavailable",
+			{
+				capability: "devices.ip",
+				hint: "pass credentials.legacy to createUnifi; the official Integration API carries no device-config write"
+			}
+		);
+	}
+	if (writeKind === "client-reservation" && caps.fixedIp !== "legacy") {
 		throw new CapabilityError(
 			"CAPABILITY_UNAVAILABLE",
 			"the fixed-IP write is a legacy controller API capability and the legacy path is unavailable",
@@ -75,7 +107,25 @@ export default async function apply(plan, options = {}) {
 			}
 		);
 	}
+	// A client reservation resolves each MAC in the client rows; a device-config write resolves it in the adopted device rows.
+	// (and, for the staleness checks of a device-config write, the live addresses of both lists).
 	const staRows = await legacyRead("clients.list");
+	const deviceRows =
+		writeKind === "device-config"
+			? new Map((await legacyRead("devices.list")).map((row) => [normalizeMac(row?.mac ?? ""), row]).filter(([mac]) => mac))
+			: null;
+	// Live and configured addresses, read once: who holds what on the controller right now (device-config staleness checks).
+	const addressesOf = (row) => ({
+		live: canonicalIpv4(row?.ip),
+		configured: row?.config_network?.type === "static" ? canonicalIpv4(row.config_network.ip) : null
+	});
+	const holders =
+		writeKind === "device-config"
+			? [
+					...[...deviceRows].flatMap(([mac, row]) => Object.values(addressesOf(row)).map((address) => [mac, address])),
+					...staRows.map((row) => [normalizeMac(row?.mac ?? ""), canonicalIpv4(row?.ip)])
+				].filter(([, address]) => address !== null)
+			: [];
 	const readRecords = async () => {
 		try {
 			return await legacyRead("clients.records");
@@ -84,9 +134,22 @@ export default async function apply(plan, options = {}) {
 			return [];
 		}
 	};
-	const write = (entry, records, dry) => {
+	const write = async (entry, records, dry) => {
+		if (writeKind === "device-config") {
+			const row = deviceRows.get(entry.mac);
+			if (!row) {
+				throw Object.assign(
+					new ValidationError(
+						"DEVICE_CONFIG_UNSERVABLE",
+						`${entry.mac} is not an adopted device the controller lists, so there is no device config to write`
+					),
+					{ reason: "not-a-device", refused: true }
+				);
+			}
+			return writeDeviceConfig({ row, ip: entry.target, dryRun: dry, lane, complete: true });
+		}
 		const { clientId, networkId } = resolveWriteTarget(records, staRows, entry.mac);
-		return writeFixedIp({ clientId, networkId, mac: entry.mac, ip: entry.target, dryRun: dry });
+		return { ...(await writeFixedIp({ clientId, networkId, mac: entry.mac, ip: entry.target, dryRun: dry })), ...route };
 	};
 	const chunks = (list) =>
 		Array.from({ length: Math.ceil(list.length / batchSize) }, (_, i) => list.slice(i * batchSize, (i + 1) * batchSize));
@@ -101,7 +164,14 @@ export default async function apply(plan, options = {}) {
 						try {
 							return await write(entry, records, true);
 						} catch (error) {
-							return { dryRun: true, mac: entry.mac, ip: entry.target, error: describeError(error) };
+							return {
+								dryRun: true,
+								mac: entry.mac,
+								ip: entry.target,
+								...route,
+								error: describeError(error),
+								...(error?.reason ? { reason: error.reason } : {})
+							};
 						}
 					})
 				))
@@ -123,11 +193,30 @@ export default async function apply(plan, options = {}) {
 
 	const results = new Map(sets.map((entry) => [entry.mac, null]));
 	const settle = (entry, outcome) =>
-		results.set(entry.mac, { id: entry.id, mac: entry.mac, name: entry.name, target: entry.target, ...outcome });
+		results.set(entry.mac, { id: entry.id, mac: entry.mac, name: entry.name, target: entry.target, ...route, ...outcome });
 	let batches = 0;
 	let halted = false;
+	// An entry the chosen write cannot serve is refused before anything is sent for it: it fails, but it does not halt the run.
+	const refused = new Set();
 	let written = false;
 	let readError = null;
+
+	// device-config only: the plan's view of the device and of its target against the fresh rows. A device whose live or static address is no
+	// longer what the plan recorded, or a target another device or client holds now (a holder this run already moved does not count), is stale.
+	const deviceStale = (entry) => {
+		if (writeKind !== "device-config") return null;
+		const row = deviceRows.get(entry.mac);
+		if (row) {
+			const own = addressesOf(row);
+			if (own.live !== entry.ip || (own.configured !== null && own.configured !== entry.ip)) return "current-changed";
+		}
+		// The `applied` clause is a guard: an entry whose `after` holder did not apply is settled `dependency-failed` before this check runs.
+		const taken = holders.some(
+			([mac, address]) =>
+				address === entry.target && mac !== entry.mac && !(entry.after.includes(mac) && results.get(mac)?.status === "applied")
+		);
+		return taken ? "target-live" : null;
+	};
 
 	for (const number of steps) {
 		const level = sets.filter((entry) => stepOf.get(entry.mac) === number);
@@ -153,7 +242,8 @@ export default async function apply(plan, options = {}) {
 			else if (halted) settle(entry, { status: "not-attempted", reason: "halted" });
 			else if (reservations.held.some(([mac, ip]) => ip === entry.target && mac !== entry.mac))
 				settle(entry, { status: "stale", reason: "target-reserved" });
-			else if (fixedKnown && (reservations.current.get(entry.mac) ?? null) !== entry.current)
+			else if (deviceStale(entry)) settle(entry, { status: "stale", reason: deviceStale(entry) });
+			else if (writeKind === "client-reservation" && fixedKnown && (reservations.current.get(entry.mac) ?? null) !== entry.current)
 				settle(entry, { status: "stale", reason: "current-changed" });
 			else runnable.push(entry);
 		}
@@ -162,20 +252,36 @@ export default async function apply(plan, options = {}) {
 				for (const entry of chunk) settle(entry, { status: "not-attempted", reason: "halted" });
 				continue;
 			}
-			batches += 1;
-			written = true;
 			await Promise.all(
 				chunk.map(async (entry) => {
 					try {
 						const done = await write(entry, records, false);
-						settle(entry, { status: "applied", payloadForm: done.payloadForm, ...(done.rejected ? { rejected: done.rejected } : {}) });
+						settle(entry, {
+							status: "applied",
+							...(done.payloadForm ? { payloadForm: done.payloadForm } : {}),
+							...(done.rejected ? { rejected: done.rejected } : {})
+						});
 					} catch (error) {
 						// A transport error leaves the write state unknown; a rejection from the controller is a plain failure.
-						settle(entry, { status: error?.name === "TransportError" ? "unknown" : "failed", error: describeError(error) });
+						if (error?.refused === true) refused.add(entry.mac);
+						settle(entry, {
+							status: error?.name === "TransportError" ? "unknown" : "failed",
+							error: describeError(error),
+							...(error?.reason ? { reason: error.reason } : {})
+						});
 					}
 				})
 			);
-			if (!continueOnError && chunk.some((entry) => ["failed", "unknown"].includes(results.get(entry.mac).status))) halted = true;
+			// Only entries that were not refused went out as writes; a batch of refusals sent nothing.
+			if (chunk.some((entry) => !refused.has(entry.mac))) {
+				batches += 1;
+				written = true;
+			}
+			if (
+				!continueOnError &&
+				chunk.some((entry) => !refused.has(entry.mac) && ["failed", "unknown"].includes(results.get(entry.mac).status))
+			)
+				halted = true;
 		}
 	}
 

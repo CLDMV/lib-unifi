@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-12-09T14:43:28-08:00 (1796856208)
+ *	@Last modified time: 2026-12-09T17:57:19-08:00 (1796867839)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -45,8 +45,8 @@ import { buildPlan, mergeRows, readPlanOptions } from "../../../lib/devices/ip-p
  * A device's old live address stays held until it renews its lease, so an ordered move is planned as safe, not as instant.
  * `fixedKnown` is false, `current` null throughout and every set entry `reservation-unknown` when reservations cannot be
  * read: the official-only lane (the Integration API has no fixed-IP write either, and `apply` refuses it) or a controller whose
- * `rest/user` answers 404. The reservation is a client record, written by `clients.fixed.ip.set`, unverified against a live controller until the
- * #1 recording; an adopted AP, switch or gateway is not a client, so the write can fail for it. `options.kinds` limits the plan to the kinds you want:
+ * `rest/user` answers 404. The reservation is a client record, written by `clients.fixed.ip.set`; adopted gear keeps its DHCP lease and gets a reservation
+ * like any other device. `options.kinds` limits the plan to the kinds you want:
  * without it, any client whose name matches a rule gets a planned reservation (a laptop called like a room does).
  * A MAC on both the device list and the client list plans from the device row, but both rows' live addresses are taken; a MAC with several
  * `rest/user` records takes its `current` from the first one that holds a reservation, and every record's reservation is a taken address.

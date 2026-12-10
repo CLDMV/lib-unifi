@@ -6,8 +6,8 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:56:06-08:00 (1795870566)
+ *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
+ *	@Last modified time: 2026-12-09T17:31:18-08:00 (1796866278)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -101,6 +101,9 @@ export const endpoints = {
 			client_detail: "api/s/{site}/stat/user/{id}",
 			client_update: "api/s/{site}/rest/user/{id}",
 			client_records: "api/s/{site}/rest/user",
+			// An adopted device's own config (config_network and the rest of the device object), PUT with a (partial) device object.
+			// Not in unifi-cli; source: Art-of-WiFi UniFi-API-client set_device_settings_base and go-unifi updateDevice.
+			device_update: "api/s/{site}/rest/device/{id}",
 			// Switch port profiles (unifi-cli's port_config row).
 			port_config: "api/s/{site}/rest/portconf",
 			network_config: "api/s/{site}/rest/networkconf",

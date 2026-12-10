@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-11-28T03:44:10-08:00 (1795866250)
+ *	@Last modified time: 2026-12-09T18:31:41-08:00 (1796869901)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,6 +17,7 @@ import { self } from "@cldmv/slothlet/runtime";
 import { CapabilityError, ValidationError } from "../../../../lib/errors.mjs";
 import { legacyRead } from "../../../../lib/crud.mjs";
 import { resolveWriteTarget, writeFixedIp } from "../../../../lib/fixed-ip.mjs";
+import { readVia, resolveWritableLane } from "../../../../lib/ip-lane.mjs";
 import { isIpv4, normalizeMac } from "../../../../lib/normalize/client.mjs";
 
 /**
@@ -29,7 +30,7 @@ import { isIpv4, normalizeMac } from "../../../../lib/normalize/client.mjs";
  *
  * - `"with-network-id"`: `{ fixed_ip, use_fixedip: true, network_id }`, sent when the client's
  *   `rest/user` record carries a `network_id` (both reference clients, Art-of-WiFi and go-unifi,
- *   send it). It is unverified against a real controller until the #1 recording (docs/api-coverage.md).
+ *   send it). Which form the controller wants waits on the #1 recording (docs/api-coverage.md).
  * - `"without-network-id"`: `{ fixed_ip, use_fixedip: true }`, the original payload, sent when the
  *   record has no `network_id`.
  *
@@ -48,7 +49,10 @@ import { isIpv4, normalizeMac } from "../../../../lib/normalize/client.mjs";
  *
  * @param {string} mac the client's MAC address
  * @param {string} ip the IPv4 address to fix
- * @param {{ dryRun?: boolean }} [options]
+ * @param {{ dryRun?: boolean, via?: "auto"|"official"|"legacy" }} [options] `via` picks the API: `"auto"` (default) uses the documented
+ *   Integration API wherever the capability report (`caps.ip.client`) says it carries this write, else legacy; `"legacy"` forces
+ *   the legacy write; `"official"` is a CapabilityError unless the report says official. No published Integration API version carries a
+ *   client reservation write, so today every call is the legacy write. The result carries `write: "client-reservation"` and `lane`.
  * @returns {Promise<object>} `{ ok: true, mac, ip, id, payloadForm, response }` (plus `rejected`
  *   when the write fell back: the `"with-network-id"` attempt's rejection as data), or the dry-run
  *   `{ dryRun: true, capability, request, mac, ip, id, payloadForm }`; `payloadForm` is
@@ -70,7 +74,9 @@ export default async function set(mac, ip, options = {}) {
 		throw new ValidationError("VALIDATION_IP", `clients.fixed.ip.set needs an IPv4 address, got ${JSON.stringify(ip)}`);
 	}
 
+	const via = readVia(options?.via);
 	const caps = await self.capabilities();
+	const lane = resolveWritableLane("client", caps, via);
 	if (caps.fixedIp !== "legacy") {
 		throw new CapabilityError(
 			"CAPABILITY_UNAVAILABLE",
@@ -95,5 +101,6 @@ export default async function set(mac, ip, options = {}) {
 	const staRows = await legacyRead("clients.list");
 	const { clientId, networkId } = resolveWriteTarget(records, staRows, normalizedMac);
 	// dryRun is snapshotted once (review S-2, same getter-flip class).
-	return writeFixedIp({ clientId, networkId, mac: normalizedMac, ip, dryRun: options?.dryRun === true });
+	const written = await writeFixedIp({ clientId, networkId, mac: normalizedMac, ip, dryRun: options?.dryRun === true });
+	return { ...written, write: "client-reservation", lane };
 }

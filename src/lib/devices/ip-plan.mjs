@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-12-09T14:43:28-08:00 (1796856208)
+ *	@Last modified time: 2026-12-09T18:31:42-08:00 (1796869902)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -18,6 +18,7 @@ import { isIpv4, normalizeMac } from "../normalize/client.mjs";
 import { classifyDevice } from "./classify.mjs";
 import { targetIp } from "./rules.mjs";
 import { readDevice } from "./row.mjs";
+import { readVia } from "../ip-lane.mjs";
 
 /**
  * @fileoverview The fixed-IP plan: the pure part of `devices.ip.plan` and the
@@ -398,21 +399,33 @@ export function validatePlan(plan) {
 /**
  * Reads the apply options.
  * @param {object|null|undefined} options
- * @returns {{ dryRun: boolean, batchSize: number, continueOnError: boolean }}
+ * @returns {{ dryRun: boolean, batchSize: number, continueOnError: boolean, via: "auto"|"official"|"legacy", write: "client-reservation"|"device-config" }}
  * @throws {ValidationError} VALIDATION_PLAN_OPTIONS
  */
 export function readApplyOptions(options) {
 	const given = options ?? {};
 	if (typeof given !== "object" || Array.isArray(given))
 		throw new ValidationError("VALIDATION_PLAN_OPTIONS", "devices.ip.apply options must be an object");
-	const { dryRun, batchSize = DEFAULT_BATCH_SIZE, continueOnError } = given;
+	const { dryRun, batchSize = DEFAULT_BATCH_SIZE, continueOnError, write = "client-reservation" } = given;
 	if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > MAX_BATCH_SIZE) {
 		throw new ValidationError("VALIDATION_PLAN_OPTIONS", `devices.ip.apply batchSize must be an integer from 1 to ${MAX_BATCH_SIZE}`);
 	}
 	if (continueOnError !== undefined && typeof continueOnError !== "boolean") {
 		throw new ValidationError("VALIDATION_PLAN_OPTIONS", "devices.ip.apply continueOnError must be a boolean");
 	}
-	return { dryRun: dryRun === true, batchSize, continueOnError: continueOnError === true };
+	if (dryRun !== undefined && typeof dryRun !== "boolean") {
+		throw new ValidationError("VALIDATION_PLAN_OPTIONS", "devices.ip.apply dryRun must be a boolean");
+	}
+	if (write !== "client-reservation" && write !== "device-config") {
+		throw new ValidationError("VALIDATION_PLAN_OPTIONS", 'devices.ip.apply write must be "client-reservation" or "device-config"');
+	}
+	let via;
+	try {
+		via = readVia(given.via);
+	} catch (error) {
+		throw new ValidationError("VALIDATION_PLAN_OPTIONS", `devices.ip.apply ${error.message}`);
+	}
+	return { dryRun: dryRun === true, batchSize, continueOnError: continueOnError === true, via, write };
 }
 
 /** An error as plain data: never a request body, never the error object. */

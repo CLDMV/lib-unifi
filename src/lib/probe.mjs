@@ -6,13 +6,14 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:56:07-08:00 (1795870567)
+ *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
+ *	@Last modified time: 2026-12-09T17:57:20-08:00 (1796867840)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { ipCapabilities } from "./ip-lane.mjs";
 import { context } from "@cldmv/slothlet/runtime";
 import { getProbeCache, setProbeCache } from "./session.mjs";
 import { transports } from "./crud.mjs";
@@ -308,6 +309,8 @@ export async function runProbe(options = {}) {
 		}
 	}
 
+	// Which API carries each address write (a table decision, see ip-lane.mjs).
+	result.ip = ipCapabilities(result);
 	setProbeCache(result);
 	return result;
 }
