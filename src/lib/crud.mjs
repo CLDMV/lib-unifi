@@ -490,13 +490,16 @@ const slotsOf = (vars) => ({ id: vars?.id, portIdx: vars?.portIdx });
  * @param {boolean} [options.paged] the official row is a paged collection (default: the operation name ends in `.list`)
  * @param {(item: any) => string|null} [options.idOf] the id the paged read's repeated-id check uses
  * @param {string|null} [options.pin] walk this row only (a plan-based apply pinned to the collection its plan was read from)
+ * @param {(row: object, context: { siteKey: string }) => Promise<unknown>} [options.derive] computes a derived row (one that sends no request of
+ *   its own, like `admins.get@legacy:from-list`); without it derived rows are skipped. An error it throws has no `route`, so the walk
+ *   treats it as terminal: a "not found" it raises is the answer and does not move the walk on
  * @param {(report: object) => Error} [options.unavailable] the leaf's own refusal, used when no row could be tried at all
  * @returns {Promise<{ data: any, lane: "official"|"legacy", row: { id: string, reason: string }, attempts: object[], skipped: object[], order: string[] }>}
  *   `data` is the answer after the row's handler (a legacy envelope unwrapped to its data array, official pages joined); a row with no
  *   handler gives it as it came
  */
 export async function walkRead(op, options = {}) {
-	const { vars = {}, confine = null, paged = op.endsWith(".list"), idOf, unavailable, pin = null } = options;
+	const { vars = {}, confine = null, paged = op.endsWith(".list"), idOf, unavailable, pin = null, derive = null } = options;
 	const base = await walkContext(op);
 	const slots = slotsOf(vars);
 	const send = async (row) => {
@@ -505,14 +508,32 @@ export async function walkRead(op, options = {}) {
 				if (paged) return await officialPages(op, { idOf, row: row.id });
 				return await transports().call(op, { ...slots, row: row.id, table: "official" });
 			}
-			return await transports().call(op, { id: slots.id, siteKey: base.options.siteKey, row: row.id, table: "legacy" });
+			// A read that is a POST carries its command body from the row's handler (`admins.list@legacy:cmd-sitemgr`).
+			const command = row.kind === "read-command" ? handlerFor(row.id)?.build?.({ vars, input: null }) : undefined;
+			return await transports().call(op, {
+				id: slots.id,
+				siteKey: base.options.siteKey,
+				row: row.id,
+				table: "legacy",
+				...(command !== undefined ? { data: command } : {})
+			});
 		} finally {
 			await base.refreshEpoch();
 		}
 	};
+	// A derived row reads through other walks, which may have logged in again: the epoch is refreshed once it is done, as after a send.
+	const deriveRow = derive
+		? async (row, context) => {
+				try {
+					return await derive(row, context);
+				} finally {
+					await base.refreshEpoch();
+				}
+			}
+		: null;
 	let result;
 	try {
-		result = await walk(op, { ...base.options, confine, pin, send });
+		result = await walk(op, { ...base.options, confine, pin, send, ...(deriveRow ? { derive: deriveRow } : {}) });
 	} catch (error) {
 		throw mapError(error, op, unavailable, base.report);
 	}

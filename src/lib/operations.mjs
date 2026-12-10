@@ -62,7 +62,9 @@ export const MIGRATED = Object.freeze(
 		"radius.users.list",
 		"radius.users.create",
 		"radius.users.update",
-		"radius.users.delete"
+		"radius.users.delete",
+		"admins.list",
+		"admins.get"
 	])
 );
 

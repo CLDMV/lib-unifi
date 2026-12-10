@@ -19,7 +19,7 @@
  * - `normalise(data)` turns the answer of a read row (an array for a collection, a legacy envelope already unwrapped) into the shape the
  *   leaf returns. A row with no `normalise` answers as it came; a leaf that composes (the official `networks.list` overview, whose details
  *   are read one by one) leaves it out and does the composing itself.
- * - `build({ vars, input, read })` builds a write row's payload. `read(op, vars)` reads another operation of the same lane through the
+ * - `build({ vars, input, read })` builds a write row's payload, or the command body of a `read-command` row. `read(op, vars)` reads another operation of the same lane through the
  *   walk (the official network update reads the stored network first).
  *
  * The table (`table.mjs`) stays pure data and the auth closures read only that table: nothing here is reachable from a closure, so a row
@@ -82,7 +82,9 @@ const HANDLERS = Object.freeze(
 		// The v2 batch_update path carries no {id}, so a multi-row batch with distinct _ids goes out as given.
 		"radius.users.update@legacy:v2-batch-update": { build: ({ input }) => radiusArrayBody(input) },
 		"radius.users.update@legacy:rest-radiususer-id": { build: ({ vars, input }) => sameId(radiusArrayBody(input), vars.id) },
-		"radius.users.update@legacy:rest-account-id": { build: ({ vars, input }) => sameId(radiusObjectBody(input), vars.id) }
+		"radius.users.update@legacy:rest-account-id": { build: ({ vars, input }) => sameId(radiusObjectBody(input), vars.id) },
+		// A read that is a POST: the site's admin list is asked for with the `get-admins` command (Art-of-WiFi `list_admins`).
+		"admins.list@legacy:cmd-sitemgr": { build: () => ({ cmd: "get-admins" }) }
 	})
 );
 
