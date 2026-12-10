@@ -6,14 +6,16 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-12-09T17:31:18-08:00 (1796866278)
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-09T23:35:28-08:00 (1796888128)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 import { ValidationError } from "./errors.mjs";
+import { ROWS } from "./rows/table.mjs";
+import { deriveCompat } from "./rows/compat.mjs";
 
 /**
  * @fileoverview The legacy endpoint template table, merged from unifi-cli's
@@ -38,97 +40,19 @@ import { ValidationError } from "./errors.mjs";
  * traversal or a query string onto a neighbouring path.
  */
 
-/** Endpoint types, as unifi-cli's detection names them. */
-export const ENDPOINT_TYPES = {
-	network: "network",
-	protect: "protect"
-};
+const view = deriveCompat(ROWS);
 
-/** Endpoint versions under each type. */
-export const ENDPOINT_VERSIONS = {
-	network: ["unifi_os_v2", "unifi_os_v1", "legacy"],
-	protect: ["unifi_protect_os_v2"]
-};
+/** Endpoint types, as unifi-cli's detection names them (derived from the row table). */
+export const ENDPOINT_TYPES = view.ENDPOINT_TYPES;
 
-export const endpoints = {
-	network: {
-		unifi_os_v2: {
-			// RADIUS users (the UniFi OS v2 surface unifi-cli's radius-sync drives).
-			radius_list: "v2/api/site/{site}/radius/users",
-			radius_add: "v2/api/site/{site}/radius/users/batch_add",
-			radius_update: "v2/api/site/{site}/radius/users/batch_update",
-			radius_delete: "v2/api/site/{site}/radius/users/{id}",
-			// Controller login accounts (not RADIUS).
-			admin_list: "v2/api/site/{site}/user",
-			admin_detail: "v2/api/site/{site}/user/{id}",
-			// Devices (the slim inventory page).
-			device_list_mini: "v2/api/site/{site}/device",
-			// Local DNS records (the v2 static-DNS collection).
-			static_dns_list: "v2/api/site/{site}/static-dns",
-			static_dns_create: "v2/api/site/{site}/static-dns",
-			static_dns_update: "v2/api/site/{site}/static-dns/{id}",
-			static_dns_delete: "v2/api/site/{site}/static-dns/{id}"
-		},
-		unifi_os_v1: {
-			// RADIUS users on the pre-v2 UniFi OS surface. UNVERIFIED: no public source
-			// documents `rest/radiususer` (the documented collection is `rest/account`,
-			// the standalone `legacy` table below); kept as unifi-cli's working lane.
-			radius_list: "api/s/{site}/rest/radiususer",
-			radius_add: "api/s/{site}/rest/radiususer",
-			radius_update: "api/s/{site}/rest/radiususer/{id}",
-			radius_delete: "api/s/{site}/rest/radiususer/{id}",
-			// The version detection row — unifi_os_v1's, not legacy's.
-			site_info: "api/s/{site}/stat/sysinfo",
-			// The pre-v2 static-DNS collection.
-			static_dns_list: "api/s/{site}/rest/static-dns",
-			static_dns_create: "api/s/{site}/rest/static-dns",
-			static_dns_update: "api/s/{site}/rest/static-dns/{id}",
-			static_dns_delete: "api/s/{site}/rest/static-dns/{id}"
-		},
-		legacy: {
-			// RADIUS users on a standalone legacy controller.
-			radius_list: "api/s/{site}/rest/account",
-			radius_add: "api/s/{site}/rest/account",
-			radius_update: "api/s/{site}/rest/account/{id}",
-			radius_delete: "api/s/{site}/rest/account/{id}",
-			// Controller login accounts (legacy surface).
-			admin_list: "api/s/{site}/rest/admin",
-			sites_list: "api/stat/sites",
-			device_list: "api/s/{site}/stat/device",
-			device_detail: "api/s/{site}/stat/device/{id}",
-			device_stat: "api/s/{site}/stat/device",
-			client_list: "api/s/{site}/stat/sta",
-			client_detail: "api/s/{site}/stat/user/{id}",
-			client_update: "api/s/{site}/rest/user/{id}",
-			client_records: "api/s/{site}/rest/user",
-			// An adopted device's own config (config_network and the rest of the device object), PUT with a (partial) device object.
-			// Not in unifi-cli; source: Art-of-WiFi UniFi-API-client set_device_settings_base and go-unifi updateDevice.
-			device_update: "api/s/{site}/rest/device/{id}",
-			// Switch port profiles (unifi-cli's port_config row).
-			port_config: "api/s/{site}/rest/portconf",
-			network_config: "api/s/{site}/rest/networkconf",
-			network_config_update: "api/s/{site}/rest/networkconf/{id}",
-			// The pre-v2 static-DNS collection (fallback for the unifi_os_v1 rows).
-			static_dns_list: "api/s/{site}/rest/static-dns",
-			static_dns_create: "api/s/{site}/rest/static-dns",
-			static_dns_update: "api/s/{site}/rest/static-dns/{id}",
-			static_dns_delete: "api/s/{site}/rest/static-dns/{id}"
-		}
-	},
-	protect: {
-		unifi_protect_os_v2: {
-			site_info: "api/bootstrap",
-			site_info_v2: "v2/api/site/{site}/info",
-			// The Protect camera rows stay as written (Protect is out of scope for
-			// this version — the rows are kept so a later one lifts them, PLAN §6.2).
-			camera_patch: "api/cameras/{id}",
-			camera_reboot: "api/cameras/{id}/reboot",
-			camera_resolution_scale_hd: "api/cameras/{id}/resolutionScale/HD",
-			camera_resolution_scale_2k: "api/cameras/{id}/resolutionScale/2K",
-			camera_resolution_scale_4k: "api/cameras/{id}/resolutionScale/4K"
-		}
-	}
-};
+/** Endpoint versions under each type (derived from the row table). */
+export const ENDPOINT_VERSIONS = view.ENDPOINT_VERSIONS;
+
+/**
+ * The endpoint templates under each type and version. Generated from the rows in `rows/table.mjs`, which are the source of truth;
+ * this object is the compatibility view the closures and `resolveEndpoint` still read.
+ */
+export const endpoints = view.endpoints;
 
 /**
  * Resolves an endpoint key to its template, falling back to the other versions
