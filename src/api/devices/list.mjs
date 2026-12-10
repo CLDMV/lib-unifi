@@ -14,6 +14,7 @@
  */
 
 import { noSurface, walkRead } from "../../lib/crud.mjs";
+import { enrichDevices, enrichEnabled } from "../../lib/enrich/index.mjs";
 
 /**
  * @fileoverview `devices.list()` — the Network gear the site manages (APs,
@@ -31,13 +32,20 @@ import { noSurface, walkRead } from "../../lib/crud.mjs";
  * not filtered, but a Protect controller's cameras live in the Protect
  * application's own store, not in `stat/device`.
  *
+ * Enrichment (on unless `enrich: false` here or on createUnifi) adds `online` to each row: the legacy `state` (1 is online), the official
+ * `state` (`ONLINE`, any case, is online), and for a row with no `state` a numeric `last_seen` (epoch seconds) less than 600 seconds old.
+ * The key is left out when the row says none of these, and a row that already has an `online` key keeps it.
+ *
+ * @param {{ enrich?: boolean }} [options]
  * @returns {Promise<object[]>}
+ * @throws {ValidationError} VALIDATION_ENRICH_INVALID when `enrich` is not a boolean
  * @throws {CapabilityError} when neither path can serve the read
  */
-export default async function list() {
+export default async function list(options = {}) {
+	const enrich = enrichEnabled(options);
 	const { data } = await walkRead("devices.list", {
 		unavailable: () =>
 			noSurface("devices", "no devices surface: neither the official Integration API nor the legacy controller API answered the probe")
 	});
-	return data;
+	return enrich && Array.isArray(data) ? enrichDevices(data, { now: () => Date.now() }) : data;
 }

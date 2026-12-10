@@ -97,6 +97,7 @@ export { readSpkiPin } from "./lib/tls/read-pin.mjs";
  *   officialBase?: string,
  *   timeoutMs?: number,
  *   loginTimeoutMs?: number,
+ *   enrich?: boolean,
  * }} config
  *   `baseUrl` — the controller, e.g. "https://192.0.2.1" (https is assumed
  *   without a scheme). Exactly one of `fetch` and `tls.spkiPins` is given.
@@ -114,11 +115,16 @@ export { readSpkiPin } from "./lib/tls/read-pin.mjs";
  *   Integration API key; `credentials.legacy` — the local account for the
  *   legacy controller API fallback. Neither is required at compose time (a
  *   dry-run-only caller may compose first); reads and sends fail with typed
- *   errors until one path has credentials.
+ *   errors until one path has credentials. `enrich` — whether the read leaves
+ *   (`clients.list`, `networks.list`, `devices.list`, `topology.build`) add the
+ *   fields lib-unifi derives from what the controller sends (a client's MAC,
+ *   hostname, `isWired` and network, a network's `dhcp.enabled`, a device's
+ *   `online`); default `true`. `false` returns the normalized API fields only and
+ *   sends no extra request. A call's own `{ enrich }` overrides it for that call.
  * @returns {Promise<object>} the composed slothlet api — the library's leaves:
  *   `capabilities()`, `networks.list()/.update()`, `clients.list()/
  *   clients.fixed.ip.set()`, `dns.records.list()`, `dns.forward.list()/.set()`.
- * @throws {ConfigError} (before `credentials` is resolved: a getter is never called for a refused config) on a missing baseUrl, a missing or non-function fetch with no `tls.spkiPins` (CONFIG_FETCH_REQUIRED), both a fetch and pins (CONFIG_TLS_PINS_WITH_FETCH), a bad `tls` or pin (CONFIG_TLS_INVALID, CONFIG_TLS_PINS_INVALID, CONFIG_TLS_PIN_INVALID), or CONFIG_TIMEOUT_INVALID for a non-integer or above-2147483647 `timeoutMs` / `loginTimeoutMs`
+ * @throws {ConfigError} (before `credentials` is resolved: a getter is never called for a refused config) on a missing baseUrl, a missing or non-function fetch with no `tls.spkiPins` (CONFIG_FETCH_REQUIRED), both a fetch and pins (CONFIG_TLS_PINS_WITH_FETCH), a bad `tls` or pin (CONFIG_TLS_INVALID, CONFIG_TLS_PINS_INVALID, CONFIG_TLS_PIN_INVALID), CONFIG_TIMEOUT_INVALID for a non-integer or above-2147483647 `timeoutMs` / `loginTimeoutMs`, or CONFIG_ENRICH_INVALID for an `enrich` that is not a boolean
  *
  * @example
  * import { createUnifi } from "@cldmv/lib-unifi";

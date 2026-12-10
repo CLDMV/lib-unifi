@@ -17,6 +17,7 @@ import { self } from "@cldmv/slothlet/runtime";
 import { ValidationError } from "../../lib/errors.mjs";
 import { laneForId, noSurface, walkWrite } from "../../lib/crud.mjs";
 import { canonicalIpv4, isIpv4 } from "../../lib/normalize/client.mjs";
+import { dropNetworks } from "../../lib/enrich/sources.mjs";
 
 /**
  * @fileoverview `networks.update(id, patch, options)` — the normalised
@@ -99,6 +100,8 @@ export default async function update(id, patch = {}, options = {}) {
 		{ dryRun }
 	);
 	if (dryRun) return done;
+	// A real write changes what clients are placed on: the cached networks are dropped.
+	dropNetworks();
 	// A failed write threw in the transport, so a returned one succeeded.
 	const { row, attempts } = done;
 	return lane === "official"

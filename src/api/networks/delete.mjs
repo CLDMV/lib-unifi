@@ -15,6 +15,7 @@
 
 import { officialOnlyWrite } from "../../lib/crud.mjs";
 import { ValidationError } from "../../lib/errors.mjs";
+import { dropNetworks } from "../../lib/enrich/sources.mjs";
 
 /**
  * @fileoverview `networks.delete(id, options)` — delete a network/VLAN by id. The official
@@ -32,5 +33,8 @@ export default async function run(id, options = {}) {
 	if (typeof id !== "string" || id.trim() === "") {
 		throw new ValidationError("VALIDATION_ID_REQUIRED", "the resource id is required");
 	}
-	return officialOnlyWrite("networks.delete", { id }, options);
+	const done = await officialOnlyWrite("networks.delete", { id }, options);
+	// A real write changes what clients are placed on: the cached networks are dropped (a dry run sent nothing).
+	if (options?.dryRun !== true) dropNetworks();
+	return done;
 }

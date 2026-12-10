@@ -15,11 +15,13 @@
 
 import { noSurface, walkRead } from "../../lib/crud.mjs";
 import { officialNetworkFromDetail } from "../../lib/normalize/network.mjs";
+import { enrichEnabled, enrichNetworks } from "../../lib/enrich/index.mjs";
+import { rememberNetworks } from "../../lib/enrich/sources.mjs";
 
 /**
  * @fileoverview `networks.list()` — every network/VLAN the controller serves,
  * normalized onto
- * `network { id, name, vlan, cidr, gateway, dhcp { range, leaseSec }, dns { servers[], domain }, kind }`.
+ * `network { id, name, vlan, cidr, gateway, dhcp { range, mode, leaseSec }, dns { servers[], domain }, kind }`.
  *
  * The official Integration API row is tried first; the legacy `rest/networkconf` row
  * answers when it refuses. When the official row answers, the leaf reads the networks
@@ -27,19 +29,32 @@ import { officialNetworkFromDetail } from "../../lib/normalize/network.mjs";
  * details), so a small network's handful of networks cost one request each beyond the
  * list; the detail reads stay in the official lane.
  *
+ * `dhcp.mode` is the official network's own `dhcpConfiguration.mode` (`SERVER`, `RELAY`, ...; null on a legacy row or one that has none).
+ * Enrichment (on unless `enrich: false` here or on createUnifi) adds `dhcp.enabled`: the legacy `dhcpd_enabled` flag, or on the official
+ * lane `true` for mode `SERVER` and `false` for `RELAY` (the `RELAY` mapping is unverified). Any other mode, or a flag that is not a
+ * boolean, leaves `enabled` out. The networks read here are also what a `clients.list` right after places clients on, so it needs no
+ * network read of its own.
+ *
+ * @param {{ enrich?: boolean }} [options]
  * @returns {Promise<object[]>}
+ * @throws {ValidationError} VALIDATION_ENRICH_INVALID when `enrich` is not a boolean
  * @throws {CapabilityError} when neither path can serve the read
  */
-export default async function list() {
+export default async function list(options = {}) {
+	const enrich = enrichEnabled(options);
 	const unavailable = () =>
 		noSurface("networks", "no networks surface: neither the official Integration API nor the legacy controller API answered the probe");
 	const overview = await walkRead("networks.list", { unavailable });
-	if (overview.lane === "legacy") return overview.data;
-	const networks = [];
-	for (const entry of overview.data) {
-		const detail = await walkRead("networks.get", { vars: { id: entry.id }, confine: { lane: "official" }, unavailable });
-		const normalized = officialNetworkFromDetail(detail.data);
-		if (normalized) networks.push(normalized);
+	const lane = overview.lane;
+	let networks = overview.data;
+	if (lane === "official") {
+		networks = [];
+		for (const entry of overview.data) {
+			const detail = await walkRead("networks.get", { vars: { id: entry.id }, confine: { lane: "official" }, unavailable });
+			const normalized = officialNetworkFromDetail(detail.data);
+			if (normalized) networks.push(normalized);
+		}
 	}
-	return networks;
+	await rememberNetworks(lane, networks);
+	return enrich ? enrichNetworks(networks, { lane }) : networks;
 }

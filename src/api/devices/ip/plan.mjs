@@ -67,7 +67,8 @@ export default async function plan(rules, options = {}) {
 	let rows = read.rows;
 	let occupantRows = rows;
 	if (rows === null) {
-		const deviceRows = await self.devices.list();
+		// A plan is built from the rows as the controller sent them: no enrichment (CLDMV/lib-unifi#31).
+		const deviceRows = await self.devices.list({ enrich: false });
 		// Cameras and recorders are clients, not adopted gear: the controller lists them in stat/sta.
 		const clientRows = legacy ? await readOrEmpty("clients.list") : [];
 		rows = mergeRows(deviceRows, clientRows);

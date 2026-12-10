@@ -17,36 +17,45 @@ import { self } from "@cldmv/slothlet/runtime";
 import { CapabilityError } from "../../lib/errors.mjs";
 import { noSurface, walkRead } from "../../lib/crud.mjs";
 import { legacyClientRecordFromUserRow, normalizeMac } from "../../lib/normalize/client.mjs";
+import { enrichClients, enrichEnabled } from "../../lib/enrich/index.mjs";
 
 /**
- * @fileoverview `clients.list({ active })` — the controller's clients,
- * normalized onto
- * `client { mac, ip, hostname, network, networkId, fixed, active }`.
+ * @fileoverview `clients.list({ active, enrich })` — the controller's clients, normalized onto
+ * `client { mac, ip, hostname, network, networkId, fixed, active, id }`, plus on the official lane
+ * `type` ("wired" | "wireless" | null), `access`, `uplinkDeviceId` and `connectedAt`, read from the Integration API's own fields.
  *
- * `network` is the network NAME (null when unknown), `networkId` the network
- * ID (null when unknown) — review S-D: one field carrying either meaning
+ * `network` is the network NAME (null when unknown), `networkId` the network ID (null when unknown): one field carrying either meaning
  * broke callers written against the other path.
  *
- * `active: true` (the default) reads the connected clients: `stat/sta` on the
- * legacy path, the Integration API's clients page on the official path.
- * `active: false` additionally answers the offline clients from the legacy
- * `rest/user` client records.
+ * `active: true` (the default) reads the connected clients: `stat/sta` on the legacy path, the Integration API's clients page on the
+ * official path. `active: false` additionally answers the offline clients from the legacy `rest/user` client records.
  *
- * When both API paths are available the official list is enriched from the
- * legacy records: the official clients page carries no fixed-IP flag and
- * names networks by id, so the merged client takes its `fixed` IP and its
- * network NAME from the `rest/user` record the controller keeps for the same
- * MAC (its `networkId` comes from the official row; a legacy-only client
- * carries the name and a null `networkId`).
+ * Enrichment (on unless `enrich: false` here or on createUnifi) then derives, without replacing any value the row has:
+ * - `mac` on the official lane, from each client's detail (the overview carries none): at most 4 detail reads at a time, cached per
+ *   instance until the next login or refresh. A failed read leaves that row's `mac` null and never fails the list.
+ * - `hostname` from the row's `name` when the row has no hostname.
+ * - `type` on legacy rows from `is_wired`, and `isWired` on both lanes; absent when the row does not say.
+ * - `networkId` and `network` for a row that names no network, by placing its address on the same lane's networks (most specific
+ *   subnet wins). The networks are read once and cached (any network write through this instance, a login or a refresh drops them).
  *
- * @param {{ active?: boolean }} [options]
+ * When both API paths are available the official list is also merged with the legacy records: the official clients page carries no
+ * fixed-IP flag, so the merged client takes its `fixed` IP and its network NAME from the `rest/user` record the controller keeps for
+ * the same MAC. That match is by MAC, so it needs the MAC enrichment reads: with `enrich: false` official rows have no MAC, the
+ * records cannot be matched to them, and `active: false` cannot tell an offline record from a connected client.
+ *
+ * With `enrich: false` only the raw-normalized fields come back and no extra request is sent.
+ *
+ * @param {{ active?: boolean, enrich?: boolean }} [options]
  * @returns {Promise<object[]>}
+ * @throws {ValidationError} VALIDATION_ENRICH_INVALID when `enrich` is not a boolean
  * @throws {CapabilityError} when neither path can serve the read, or when
  *   `active: false` is asked of an official-only deployment (the official API
  *   only carries connected clients)
  */
 export default async function list(options = {}) {
 	const active = options.active !== false;
+	// Checked before anything is sent: a bad `enrich` never costs a request.
+	const enrich = enrichEnabled(options);
 
 	const caps = await self.capabilities();
 	// The offline clients live only in the legacy records — fail before fetching when the legacy half cannot serve them.
@@ -64,7 +73,9 @@ export default async function list(options = {}) {
 		noSurface("clients", "no clients surface: neither the official Integration API nor the legacy controller API answered the probe");
 	// The connected clients, official row first and the legacy `stat/sta` row when it refuses; the walk says which one answered.
 	const read = await walkRead("clients.list", { unavailable });
-	const clients = [...read.data];
+	const clients = enrich ? await enrichClients(read.data, { lane: read.lane }) : [...read.data];
+	// The offline records are legacy-shaped rows: they take the legacy lane's derivations, whichever lane served the connected clients.
+	const withRecords = (rows) => (enrich ? enrichClients(rows, { lane: "legacy" }) : rows);
 	// The legacy-only reads below stay in the legacy lane: the records are `rest/user` rows.
 	const records = () => walkRead("clients.records", { confine: { lane: "legacy" }, unavailable });
 	if (read.lane === "official") {
@@ -88,15 +99,17 @@ export default async function list(options = {}) {
 				const record = client.mac ? byMac.get(client.mac) : null;
 				if (!record) continue;
 				if (record.use_fixedip === true && record.fixed_ip) client.fixed = record.fixed_ip;
-				// The official row already carries the networkId; the record adds the NAME.
+				// The record's own network name wins over the one enrichment placed from the address.
 				client.network = record.last_connection_network_name ?? client.network;
 			}
 			if (!active) {
 				const seen = new Set(clients.map((client) => client.mac));
+				const offline = [];
 				for (const row of recordRows) {
 					const record = legacyClientRecordFromUserRow(row);
-					if (record && !seen.has(record.mac)) clients.push(record);
+					if (record && !seen.has(record.mac)) offline.push(record);
 				}
+				clients.push(...(await withRecords(offline)));
 			}
 		}
 		return clients;
@@ -104,10 +117,12 @@ export default async function list(options = {}) {
 	if (!active) {
 		const recordRows = (await records()).data;
 		const seen = new Set(clients.map((client) => client.mac));
+		const offline = [];
 		for (const row of recordRows) {
 			const record = legacyClientRecordFromUserRow(row);
-			if (record && !seen.has(record.mac)) clients.push(record);
+			if (record && !seen.has(record.mac)) offline.push(record);
 		}
+		clients.push(...(await withRecords(offline)));
 	}
 	return clients;
 }

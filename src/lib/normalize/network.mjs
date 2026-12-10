@@ -17,7 +17,7 @@
  * @fileoverview Network normalizers for the two API paths. Both map onto the
  * one shape the plan's driver contract uses:
  *
- *   `network { id, name, vlan, cidr, gateway, dhcp { range, leaseSec }, dns { servers[], domain }, kind }`
+ *   `network { id, name, vlan, cidr, gateway, dhcp { range, mode, leaseSec }, dns { servers[], domain }, kind }`
  *
  * The legacy mapper reads `rest/networkconf` rows (fields as documented for
  * the legacy controller API and as read by unifi-cli's `network_config` call);
@@ -27,6 +27,9 @@
  * official path drops non-GATEWAY-managed networks only when they carry no
  * IPv4 configuration at all.
  */
+
+import { linkRaw } from "../enrich/raw.mjs";
+import { isIpv4 } from "./client.mjs";
 
 /**
  * Converts a dotted-decimal netmask to a CIDR prefix length.
@@ -60,6 +63,50 @@ export function netmaskToPrefix(mask) {
 export function networkOf(host, prefix) {
 	const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
 	return { network: (host & mask) >>> 0, mask };
+}
+
+/** An IPv4 address as an unsigned 32-bit number, or null when it is not an IPv4 address. */
+export function ipToNumber(ip) {
+	if (!isIpv4(ip)) return null;
+	return ip
+		.trim()
+		.split(".")
+		.map(Number)
+		.reduce((total, octet) => total * 256 + octet, 0);
+}
+
+/**
+ * Reads `a.b.c.d/n`. Every octet is checked (0-255) and the prefix must be 0-32; anything else matches nothing.
+ * @param {unknown} cidr
+ * @returns {{ network: number, mask: number, prefix: number }|null}
+ */
+export function parseCidr(cidr) {
+	if (typeof cidr !== "string") return null;
+	const match = /^([\d.]+)\/(\d{1,2})$/.exec(cidr.trim());
+	if (!match) return null;
+	const base = ipToNumber(match[1]);
+	const prefix = Number(match[2]);
+	if (base === null || prefix > 32) return null;
+	return { ...networkOf(base, prefix), prefix };
+}
+
+/**
+ * Places an address on a network: the most specific subnet that holds it (a /24 beats a /16 beats a /0). On equal prefixes the first
+ * network in the given order wins, so a caller that sorts its networks decides the tie.
+ * @param {{ id: string|null, name: string|null, vlan: number|null, cidr: string|null, parsed?: object }[]} networks
+ * @param {string|null} ip
+ * @returns {{ id: string|null, name: string|null, vlan: number|null }|null}
+ */
+export function networkByAddress(networks, ip) {
+	const address = ip === null ? null : ipToNumber(ip);
+	if (address === null) return null;
+	let best = null;
+	for (const network of networks) {
+		const parsed = network.parsed;
+		if (!parsed || (address & parsed.mask) >>> 0 !== parsed.network) continue;
+		if (best === null || parsed.prefix > best.parsed.prefix) best = network;
+	}
+	return best ? { id: best.id, name: best.name, vlan: best.vlan } : null;
 }
 
 /**
@@ -128,22 +175,25 @@ export function legacyNetworkFromRow(row) {
 		: [];
 	const dhcpEnabled = row.dhcpd_enabled === true && typeof row.dhcpd_start === "string" && typeof row.dhcpd_stop === "string";
 
-	return {
-		id: row._id ?? null,
-		name: row.name ?? null,
-		vlan: typeof row.vlan === "number" && row.vlan_enabled !== false ? row.vlan : null,
-		cidr,
-		gateway: subnet ? subnet.gateway : (row.ipaddr ?? null),
-		dhcp: {
-			range: dhcpEnabled ? [row.dhcpd_start, row.dhcpd_stop] : null,
-			leaseSec: typeof row.dhcpd_leasetime === "number" ? row.dhcpd_leasetime : null
+	return linkRaw(
+		{
+			id: row._id ?? null,
+			name: row.name ?? null,
+			vlan: typeof row.vlan === "number" && row.vlan_enabled !== false ? row.vlan : null,
+			cidr,
+			gateway: subnet ? subnet.gateway : (row.ipaddr ?? null),
+			dhcp: {
+				range: dhcpEnabled ? [row.dhcpd_start, row.dhcpd_stop] : null,
+				leaseSec: typeof row.dhcpd_leasetime === "number" ? row.dhcpd_leasetime : null
+			},
+			dns: {
+				servers,
+				domain: typeof row.domain_name === "string" ? row.domain_name : ""
+			},
+			kind: row.purpose ?? null
 		},
-		dns: {
-			servers,
-			domain: typeof row.domain_name === "string" ? row.domain_name : ""
-		},
-		kind: row.purpose ?? null
-	};
+		row
+	);
 }
 
 /**
@@ -172,6 +222,7 @@ export function officialNetworkFromDetail(detail) {
 		gateway: v4?.hostIpAddress ?? null,
 		dhcp: {
 			range: null,
+			mode: typeof dhcp?.mode === "string" ? dhcp.mode : null,
 			leaseSec: Number.isFinite(dhcp?.leaseTimeSeconds) ? dhcp.leaseTimeSeconds : null
 		},
 		dns: {

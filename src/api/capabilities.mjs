@@ -18,6 +18,7 @@ import { runProbe } from "../lib/probe.mjs";
 import { buildOperations } from "../lib/operations.mjs";
 import { epochToken } from "../lib/session.mjs";
 import { laneOf } from "../lib/crud.mjs";
+import { enrichReport } from "../lib/enrich/index.mjs";
 
 /**
  * @fileoverview The capability probe as a leaf: which of the two API paths
@@ -35,7 +36,8 @@ import { laneOf } from "../lib/crud.mjs";
  *   //   updateAvailable: boolean | null, site: <official site uuid> | null,
  *   //   endpointVersion: "unifi_os_v2" | "unifi_os_v1" | "legacy" | null, // DEPRECATED, see below
  *   //   controller: { surface, network: { version, from }, os: { version, from }, model, ... },
- *   //   operations: { "<operation>": { status, row, reason, after, planned, attempts, skipped, error, at }, ... }
+ *   //   operations: { "<operation>": { status, row, reason, after, planned, attempts, skipped, error, at }, ... },
+ *   //   enrich: { enabled, leaves: { "<leaf>": ["<derived field>", ...] }, sources: { "networks@official", "networks@legacy", "clientMacs@official" } }
  *   // }
  *
  * `endpointVersion` is deprecated: it is kept, computed exactly as before, for callers that read it, but nothing in the library selects
@@ -50,8 +52,14 @@ import { laneOf } from "../lib/crud.mjs";
  * `skipped` lists the rows that were not tried and why ("not-ready", "lane-unavailable", "lane-confined", "derived", "pinned");
  * `planned` is the row the next call would try first and the order it would walk the rest, computed without sending anything.
  *
+ * `enrich` says whether enrichment (the derived fields on `clients.list`, `networks.list`, `devices.list` and `topology.build`) is on for the
+ * instance, which fields each leaf derives, and how enrichment's own extra reads went: `sources["networks@<lane>"]` is `{ status: "untried" |
+ * "read" | "cached" | "failed", at, count, error }` and `sources["clientMacs@official"]` is `{ cached, lastRead: { requested, failed, at } | null,
+ * lastError }`. An error is `{ code, status }`; no id, MAC, host or body is reported. The reads themselves also appear under the walked
+ * operations they went through (`networks.list`, `networks.get`, `clients.get`). `capabilities()` itself never enriches and never reads for it.
+ *
  * @param {{ refresh?: boolean }} [options]
- * @returns {Promise<object>} the capability report (see lib/probe.mjs for the rules), with a live `operations` block
+ * @returns {Promise<object>} the capability report (see lib/probe.mjs for the rules), with a live `operations` block and the `enrich` block
  */
 export async function capabilities(options = {}) {
 	const report = await runProbe(options);
@@ -77,5 +85,5 @@ export async function capabilities(options = {}) {
 		confine: (op) => confined[op] ?? null
 	});
 	// A copy all the way down: what a caller does to the report never reaches the cached probe the routing reads.
-	return structuredClone({ ...report, operations });
+	return structuredClone({ ...report, operations, enrich: enrichReport() });
 }

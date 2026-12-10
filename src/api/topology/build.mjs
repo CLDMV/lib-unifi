@@ -18,6 +18,7 @@ import { CapabilityError, findTlsPinError } from "../../lib/errors.mjs";
 import { legacyRead, officialGate, officialGet, officialRead, requireLegacy } from "../../lib/crud.mjs";
 import { legacyNetworkFromRow, officialNetworkFromDetail } from "../../lib/normalize/network.mjs";
 import { buildTopology, readTopologyOptions } from "../../lib/topology/build.mjs";
+import { enrichEnabled, fillClientMacs } from "../../lib/enrich/index.mjs";
 
 /**
  * @fileoverview `topology.build(options)` — the site's physical network as a plain data tree, a port of the topology build in
@@ -48,15 +49,22 @@ import { buildTopology, readTopologyOptions } from "../../lib/topology/build.mjs
  * (a 404 for a device removed since the list, a 5xx, a 429, a timeout, a transport error) keeps the overview row, and that device is an orphan with
  * `orphan: "detail-unavailable"` (a gateway stays a root and carries `detail: "unavailable"` instead), counted in `summary.detailFailures` and listed as `deviceDetail` in `unavailable`.
  *
- * @param {{ lane?: "legacy"|"official", rows?: { devices?: object[], clients?: object[], networks?: object[] } }} [options]
+ * Enrichment (on unless `enrich: false` here or on createUnifi) fills the MAC the official clients overview lacks: for each official client row the
+ * build read itself, the client's detail is read (at most 4 at a time, shared with `clients.list`'s per-instance cache) and a copy of the row
+ * gets its `macAddress`. A detail that fails leaves the row without one, so that client is listed in `unattachedClients` as before. Rows you
+ * pass in `options.rows` are input and are never read for. With `isWired` or `networkId` on a client row (lib-unifi's own enriched client
+ * fields, which `clients.list()` answers), the build reads them as it reads the controller's `is_wired`.
+ *
+ * @param {{ lane?: "legacy"|"official", enrich?: boolean, rows?: { devices?: object[], clients?: object[], networks?: object[] } }} [options]
  *   `rows` builds from rows you already hold instead of reading them (a member left out is still read); the networks are
  *   `{ id, name, vlan, cidr }` as `networks.list()` answers them.
  * @returns {Promise<object>} the tree: `{ version, sources, roots, orphans, loops, unattachedClients, networks, unavailable, summary }`
- * @throws {ValidationError} VALIDATION_TOPOLOGY_OPTIONS
+ * @throws {ValidationError} VALIDATION_TOPOLOGY_OPTIONS, VALIDATION_ENRICH_INVALID
  * @throws {CapabilityError} when no devices surface answers
  */
 export default async function build(options = {}) {
 	const read = readTopologyOptions(options);
+	const enrich = enrichEnabled({ enrich: read.enrich });
 	const sources = { devices: "injected", clients: "injected", networks: "injected" };
 	let { devices, clients, networks } = read.rows;
 
@@ -78,6 +86,8 @@ export default async function build(options = {}) {
 	if (clients === undefined) {
 		try {
 			clients = lane === "legacy" ? await legacyRead("clients.list") : await officialRead("clients.list", { idOf: (client) => client?.id });
+			// The official overview rows carry no MAC: each client's detail does (CLDMV/lib-unifi#42). A failed read leaves the row as it was.
+			if (enrich && lane === "official") clients = await fillClientMacs(clients);
 			sources.clients = lane;
 		} catch (err) {
 			// A controller that has no client list (404) or no clients surface leaves the devices still worth building.

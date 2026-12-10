@@ -15,19 +15,25 @@
 
 /**
  * @fileoverview Client normalizers for the two API paths, onto
- *   `client { mac, ip, hostname, network, networkId, fixed, active }`.
+ *   `client { mac, ip, hostname, network, networkId, fixed, active, id }`, plus `type`, `access`, `uplinkDeviceId` and `connectedAt` on
+ *   the official lane.
+ *
+ * A normalizer reads only its lane's own fields, of the same meaning (CLDMV/lib-unifi#31). What is computed from a different field, from
+ * another lane's vocabulary or from another read is enrichment (`src/lib/enrich/`), which runs in the read leaves: the official overview
+ * rows carry no MAC, hostname or network, so those are null here.
  *
  * `network` is the network NAME (or null when the serving path names networks
  * by id); `networkId` is the network ID (or null when the serving path only
  * names networks) — review S-D: one field carrying either meaning broke
  * callers written against the other path. The legacy rows name networks; the
- * official clients page carries `networkId` and the name arrives through the
- * legacy-record enrichment in `clients.list()` when both paths serve.
+ * official clients page names none, so enrichment places the client on a network by its address.
  *
  * The legacy connected-client rows come from `stat/sta`; the legacy client
  * config records (fixed IPs, offline clients) come from `rest/user`. The
  * official rows come from the Integration API's connected-clients page.
  */
+
+import { linkRaw } from "../enrich/raw.mjs";
 
 const MAC_PATTERN = /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i;
 
@@ -73,16 +79,19 @@ export function legacyClientFromStaRow(row) {
 	if (!row || typeof row !== "object") return null;
 	const mac = normalizeMac(row.mac);
 	if (!mac) return null;
-	return {
-		mac,
-		ip: row.ip ?? null,
-		hostname: row.hostname ?? row.name ?? null,
-		network: row.network ?? row.last_connection_network_name ?? null,
-		networkId: row.network_id ?? null,
-		fixed: row.use_fixedip === true && row.fixed_ip ? row.fixed_ip : false,
-		active: true,
-		id: row._id ?? null
-	};
+	return linkRaw(
+		{
+			mac,
+			ip: row.ip ?? null,
+			hostname: row.hostname ?? row.name ?? null,
+			network: row.network ?? row.last_connection_network_name ?? null,
+			networkId: row.network_id ?? null,
+			fixed: row.use_fixedip === true && row.fixed_ip ? row.fixed_ip : false,
+			active: true,
+			id: row._id ?? null
+		},
+		row
+	);
 }
 
 /**
@@ -94,37 +103,49 @@ export function legacyClientRecordFromUserRow(row) {
 	if (!row || typeof row !== "object") return null;
 	const mac = normalizeMac(row.mac);
 	if (!mac) return null;
-	return {
-		mac,
-		ip: row.fixed_ip ?? row.last_ip ?? null,
-		hostname: row.name ?? row.hostname ?? null,
-		network: row.last_connection_network_name ?? null,
-		networkId: row.network_id ?? null,
-		fixed: row.use_fixedip === true && row.fixed_ip ? row.fixed_ip : false,
-		active: false,
-		id: row._id ?? null
-	};
+	return linkRaw(
+		{
+			mac,
+			ip: row.fixed_ip ?? row.last_ip ?? null,
+			hostname: row.name ?? row.hostname ?? null,
+			network: row.last_connection_network_name ?? null,
+			networkId: row.network_id ?? null,
+			fixed: row.use_fixedip === true && row.fixed_ip ? row.fixed_ip : false,
+			active: false,
+			id: row._id ?? null
+		},
+		row
+	);
 }
 
 /**
- * Normalizes one official connected-client row.
+ * Normalizes one official connected-client row, reading the Integration API's own fields: `id`, `type` (`WIRED` / `WIRELESS`),
+ * `ipAddress`, `connectedAt`, `access` and `uplinkDeviceId`, plus `macAddress` where the row carries it (the client detail does; the
+ * overview rows do not). The rows have no hostname and no network, so `hostname`, `network` and `networkId` are null here (enrichment
+ * derives them), and `active` is true (the collection only lists connected clients).
  * @param {object} row
  * @returns {object|null}
  */
 export function officialClientFromRow(row) {
 	if (!row || typeof row !== "object") return null;
-	return {
-		mac: normalizeMac(row.macAddress),
-		ip: row.ipAddress ?? null,
-		hostname: row.hostname ?? row.name ?? null,
-		// The official page names networks by id — the NAME arrives through the
-		// legacy-record enrichment in clients.list() when both paths serve.
-		network: null,
-		networkId: row.networkId ?? null,
-		fixed: false,
-		active: true,
-		id: row.id ?? null
-	};
+	const type = typeof row.type === "string" ? row.type.trim().toLowerCase() : "";
+	return linkRaw(
+		{
+			mac: normalizeMac(row.macAddress),
+			ip: row.ipAddress ?? null,
+			hostname: null,
+			network: null,
+			networkId: null,
+			fixed: false,
+			active: true,
+			id: row.id ?? null,
+			type: type === "wired" || type === "wireless" ? type : null,
+			access: row.access && typeof row.access === "object" ? row.access : null,
+			uplinkDeviceId: typeof row.uplinkDeviceId === "string" && row.uplinkDeviceId !== "" ? row.uplinkDeviceId : null,
+			connectedAt: typeof row.connectedAt === "string" ? row.connectedAt : null
+		},
+		row
+	);
 }
 
 /**

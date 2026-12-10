@@ -42,15 +42,16 @@
  */
 
 import { ValidationError } from "../errors.mjs";
-import { isIpv4, normalizeMac } from "../normalize/client.mjs";
-import { networkOf } from "../normalize/network.mjs";
+import { normalizeMac } from "../normalize/client.mjs";
+import { networkByAddress, parseCidr } from "../normalize/network.mjs";
+import { readOnline } from "../enrich/rules.mjs";
 import { classifyDevice } from "../devices/classify.mjs";
 import { mergeRows } from "../devices/ip-plan.mjs";
 import { readDevice } from "../devices/row.mjs";
 
 export const TOPOLOGY_VERSION = 1;
 const KIND_RANK = ["gateway", "switch", "ap", "nvr", "camera", "other", "unknown"];
-const OPTION_KEYS = new Set(["rows", "lane"]);
+const OPTION_KEYS = new Set(["rows", "lane", "enrich"]);
 const ROW_KEYS = new Set(["devices", "clients", "networks"]);
 
 const badOptions = (message) => new ValidationError("VALIDATION_TOPOLOGY_OPTIONS", `topology.build options: ${message}`);
@@ -58,14 +59,16 @@ const badOptions = (message) => new ValidationError("VALIDATION_TOPOLOGY_OPTIONS
 /**
  * Checks the options.
  * @param {unknown} options
- * @returns {{ rows: { devices?: object[], clients?: object[], networks?: object[] }, lane: "legacy"|"official"|null }}
- * @throws {ValidationError} VALIDATION_TOPOLOGY_OPTIONS
+ * @returns {{ rows: { devices?: object[], clients?: object[], networks?: object[] }, lane: "legacy"|"official"|null, enrich: boolean|undefined }}
+ * @throws {ValidationError} VALIDATION_TOPOLOGY_OPTIONS, or VALIDATION_ENRICH_INVALID for an `enrich` that is not a boolean
  */
 export function readTopologyOptions(options) {
 	const given = options ?? {};
 	if (typeof given !== "object" || Array.isArray(given)) throw badOptions("must be an object");
 	for (const key of Object.keys(given)) if (!OPTION_KEYS.has(key)) throw badOptions(`${key} is not a known option`);
-	const { rows = {}, lane = null } = given;
+	const { rows = {}, lane = null, enrich } = given;
+	if (enrich !== undefined && typeof enrich !== "boolean")
+		throw new ValidationError("VALIDATION_ENRICH_INVALID", "enrich must be true or false");
 	if (lane !== null && lane !== "legacy" && lane !== "official") throw badOptions('lane must be "legacy" or "official"');
 	if (!rows || typeof rows !== "object" || Array.isArray(rows)) throw badOptions("rows must be an object");
 	for (const key of Object.keys(rows)) {
@@ -75,7 +78,7 @@ export function readTopologyOptions(options) {
 			throw badOptions(`rows.${key} must be an array of objects`);
 		}
 	}
-	return { rows: { ...rows }, lane };
+	return { rows: { ...rows }, lane, enrich };
 }
 
 /** Code-unit string order (not locale order), so the result never depends on the host's locale. */
@@ -89,31 +92,6 @@ function text(value) {
 
 const isPort = (value) => Number.isInteger(value) && value >= 0;
 
-/** An IPv4 address as a number, or null. */
-function ipToNumber(ip) {
-	if (!isIpv4(ip)) return null;
-	return ip
-		.trim()
-		.split(".")
-		.map(Number)
-		.reduce((total, octet) => total * 256 + octet, 0);
-}
-
-/**
- * Reads `a.b.c.d/n`. Every octet is checked (0-255) and the prefix must be 0-32; anything else matches nothing.
- * @param {unknown} cidr
- * @returns {{ network: number, mask: number, prefix: number }|null}
- */
-function parseCidr(cidr) {
-	if (typeof cidr !== "string") return null;
-	const match = /^([\d.]+)\/(\d{1,2})$/.exec(cidr.trim());
-	if (!match) return null;
-	const base = ipToNumber(match[1]);
-	const prefix = Number(match[2]);
-	if (base === null || prefix > 32) return null;
-	return { ...networkOf(base, prefix), prefix };
-}
-
 /** Network rows as `{ id, name, vlan, cidr }`, ordered by name then id. */
 function readNetworks(rows) {
 	return rows
@@ -124,24 +102,6 @@ function readNetworks(rows) {
 			cidr: text(row.cidr)
 		}))
 		.sort((a, b) => compareNullable(a.name, b.name) || compareNullable(a.id, b.id));
-}
-
-/**
- * Places an address on a network: the most specific subnet that holds it (a /24 beats a /16 beats a /0).
- * @param {{ id: string|null, name: string|null, vlan: number|null, cidr: string|null, parsed?: object }[]} networks
- * @param {string|null} ip
- * @returns {{ id: string|null, name: string|null, vlan: number|null }|null}
- */
-function networkByAddress(networks, ip) {
-	const address = ip === null ? null : ipToNumber(ip);
-	if (address === null) return null;
-	let best = null;
-	for (const network of networks) {
-		const parsed = network.parsed;
-		if (!parsed || (address & parsed.mask) >>> 0 !== parsed.network) continue;
-		if (best === null || parsed.prefix > best.parsed.prefix) best = network;
-	}
-	return best ? { id: best.id, name: best.name, vlan: best.vlan } : null;
 }
 
 /** A client's network: its own `network_id` first, then its address. */
@@ -200,7 +160,9 @@ function deviceParent(row) {
 
 /**
  * Where a client row says it is attached: wired -> `sw_mac` + `sw_port`, wireless -> `ap_mac` + `essid` (legacy), or the
- * official `uplinkDeviceId` (UNVERIFIED: read when present). The type is the field used, else `is_wired` / `isWired` / `type`.
+ * official `uplinkDeviceId` (a field of the Integration API's client rows). The type is the field used, else `is_wired`, `isWired` or `type`:
+ * `isWired` and `networkId` are lib-unifi's own enriched client fields (what `clients.list()` answers, and so what a caller passing its
+ * output as `rows.clients` hands in), not Integration API fields; the API's own `type` (`WIRED` / `WIRELESS`) is read after them.
  * @param {object} row
  * @returns {{ ref: { mac?: string, id?: string }|null, type: "wired"|"wireless"|"unknown", port: number|null, ssid: string|null, source: string }}
  */
@@ -243,13 +205,6 @@ function readPorts(row) {
 		}
 	}
 	return ports;
-}
-
-/** Whether the device is up: legacy `state` 1, official `ONLINE`; null when the row does not say. */
-function readOnline(row) {
-	if (typeof row.state === "number") return row.state === 1;
-	if (typeof row.state === "string") return row.state.toUpperCase() === "ONLINE";
-	return null;
 }
 
 const ensurePort = (node, idx) => {

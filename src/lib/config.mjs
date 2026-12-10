@@ -170,12 +170,13 @@ function assertBaseUrlGiven(value) {
  *   tls?: { spkiPins?: string[] },
  *   timeoutMs?: number,
  *   loginTimeoutMs?: number,
+ *   enrich?: boolean,
  * }} raw
  * @returns {{
  *   settings: {
  *     baseUrl: string, origin: string, fetch: typeof fetch|null, site: string,
  *     tls: { spkiPins: number|null, pinned: boolean }, officialBase: string,
- *     timeoutMs: number, loginTimeoutMs: number, userAgent: string,
+ *     timeoutMs: number, loginTimeoutMs: number, enrich: boolean, userAgent: string,
  *   },
  *   spkiPins: Buffer[]|null
  * }} `settings.baseUrl` is the parsed ORIGIN (review S-1); no credential value and no pin value on it;
@@ -183,7 +184,7 @@ function assertBaseUrlGiven(value) {
  *   `settings.tls.spkiPins` is only the COUNT of distinct pins; `spkiPins` holds the parsed 32-byte
  *   digests for the factory to build the pinned fetch from, and never goes on a context
  * @throws {ConfigError} CONFIG_BASE_URL_REQUIRED, CONFIG_TLS_INVALID, CONFIG_TLS_PINS_INVALID, CONFIG_TLS_PIN_INVALID,
- *   CONFIG_FETCH_REQUIRED, CONFIG_TLS_PINS_WITH_FETCH, the base URL codes of `normalizeBaseUrl`, CONFIG_OFFICIAL_BASE_INVALID, CONFIG_TIMEOUT_INVALID
+ *   CONFIG_FETCH_REQUIRED, CONFIG_TLS_PINS_WITH_FETCH, the base URL codes of `normalizeBaseUrl`, CONFIG_OFFICIAL_BASE_INVALID, CONFIG_TIMEOUT_INVALID, CONFIG_ENRICH_INVALID
  */
 export function resolveConfig(raw = {}) {
 	assertBaseUrlGiven(raw?.baseUrl);
@@ -208,6 +209,10 @@ export function resolveConfig(raw = {}) {
 	const parsed = normalizeBaseUrl(raw.baseUrl);
 	const origin = parsed.origin;
 	const officialBase = normalizeOfficialBase(raw.officialBase);
+	const enrich = raw.enrich;
+	if (enrich !== undefined && typeof enrich !== "boolean") {
+		throw new ConfigError("CONFIG_ENRICH_INVALID", "`enrich` must be true or false");
+	}
 
 	return {
 		settings: {
@@ -226,6 +231,8 @@ export function resolveConfig(raw = {}) {
 			officialBase,
 			timeoutMs: normalizeTimeout("timeoutMs", raw.timeoutMs, 10000),
 			loginTimeoutMs: normalizeTimeout("loginTimeoutMs", raw.loginTimeoutMs, 8000),
+			// Derived fields on the read leaves (CLDMV/lib-unifi#31); on unless turned off.
+			enrich: enrich !== false,
 			userAgent: "@cldmv/lib-unifi"
 		},
 		spkiPins
