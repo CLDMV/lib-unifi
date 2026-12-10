@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T21:28:19-08:00 (1796880499)
+ *	@Last modified time: 2026-12-09T21:48:15-08:00 (1796881695)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,14 +30,14 @@ const DIGEST_BYTES = 32;
 export const MAX_SPKI_PINS = 32;
 /** Standard base64 for 32 bytes: 43 characters, the one `=` of padding optional. */
 const BASE64_DIGEST = /^[A-Za-z0-9+/]{43}=?$/;
-/** 32 bytes of hex, optionally colon-separated (`openssl dgst` prints the colon form). */
-const HEX_DIGEST = /^(?:[0-9A-Fa-f]{2}:?){31}[0-9A-Fa-f]{2}$/;
+/** 32 bytes of hex, with a colon between every pair or none (`openssl dgst` prints the colon form). */
+const HEX_DIGEST = /^(?:[0-9A-Fa-f]{64}|[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){31})$/;
 /** The `sha256/` prefix (any case); curl's `sha256//` carries one more slash. */
 const PREFIX = /^sha256\//i;
 
 /**
  * Parses one SPKI pin. Accepts `sha256/<base64>` (the prefix is case-insensitive), `sha256//<base64>` (curl's
- * `--pinnedpubkey`), a bare base64 digest (the HPKP header value) and 64 hex digits (colons allowed). Whitespace
+ * `--pinnedpubkey`), a bare base64 digest (the HPKP header value) and 64 hex digits (a colon between every pair, or none). Whitespace
  * around the value is trimmed. base64url, a wrong length and anything else is refused.
  *
  * @param {unknown} text
