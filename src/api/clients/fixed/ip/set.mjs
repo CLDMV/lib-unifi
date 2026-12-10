@@ -34,8 +34,10 @@ import { isIpv4, normalizeMac } from "../../../../lib/normalize/client.mjs";
  * - `"without-network-id"`: `{ fixed_ip, use_fixedip: true }`, the original payload, sent when the
  *   record has no `network_id`.
  *
- * When the controller rejects the `"with-network-id"` write (an error status, or a 2xx `meta.rc`
- * error, both an ApiError), the write is retried ONCE with the old payload; the result's
+ * When the controller clearly refuses the `"with-network-id"` body (an HTTP 400, or a 2xx `meta.rc`
+ * error envelope, both an ApiError), the write is retried ONCE with the old payload; any other first
+ * answer (401, 403, 404, 405, a 5xx) is surfaced as it is with no second request, because the first
+ * write may have landed (404 and 405 name the route or the record, the same for both payloads). The result's
  * `payloadForm` says which form the controller accepted, and `rejected` (present only after a
  * fallback) carries the first attempt's rejection as `{ form, code, status, controllerCode, message }`,
  * so the fallback is never silent. When both
@@ -61,7 +63,8 @@ import { isIpv4, normalizeMac } from "../../../../lib/normalize/client.mjs";
  * @throws {CapabilityError} when the legacy path is unavailable
  * @throws {ValidationError} on a bad MAC or IP
  * @throws {ApiError} 404-shaped when no client with that MAC is known; the controller's rejection
- *   when the record has no `network_id` (one attempt only)
+ *   when the record has no `network_id` (one attempt only), or when the first write was answered
+ *   with anything but a clear refusal of the body (never retried)
  * @throws {FixedIpWriteError} when the controller rejected both payload forms
  * @throws {TransportError} when a request failed in transit (never retried)
  */
