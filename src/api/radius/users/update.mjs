@@ -25,8 +25,7 @@ import { ValidationError } from "../../../lib/errors.mjs";
  * array is unwrapped there).
  * Legacy-only.
  *
- * The three collections are rows of the shared walk: the controller's surface and version pick the one tried first, and a clear refusal (404,
- * 405 or 400) moves on to the next. A 5xx or a timeout does not: it stops with `writeState: "unknown"` and nothing is retried. The answer
+ * The three collections are rows of the shared walk: the controller's surface and version pick the one tried first, and a clear refusal (404, 405, 400 or an error envelope) moves on to the next. A 5xx or a timeout does not: it stops with `writeState: "unknown"` and nothing is retried. The answer
  * carries `row` (`{ id, reason }`) and `attempts`.
  *
  * @param {string} id the row id (`list()` rows carry it)

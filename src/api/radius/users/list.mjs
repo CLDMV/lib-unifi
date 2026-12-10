@@ -23,8 +23,7 @@ import { listUsers } from "../../../lib/radius/ops.mjs";
  * controller). Legacy-only — the official Integration
  * API carries profiles, not user accounts.
  *
- * The three collections are rows of the shared walk: the controller's surface and version pick the one tried first, and a clear refusal (404,
- * 405 or 400) moves on to the next. The row that answered is in `capabilities().operations["radius.users.list"]`.
+ * The three collections are rows of the shared walk: the controller's surface and version pick the one tried first, and a clear refusal (404, 405, 400 or an error envelope) moves on to the next. The row that answered is in `capabilities().operations["radius.users.list"]`.
  *
  * @returns {Promise<object[]>} the rows as the legacy controller answers them
  * @throws {CapabilityError} when the legacy path is unavailable

@@ -30,8 +30,7 @@ import { createUsers } from "../../../lib/radius/ops.mjs";
  * made, so a dry-run answer carries it — it is payload data, not a library
  * credential.
  *
- * The three collections are rows of the shared walk: the controller's surface and version pick the one tried first, and a clear refusal (404,
- * 405 or 400) moves on to the next. A 5xx or a timeout does not: it stops with `writeState: "unknown"` and nothing is retried. The answer
+ * The three collections are rows of the shared walk: the controller's surface and version pick the one tried first, and a 404 or 405 moves on to the next (a 400 or an error envelope is the controller's own answer: it surfaces as the error, `writeState: "not-applied"`, and nothing is sent to another collection). A 5xx or a timeout does not: it stops with `writeState: "unknown"` and nothing is retried. The answer
  * carries `row` (`{ id, reason }`) and `attempts`.
  * A batch walks on its first request only: once one request answers the rest go to that same collection, and a later failure is a
  * `BatchError` (with `writeState`), never a switch of collection.
