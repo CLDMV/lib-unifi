@@ -574,8 +574,27 @@ export function walkLegacyRows(op, options = {}) {
 		paged: false,
 		raw: true,
 		pin: options.pin ?? null,
-		unavailable: (report) => legacyOnly(collectionOf(op), report)
+		unavailable: (report) => legacyUnavailable(collectionOf(op), report)
 	});
+}
+
+/**
+ * The refusal of a legacy read the walk found no lane for. With no legacy session it is `legacyOnly`; with a session (the login worked) it
+ * names the probe's verdict instead of blaming the credentials.
+ * @param {string} collection e.g. "clients"
+ * @param {object} report the probed report
+ * @returns {CapabilityError}
+ */
+function legacyUnavailable(collection, report) {
+	if (report?.endpointVersion === null || report?.endpointVersion === undefined) return legacyOnly(collection, report);
+	return new CapabilityError(
+		"CAPABILITY_UNAVAILABLE",
+		`the probe found the ${collection} collection unusable on this controller, so it was not read`,
+		{
+			capability: collection,
+			hint: "if the controller changed since the probe ran, call capabilities({ refresh: true }) to probe again"
+		}
+	);
 }
 
 /**

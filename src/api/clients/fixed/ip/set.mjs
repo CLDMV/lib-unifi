@@ -65,7 +65,8 @@ import { isIpv4, normalizeMac } from "../../../../lib/normalize/client.mjs";
  *   `{ dryRun: true, capability, request, mac, ip, id, payloadForm }`; `payloadForm` is
  *   `"with-network-id"` or `"without-network-id"` (the form that succeeded; on a dry run, the form
  *   it would send first)
- * @throws {CapabilityError} when the legacy path is unavailable
+ * @throws {CapabilityError} when the legacy path is unavailable, or when the probe found the clients collection unusable (a `"none"` verdict: the
+ *   `stat/sta` read is refused; `capabilities({ refresh: true })` probes again)
  * @throws {ValidationError} on a bad MAC or IP
  * @throws {ApiError} 404-shaped when no client with that MAC is known; the controller's rejection
  *   when the record has no `network_id` (one attempt only), or when the first write was answered

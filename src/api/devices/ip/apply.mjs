@@ -75,7 +75,8 @@ import { describeError, readApplyOptions, reservationIndex, validatePlan } from 
  *   (`payloadForm` and `rejected` as `clients.fixed.ip.set` returned them, `error` as plain data: name, code, message, status, controllerCode, attempts);
  *   `ok` is true only when every `set` entry applied; `readError` is present when a reservation read failed after writing had begun
  * @throws {ValidationError} VALIDATION_PLAN_INVALID, VALIDATION_PLAN_CONFLICTS or VALIDATION_PLAN_OPTIONS
- * @throws {CapabilityError} CAPABILITY_UNAVAILABLE when the legacy path is unavailable
+ * @throws {CapabilityError} CAPABILITY_UNAVAILABLE when the legacy path is unavailable, or when the probe found the clients collection unusable (a `"none"`
+ *   verdict: the `stat/sta` read is refused; `capabilities({ refresh: true })` probes again)
  */
 export default async function apply(plan, options = {}) {
 	const { dryRun, batchSize, continueOnError, via, write: writeKind } = readApplyOptions(options);

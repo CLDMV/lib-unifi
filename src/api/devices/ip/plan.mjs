@@ -22,7 +22,7 @@ import { buildPlan, mergeRows, readPlanOptions } from "../../../lib/devices/ip-p
  * @fileoverview `devices.ip.plan(rules, options)` — the read side of the fixed-IP
  * batch (a port of unifi-cli's auto-ip, without its output or its writes). On the legacy lane it reads the
  * devices (`devices.list()`) AND the client rows (`stat/sta`, where cameras, recorders and other clients are
- * listed; unifi-cli reserved those rows), merges them by MAC (the device row wins), classifies each
+ * listed; unifi-cli reserved those rows; when that read is refused or answers 404 it plans from the devices alone), merges them by MAC (the device row wins), classifies each
  * (`devices.classify`), works out the address its name gives it (`devices.ip.target`, under the caller's naming
  * rules: site specific, so input) and diffs that against the fixed IP the controller holds for its MAC (the
  * `rest/user` records). It writes nothing; hand the result to `devices.ip.apply`.
@@ -55,7 +55,9 @@ import { buildPlan, mergeRows, readPlanOptions } from "../../../lib/devices/ip-p
  *   `rows` plans from rows you already hold instead of reading the devices and clients (reservations are still read, and the live addresses taken are those of `rows`);
  *   `offsets` and `timeoutMs` go to `devices.ip.target`; `kinds` keeps only those `devices.classify` kinds (the others still occupy their addresses);
  *   `skipNamePrefixes` skips a device whose name starts with one of them, case-insensitive. No default for any of them.
- * @returns {Promise<{ version: 1, fixedKnown: boolean, entries: object[], conflicts: object[], summary: { set: number, unchanged: number, skip: number, total: number } }>}
+ * `clientsKnown: false` is present when the client rows could not be read (a `stat/sta` that answers 404, or a clients collection the probe found
+ * unusable): the plan was made from the devices alone, so a camera or other client holding a target address is not seen.
+ * @returns {Promise<{ version: 1, fixedKnown: boolean, clientsKnown?: false, entries: object[], conflicts: object[], summary: { set: number, unchanged: number, skip: number, total: number } }>}
  * @throws {ValidationError} VALIDATION_RULES_INVALID or VALIDATION_PLAN_OPTIONS, or the target step's option errors
  * @throws {CapabilityError} when no devices surface answers
  */
@@ -66,29 +68,34 @@ export default async function plan(rules, options = {}) {
 	const legacy = caps.fixedIp === "legacy";
 	let rows = read.rows;
 	let occupantRows = rows;
+	let clientsKnown = true;
 	if (rows === null) {
 		// A plan is built from the rows as the controller sent them: no enrichment (CLDMV/lib-unifi#31).
 		const deviceRows = await self.devices.list({ enrich: false });
 		// Cameras and recorders are clients, not adopted gear: the controller lists them in stat/sta.
-		const clientRows = legacy ? await readOrEmpty("clients.list") : [];
+		const clients = legacy ? await readOrEmpty("clients.list") : { rows: [], known: true };
+		clientsKnown = clients.known;
+		const clientRows = clients.rows ?? [];
 		rows = mergeRows(deviceRows, clientRows);
 		// A MAC on both lists plans from the device row, but both rows' live addresses are taken.
 		occupantRows = [...deviceRows, ...clientRows];
 	}
 	// Without a rest/user collection (older controller builds) nothing can be said about reservations.
-	const records = legacy ? await readOrEmpty("clients.records", true) : null;
-	return buildPlan({ rows, occupantRows, records, compiled, options: read });
+	const records = legacy ? (await readOrEmpty("clients.records", true)).rows : null;
+	return buildPlan({ rows, occupantRows, records, clientsKnown, compiled, options: read });
 }
 
 /**
- * Reads a legacy list, answering `[]` (or null, with `unknown`) when the controller has no such collection: a 404, or a read the walk
- * refuses because the probe found the collection unusable (a `"none"` clients verdict). A plan then goes on from what it has.
+ * Reads a legacy list. When the controller has no such collection (a 404), or the walk refuses the read because the probe found the
+ * collection unusable (a `"none"` clients verdict), the rows are `[]` (null with `unknown`) and `known` is false; any other failure
+ * surfaces as it came. A body that is not an array counts as no rows.
  */
 async function readOrEmpty(leaf, unknown = false) {
 	try {
-		return (await walkLegacyRows(leaf)).data;
+		const { data } = await walkLegacyRows(leaf);
+		return { rows: Array.isArray(data) ? data : unknown ? null : [], known: Array.isArray(data) };
 	} catch (err) {
 		if (err?.status !== 404 && err?.code !== "CAPABILITY_UNAVAILABLE") throw err;
-		return unknown ? null : [];
+		return { rows: unknown ? null : [], known: false };
 	}
 }

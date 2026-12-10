@@ -168,11 +168,11 @@ function findCycles(edges) {
 
 /**
  * Computes the plan from rows and (when the controller can say) the client records that hold the reservations.
- * @param {{ rows: object[], occupantRows?: object[], records: object[]|null, compiled: object, options: ReturnType<typeof readPlanOptions> }} input
+ * @param {{ rows: object[], occupantRows?: object[], records: object[]|null, clientsKnown?: boolean, compiled: object, options: ReturnType<typeof readPlanOptions> }} input
  *   `records` null means the controller cannot say what is reserved; `occupantRows` are the source rows (device and client rows, before the merge) whose live addresses occupy addresses
  * @returns {object} the plan
  */
-export function buildPlan({ rows, occupantRows = rows, records, compiled, options }) {
+export function buildPlan({ rows, occupantRows = rows, records, clientsKnown = true, compiled, options }) {
 	const fixedKnown = records !== null;
 	const { current: reserved, held } = reservationIndex(records ?? []);
 	const seen = new Set();
@@ -285,6 +285,7 @@ export function buildPlan({ rows, occupantRows = rows, records, compiled, option
 	return {
 		version: PLAN_VERSION,
 		fixedKnown,
+		...(clientsKnown ? {} : { clientsKnown: false }),
 		entries,
 		conflicts,
 		summary: { set: count("set"), unchanged: count("unchanged"), skip: count("skip"), total: entries.length }
