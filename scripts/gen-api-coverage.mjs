@@ -140,5 +140,5 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
 	const current = readFileSync(DOC, "utf8");
 	const next = renderApiCoverage(current);
 	if (next !== current) writeFileSync(DOC, next);
-	console.log(next === current ? "docs/api-coverage.md is up to date" : "docs/api-coverage.md written");
+	process.stdout.write(`${next === current ? "docs/api-coverage.md is up to date" : "docs/api-coverage.md written"}\n`);
 }

@@ -69,7 +69,7 @@ describe("the generator", () => {
 		const changed = ROWS.map((row) => (row.id === "wlans.list@official:wifi-broadcasts" ? { ...row, path: "wifi/other-path" } : row));
 		const out = renderApiCoverage(doc, changed);
 		expect(out).not.toBe(doc);
-		expect(out).toContain("`wifi/other-path`");
+		expect(out).toContain("`GET wifi/other-path`");
 	});
 
 	test("leaves the text outside the markers alone", () => {
