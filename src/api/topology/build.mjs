@@ -39,7 +39,7 @@ import { enrichEnabled, fillClientMacs } from "../../lib/enrich/index.mjs";
  * No Protect read is made (the Protect actions stay deferred). The official clients page carries no model, so on that lane a
  * camera is a plain client.
  *
- * Lanes: by default the legacy rows are read when the legacy session is usable (they carry the uplink port, the link type and
+ * Lanes: by default the legacy rows are read when the probe's legacy login worked (`capabilities().legacyLogin`; they carry the uplink port, the link type and
  * each client's switch port and AP), else the Integration API's (the device detail's `uplink.deviceId` and `interfaces.ports`; no
  * remote port, no link type, and client attachment only through `uplinkDeviceId`, which is UNVERIFIED). `options.lane` picks one.
  * `unavailable` and `sources` in the result say what each lane could not give. The networks are read from the same lane as the clients
@@ -75,7 +75,7 @@ export default async function build(options = {}) {
 		if (lane === "legacy") await requireLegacy("topology");
 		else await officialGate("topology");
 	}
-	if (reading && lane === null) lane = (await self.capabilities()).endpointVersion !== null ? "legacy" : "official";
+	if (reading && lane === null) lane = (await self.capabilities()).legacyLogin === true ? "legacy" : "official";
 
 	let detailFailed = [];
 	if (devices === undefined) {

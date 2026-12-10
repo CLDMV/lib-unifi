@@ -298,6 +298,9 @@ export async function runProbe(options = {}) {
 		// DEPRECATED: kept for callers that read it, computed exactly as before. Nothing selects a route from it; read `controller`.
 		// Removed in the next major.
 		endpointVersion: null,
+		// Whether the legacy login worked (the probe's legacy half ran and was not refused). Additive: the lane `topology.build` picks by
+		// default when it is not given one. True exactly when `endpointVersion` is set, but it is its own field so nothing reads the deprecated one.
+		legacyLogin: false,
 		// What the controller is: surface, Network and OS version, model, each with its source. Selection reads this, never
 		// `endpointVersion`.
 		controller: null,
@@ -359,6 +362,7 @@ export async function runProbe(options = {}) {
 		if (probed && !probed.authError) {
 			Object.assign(controllerInputs, probed.controllerInputs);
 			result.endpointVersion = probed.endpointVersion;
+			result.legacyLogin = true;
 			if (result.networks === "none" && probed.legacy.networks) result.networks = "legacy";
 			if (result.clients === "none" && probed.legacy.clients) result.clients = "legacy";
 			if (result.fixedIp === "none" && probed.legacy.fixedIp) result.fixedIp = "legacy";

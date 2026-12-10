@@ -34,6 +34,7 @@ import { enrichReport } from "../lib/enrich/index.mjs";
  *   //   dns: { records: "official" | "legacy" | "none", forward: "official" | "legacy" | "none", family: "static-dns:v2" | "static-dns:rest" | null }, // family: the legacy static-DNS collection that answered the probe
  *   //   version: "10.2.105" | null, applicationVersion: string | null,
  *   //   updateAvailable: boolean | null, site: <official site uuid> | null,
+ *   //   legacyLogin: boolean, // whether the legacy login worked; the lane topology.build reads by default
  *   //   endpointVersion: "unifi_os_v2" | "unifi_os_v1" | "legacy" | null, // DEPRECATED, see below
  *   //   controller: { surface, network: { version, from }, os: { version, from }, model, ... },
  *   //   operations: { "<operation>": { status, row, reason, after, planned, attempts, skipped, error, at }, ... },
