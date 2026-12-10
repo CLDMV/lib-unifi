@@ -14,7 +14,7 @@
  */
 
 import { self } from "@cldmv/slothlet/runtime";
-import { CapabilityError, ValidationError, findTlsPinError } from "../../../lib/errors.mjs";
+import { CapabilityError, TransportError, ValidationError, findTlsPinError } from "../../../lib/errors.mjs";
 import { resolveWritableLane } from "../../../lib/ip-lane.mjs";
 import { writeDeviceConfig } from "../../../lib/device-config.mjs";
 import { canonicalIpv4, normalizeMac } from "../../../lib/normalize/client.mjs";
@@ -225,8 +225,14 @@ export default async function apply(plan, options = {}) {
 			continue;
 		}
 		let records;
+		let reservations;
 		try {
 			records = await readRecords();
+			// After a write, a 2xx answer that is not a list is a failed read, reported as such. Before any write it still reaches
+			// `reservationIndex` and throws as it always has, so nothing is written on a bad body.
+			if (written && !Array.isArray(records))
+				throw new TransportError("TRANSPORT_BODY_UNPARSEABLE", "the records re-read answered with something that is not a list");
+			reservations = reservationIndex(records);
 		} catch (error) {
 			// Nothing was written yet: fail the call. Otherwise report what was and was not done.
 			if (!written) throw error;
@@ -234,7 +240,6 @@ export default async function apply(plan, options = {}) {
 			for (const entry of level) settle(entry, { status: "not-attempted", reason: "records-read-failed" });
 			continue;
 		}
-		const reservations = reservationIndex(records);
 		const runnable = [];
 		for (const entry of level) {
 			if (entry.after.some((mac) => results.get(mac)?.status !== "applied"))
