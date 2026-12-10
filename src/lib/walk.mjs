@@ -79,7 +79,7 @@ const skippedEntry = (row, why) => ({ row: row.id, why, ...(why === "not-ready" 
  *   each time the token is compared or written, so an answer that arrives after a (re-)login is cached under the token of the session that
  *   answered it, not the one the walk started under
  * @param {(row: object, context: { form: string|null, index: number }) => Promise<unknown>} [options.send] required unless `dryRun`
- * @param {(row: object, context: { siteKey: string }) => Promise<unknown>} [options.derive] computes a derived row; without it derived rows are skipped
+ * @param {(row: object, context: { siteKey: string }) => Promise<unknown>} [options.derive] computes a derived row; without it derived rows are skipped (a dry run keeps them, so the plan lists what the real call computes)
  * @param {{ official?: boolean, legacy?: boolean }} [options.lanes] lanes usable on this instance
  * @param {{ lane?: string, family?: string }|null} [options.confine] stay in a lane, and (legacy rows only) a family
  * @param {string|null} [options.pin] walk this row only (a plan-based apply pinned to the family its plan was read from)
@@ -219,7 +219,8 @@ async function runWalk(op, options = {}) {
 		for (const r of out) skipped.push(skippedEntry(r, "lane-confined"));
 		remaining = remaining.filter((r) => !out.includes(r));
 	}
-	if (typeof derive !== "function") {
+	// A dry run (the report's plan) has no `derive`, and must still show a derived row the real call computes.
+	if (!dryRun && typeof derive !== "function") {
 		for (const r of remaining.filter((x) => x.derived)) skipped.push(skippedEntry(r, "derived"));
 		remaining = remaining.filter((r) => !r.derived);
 	}

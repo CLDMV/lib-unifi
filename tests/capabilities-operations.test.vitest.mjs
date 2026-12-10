@@ -157,11 +157,12 @@ describe("operations over hand-written rows", () => {
 		]);
 	});
 
-	test("a derived row is reported skipped as derived when the walk has no way to compute it", async () => {
+	test("a derived row is in the plan (the real call computes it), and the first row is still the direct one", async () => {
 		const DERIVED = mk("y.get@legacy:from-list", { family: "y", derived: true, path: null });
 		const REAL = mk("y.get@legacy:direct", { family: "y" });
 		const out = await buildOperations(REPORT, { table: [REAL, DERIVED], log: memoryLog(), migrated: MIGRATED_HERE });
-		expect(out["y.get"].skipped).toContainEqual({ row: DERIVED.id, why: "derived" });
+		expect(out["y.get"].skipped).not.toContainEqual(expect.objectContaining({ row: DERIVED.id }));
+		expect(out["y.get"].planned.order).toEqual([REAL.id, DERIVED.id]);
 		expect(out["y.get"].planned.first).toBe(REAL.id);
 	});
 
@@ -331,7 +332,9 @@ describe("capabilities().operations on a composed instance", () => {
 			why: "not-ready",
 			blockedBy: "lib-unifi#38"
 		});
-		expect(operations["admins.get"].skipped).toContainEqual({ row: "admins.get@legacy:from-list", why: "derived" });
+		// The derived row is computed by the real call, so the plan lists it (it is not skipped).
+		expect(operations["admins.get"].skipped).not.toContainEqual(expect.objectContaining({ row: "admins.get@legacy:from-list" }));
+		expect(operations["admins.get"].planned.order).toContain("admins.get@legacy:from-list");
 		await unifi.slothlet.shutdown();
 	});
 
