@@ -15,14 +15,15 @@
 
 /**
  * @fileoverview The session epoch: a counter that changes whenever a cached route choice could be stale. The legacy closure bumps its
- * own on every login (the first, a 401 re-login) and on `clearAll`; `session.mjs` holds the instance-level one, bumped on a refresh
- * or restart, and combines the two into the token the row cache is keyed to.
+ * own on every login (the first, a 401 re-login) and on `clearAll`, as a count of sessions; the row cache is not keyed to it.
+ * `session.mjs` holds the instance-level one, bumped when the probe sees a different controller, and builds the token the row cache is
+ * keyed to from it.
  */
 
 import { beforeEach, describe, expect, test } from "vitest";
 import { createUnifi } from "@cldmv/lib-unifi";
 import { transportsFor } from "../src/lib/registry.mjs";
-import { bumpEpoch, epochToken, getEpoch } from "../src/lib/session.mjs";
+import { adoptController, bumpEpoch, epochToken, getEpoch } from "../src/lib/session.mjs";
 import { legacyRoutes, mockFetch, CONTROLLER, LEGACY_ROOT } from "./helpers/routes.mjs";
 
 const LEGACY_CREDS = { legacy: { username: "digby", password: "doc-password" } };
@@ -44,17 +45,21 @@ describe("session.mjs epoch", () => {
 		expect(getEpoch()).toBe(start + 1);
 	});
 
-	test("the token changes when either half changes", () => {
-		const before = epochToken(3);
-		expect(epochToken(3)).toBe(before);
-		expect(epochToken(4)).not.toBe(before);
+	test("the token changes when the epoch bumps, not otherwise", () => {
+		const before = epochToken();
+		expect(epochToken()).toBe(before);
 		bumpEpoch();
-		expect(epochToken(3)).not.toBe(before);
+		expect(epochToken()).not.toBe(before);
 	});
 
-	test("a missing legacy epoch (official-only instance) is a stable token", () => {
-		expect(epochToken(null)).toBe(epochToken(undefined));
-		expect(epochToken(null)).not.toBe(epochToken(0));
+	test("the token also follows the controller the probe saw", () => {
+		const report = (version) => ({ official: true, controller: { surface: "unifi-os", network: { version }, os: { version: null } } });
+		adoptController(report("10.0.1"));
+		const before = epochToken();
+		expect(adoptController(report("10.0.1"))).toBe(false);
+		expect(epochToken()).toBe(before);
+		expect(adoptController(report("10.0.2"))).toBe(true);
+		expect(epochToken()).not.toBe(before);
 	});
 });
 

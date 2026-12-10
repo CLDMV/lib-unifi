@@ -321,18 +321,16 @@ describe("the per-instance row cache", () => {
 		expect(rowCache.get("default", "x.list", "e2").rowId).toBe(OFF.id);
 	});
 
-	test("a refresh or re-login (the epoch token changes) invalidates, through the real token", async () => {
-		const before = epochToken(1);
+	test("a different controller (the connection token changes) invalidates; a re-login does not", async () => {
+		const before = epochToken();
 		await walk("x.list", baseOptions(fakeSend({ [OFF.id]: refused(OFF), [LEG_A.id]: { data: [1] } }), { epoch: before }));
-		expect(await walk("x.list", baseOptions(fakeSend({ [LEG_A.id]: { data: [1] } }), { epoch: epochToken(1) }))).toMatchObject({
+		// The token carries nothing of a login, so the same token after a re-login still trusts the row.
+		expect(await walk("x.list", baseOptions(fakeSend({ [LEG_A.id]: { data: [1] } }), { epoch: epochToken() }))).toMatchObject({
 			row: { reason: "cached" }
 		});
-		const afterLogin = epochToken(2);
-		const out = await walk("x.list", baseOptions(fakeSend({ [OFF.id]: { data: [1] } }), { epoch: afterLogin }));
-		expect(out.row.reason).toBe("newest");
 		bumpEpoch();
-		const out2 = await walk("x.list", baseOptions(fakeSend({ [OFF.id]: { data: [1] } }), { epoch: epochToken(2) }));
-		expect(out2.row.reason).toBe("newest");
+		const out = await walk("x.list", baseOptions(fakeSend({ [OFF.id]: { data: [1] } }), { epoch: epochToken() }));
+		expect(out.row.reason).toBe("newest");
 	});
 
 	test("a cached row that is no longer a candidate is ignored (confined, not ready) and the walk proceeds", async () => {

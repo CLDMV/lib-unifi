@@ -294,12 +294,12 @@ describe("the row cache belongs to the instance", () => {
 		await b.unifi.slothlet.shutdown();
 	});
 
-	test("a refresh starts a new epoch: the cached row is no longer trusted", async () => {
+	test("a refresh that sees the same controller keeps the cached row", async () => {
 		const { unifi } = await brokenInstance();
 		await unifi.devices.list();
 		expect((await unifi.capabilities()).operations["devices.list"].planned.reason).toBe("cached");
 		const refreshed = await unifi.capabilities({ refresh: true });
-		expect(refreshed.operations["devices.list"].planned.reason).not.toBe("cached");
+		expect(refreshed.operations["devices.list"].planned.reason).toBe("cached");
 		await unifi.slothlet.shutdown();
 	});
 
@@ -314,7 +314,7 @@ describe("the row cache belongs to the instance", () => {
 		await unifi.slothlet.shutdown();
 	});
 
-	test("a re-login after a 401 drops what was cached under the old session and caches the answer under the new one", async () => {
+	test("a re-login after a 401 keeps what was cached, and the answer after it is cached too", async () => {
 		const arm = { on: false, used: false };
 		const fetch = mockFetch([
 			{
@@ -340,9 +340,9 @@ describe("the row cache belongs to the instance", () => {
 		await unifi.devices.list();
 		expect(logins()).toBe(loginsBefore + 1);
 		const after = (await unifi.capabilities()).operations;
-		// What the first session cached is gone: the clients operation, untouched since, is no longer trusted ...
-		expect(after["clients.list"].planned.reason).not.toBe("cached");
-		// ... and the answer that arrived after the login is cached under the session that gave it.
+		// A re-login is the same connection: the clients operation, untouched since, is still trusted ...
+		expect(after["clients.list"].planned.reason).toBe("cached");
+		// ... and so is the answer that arrived after the login.
 		expect(after["devices.list"].planned.reason).toBe("cached");
 		await unifi.slothlet.shutdown();
 	});
