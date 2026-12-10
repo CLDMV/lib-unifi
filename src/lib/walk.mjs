@@ -283,7 +283,8 @@ async function runWalk(op, options = {}) {
 				const match = walkRows.find((r) => r.lane === "legacy" && r.family === sibling.family);
 				if (!match) continue;
 				walkRows = [match, ...walkRows.filter((r) => r !== match)];
-				firstReason = "family-affinity";
+				// A pinned walk keeps saying so: the pin, not a sibling row, is why it starts there.
+				if (!pin) firstReason = "family-affinity";
 				break;
 			}
 		}
