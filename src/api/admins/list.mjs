@@ -21,10 +21,12 @@ import { legacyOnly, requireLegacy, walkRead } from "../../lib/crud.mjs";
  * `list_all_admins`), `cmd/sitemgr` with `get-admins` (a POST that reads, Art-of-WiFi `list_admins`) and `api/s/{site}/rest/admin` (a
  * standalone controller). Legacy-only: the official Integration API exposes no admin management.
  *
- * The read is admin-only, so a complete list holds at least the caller: an empty list, or one that can't be read, means "this row gave
- * nothing" and the walk goes on. When every row failed or came back empty the call is `CAPABILITY_UNAVAILABLE` with the attempts, never
- * `[]`. A refusal (404, 405, 400 or an error envelope) moves on; a 401, 403, 5xx or a timeout stops the walk and is thrown as it came.
- * The row that answered is in `capabilities().operations["admins.list"]`.
+ * Which accounts come back depends on the row that answers: `stat/admin` lists every site's admins (the controller's, not this site's), where
+ * the other rows list this site's. The read is admin-only, so a complete list holds at least the caller: an empty list, or a body that is
+ * not a list, means "this row gave nothing" and the walk goes on. When every row failed or came back empty the call is
+ * `CAPABILITY_UNAVAILABLE` with the attempts, never `[]`. A refusal (404, 405, 400 or an error envelope) moves on; a 401, 403, 5xx, a
+ * timeout, or a permission or session code in the answer stops the walk and is thrown as it came. The row that answered is in
+ * `capabilities().operations["admins.list"]`.
  *
  * @returns {Promise<object[]>} the rows as the controller answers them
  * @throws {CapabilityError} when the legacy path is unavailable, or every row failed or answered empty
