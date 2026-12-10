@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T13:56:47-08:00 (1796853407)
+ *	@Last modified time: 2026-12-09T20:28:26-08:00 (1796876906)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -107,7 +107,7 @@ export { identifyController } from "./lib/identify.mjs";
  * @returns {Promise<object>} the composed slothlet api — the library's leaves:
  *   `capabilities()`, `networks.list()/.update()`, `clients.list()/
  *   clients.fixed.ip.set()`, `dns.records.list()`, `dns.forward.list()/.set()`.
- * @throws {ConfigError} on a missing baseUrl or a non-function fetch, or CONFIG_TIMEOUT_INVALID for a non-integer or above-2147483647 `timeoutMs` / `loginTimeoutMs`
+ * @throws {ConfigError} (before `credentials` is resolved: a getter is never called for a refused config) on a missing baseUrl or a non-function fetch, or CONFIG_TIMEOUT_INVALID for a non-integer or above-2147483647 `timeoutMs` / `loginTimeoutMs`
  *
  * @example
  * import { createUnifi } from "@cldmv/lib-unifi";
@@ -121,9 +121,23 @@ export { identifyController } from "./lib/identify.mjs";
  * await unifi.clients.fixed.ip.set("00:00:5e:00:53:01", "192.0.2.10", { dryRun: true });
  */
 export async function createUnifi(config = {}) {
+	// The config is validated FIRST: `normalizeConfig` reads nothing from the
+	// credentials, and a refused config must not call the caller's credential
+	// getter (a secret-store read, say) for nothing (CLDMV/lib-unifi#22).
+	let settings;
+	try {
+		settings = normalizeConfig(config);
+	} catch (err) {
+		// A native promise passed as `credentials` already exists and cannot be "not called":
+		// when it rejects, nobody awaits it any more, so mark it handled (the ConfigError is the error).
+		// Any other thenable is left alone: touching it could run caller code or replace the ConfigError.
+		const pending = config?.credentials;
+		if (pending instanceof Promise) Promise.prototype.then.call(pending, undefined, () => {});
+		throw err;
+	}
 	// `credentials` may also arrive as a getter (sync or async) or a promise —
 	// resolved once here, at compose time, so the instance holds plain values.
-	let { credentials } = config ?? {};
+	let credentials = config?.credentials;
 	if (typeof credentials === "function") credentials = await credentials();
 	if (credentials && typeof credentials.then === "function") credentials = await credentials;
 	// The settings object carries non-secret config only; the credentials go
@@ -134,7 +148,6 @@ export async function createUnifi(config = {}) {
 	// context.get(), JSON.stringify, util.inspect — reaches a credential value
 	// or anything that can send one (asserted by
 	// tests/credentials.test.vitest.mjs and tests/exfil.test.vitest.mjs).
-	const settings = normalizeConfig(config);
 	const sealed = normalizeCredentials({ ...config, credentials });
 	const legacyAuth = createLegacyAuth({
 		fetch: settings.fetch,
