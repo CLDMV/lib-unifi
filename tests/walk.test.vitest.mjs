@@ -409,21 +409,21 @@ describe("the per-instance row cache", () => {
 		expect(out.row).toEqual({ id: OFF.id, reason: "newest" });
 	});
 
-	test("a write op uses family affinity even without an id in its path", async () => {
+	test("a write op with no id in its path takes no family affinity", async () => {
 		const radius = sibling("r.get@legacy:b");
 		rowCache.set("default", "r.get", entryFor(radius));
 		const write = (r) => ({ ...r, kind: "create", method: "POST" });
 		const send = fakeSend({ [LEG_B.id]: { data: [1] } });
 		const out = await walk("x.list", baseOptions(send, { table: [...TABLE.map(write), radius] }));
-		expect(out.row).toEqual({ id: LEG_B.id, reason: "family-affinity" });
+		expect(out.row).toEqual({ id: "x.list@official:new", reason: "newest" });
 	});
 
-	test("a confined op uses family affinity", async () => {
+	test("a confined op with no id in its path takes no family affinity", async () => {
 		const radius = sibling("r.get@legacy:b");
 		rowCache.set("default", "r.get", entryFor(radius));
 		const send = fakeSend({ [LEG_B.id]: { data: [1] } });
 		const out = await walk("x.list", baseOptions(send, { table: [...TABLE, radius], confine: { lane: "legacy" } }));
-		expect(out.row).toEqual({ id: LEG_B.id, reason: "family-affinity" });
+		expect(out.row).toEqual({ id: LEG_A.id, reason: "newest" });
 	});
 
 	test("affinity follows the newest matching sibling entry by time", async () => {
