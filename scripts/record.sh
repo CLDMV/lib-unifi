@@ -29,4 +29,4 @@ if [ "$#" -eq 0 ]; then
 	set -- --site default
 fi
 
-exec env -u BASE_URL -u UNIFI_USERNAME -u PASSWORD -u API_KEY -u SITE -u OUT_DIR node "--env-file=$env_file" tests/recorder.mjs "$@"
+exec env -u BASE_URL -u UNIFI_USERNAME -u PASSWORD -u API_KEY -u UNIFI_SPKI_PIN -u SITE -u OUT_DIR node "--env-file=$env_file" tests/recorder.mjs "$@"

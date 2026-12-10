@@ -46,9 +46,14 @@
  */
 
 import { mkdirSync, writeFileSync } from "node:fs";
+import https from "node:https";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createScrubber, scrub } from "./helpers/scrub.mjs";
+import { findTlsPinError } from "../src/lib/errors.mjs";
+import { createHttpsFetch } from "../src/lib/tls/https-fetch.mjs";
+import { createPinnedFetch } from "../src/lib/tls/pinned-fetch.mjs";
+import { readSpkiPin } from "../src/lib/tls/read-pin.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -163,6 +168,8 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 				else raw = JSON.parse(text);
 			}
 		} catch (err) {
+			// A key that does not match the pin ends the run: it is not one more failed read.
+			if (findTlsPinError(err)) throw err;
 			// Only the error's class, never its message: a message can carry the URL or a controller answer.
 			entry.reason = err instanceof SyntaxError ? "not json" : `error ${err?.name ?? "Error"}`;
 		}
@@ -301,14 +308,70 @@ function arg(name, envName) {
 	return process.env[envName];
 }
 
+/** The pins in `UNIFI_SPKI_PIN`: one, or a comma-separated list, in any spelling the library accepts. */
+function pinsOf(env) {
+	return String(env?.UNIFI_SPKI_PIN ?? "")
+		.split(",")
+		.map((pin) => pin.trim())
+		.filter(Boolean);
+}
+
+/** A fetch that also carries the `close()` that ends its connections. */
+function closable(send, close) {
+	const wrapped = (input, init) => send(input, init);
+	wrapped.close = close;
+	return wrapped;
+}
+
 /**
- * The one place the CLI's fetch comes from. Today it is the global fetch; anything that has to change how the recorder
- * connects (a pinned or otherwise configured fetch) swaps in here and nowhere else.
- * @param {Record<string, string|undefined>} [_] the environment the CLI was started with (unused until a fetch needs it)
- * @returns {typeof fetch}
+ * The one place the CLI's fetch comes from.
+ *
+ * - `UNIFI_SPKI_PIN` set: the library's pinned fetch. It connects only to a key one of the pins names, and checks it before
+ *   one byte of a request is written.
+ * - `insecure`: a recorder-local `https.Agent` with `rejectUnauthorized: false` behind the same fetch adapter. Nothing
+ *   process-wide changes: the global agent and the global fetch keep checking certificates.
+ * - Neither: the global fetch (the CLI never gets here without a pin or the insecure flag).
+ *
+ * The result may carry a `close()` that ends its connections.
+ * @param {Record<string, string|undefined>} [env] the environment the CLI was started with
+ * @param {{ insecure?: boolean }} [options] `insecure` comes from the command line only, never from the environment
+ * @returns {typeof fetch & { close?: () => void }}
+ * @throws {ConfigError} CONFIG_TLS_PINS_INVALID, CONFIG_TLS_PIN_INVALID: a pin the library cannot parse
  */
-export function createFetch(_ = process.env) {
-	return globalThis.fetch;
+export function createFetch(env = process.env, { insecure = false } = {}) {
+	if (insecure) {
+		const agent = new https.Agent({ rejectUnauthorized: false, minVersion: "TLSv1.2", maxCachedSessions: 0 });
+		const { fetch: insecureFetch } = createHttpsFetch(agent);
+		return closable(insecureFetch, () => agent.destroy());
+	}
+	const spkiPins = pinsOf(env);
+	if (spkiPins.length === 0) return globalThis.fetch;
+	const pinned = createPinnedFetch({ spkiPins });
+	return closable(pinned.fetch, pinned.close);
+}
+
+/**
+ * The no-pin run: reads the key the console presents (a handshake only, no HTTP request, no credential) and prints what the
+ * maintainer needs to pin it.
+ * @param {string} baseUrl
+ * @returns {Promise<number>} the exit code: 2 once the key is printed, 1 when it could not be read
+ */
+async function printObservedPin(baseUrl) {
+	let found;
+	try {
+		found = await readSpkiPin({ baseUrl });
+	} catch (err) {
+		// The code only: a message names the host.
+		console.error(`could not read the console's TLS key (${err?.code ?? "error"}); nothing was sent`);
+		return 1;
+	}
+	console.log("No UNIFI_SPKI_PIN is set, so nothing was sent. The console presents this key:");
+	console.log(`  pin:         ${found.pin}`);
+	console.log(`  fingerprint: ${found.fingerprint256}`);
+	console.log("To pin it, add this line to the recorder env file and run again:");
+	console.log(`UNIFI_SPKI_PIN=${found.pin}`);
+	console.log("First compare the fingerprint with the certificate the console itself shows, out of band, not over this connection.");
+	return 2;
 }
 
 /** The CLI entry: only runs when invoked directly (never on import). */
@@ -320,23 +383,56 @@ async function main() {
 	const username = process.env.UNIFI_USERNAME ?? null;
 	const password = process.env.PASSWORD ?? null;
 	const apiKey = process.env.API_KEY ?? null;
-	if (!baseUrl || !username || !password) {
-		console.error("usage: BASE_URL=<url> UNIFI_USERNAME=<u> PASSWORD=<p> [API_KEY=<k>] node tests/recorder.mjs [--site <s>]");
+	// The command line only: no environment variable can switch the check off.
+	const insecure = process.argv.slice(2).includes("--insecure-skip-pin");
+	const usage = () => {
+		console.error(
+			"usage: BASE_URL=<url> UNIFI_USERNAME=<u> PASSWORD=<p> [API_KEY=<k>] [UNIFI_SPKI_PIN=<pin>] node tests/recorder.mjs [--site <s>]"
+		);
 		console.error("or put those lines in the recorder env file and run `npm run record`");
 		process.exit(1);
+	};
+	if (!baseUrl) usage();
+	if (insecure) {
+		console.error(
+			"WARNING: --insecure-skip-pin: the console's TLS certificate is NOT checked. Anyone on the path can read the login and the answers. Pin the key with UNIFI_SPKI_PIN instead."
+		);
+		if (pinsOf(process.env).length > 0) console.error("WARNING: UNIFI_SPKI_PIN is set and is ignored in this run.");
+	} else if (pinsOf(process.env).length === 0) {
+		// Before the credentials are even looked at: the answer is the key to pin, and no request goes out.
+		process.exit(await printObservedPin(baseUrl));
 	}
+	if (!username || !password) usage();
+	let send;
+	try {
+		send = createFetch(process.env, { insecure });
+	} catch (err) {
+		console.error(`UNIFI_SPKI_PIN is not a valid pin list (${err?.code ?? "error"})`);
+		process.exit(1);
+	}
+	let exitCode = 0;
 	try {
 		await record({
-			fetch: createFetch(process.env),
+			fetch: send,
 			baseUrl,
 			site: arg("site", "SITE") || "default",
 			credentials: { username, password, apiKey },
 			outDir: arg("out-dir", "OUT_DIR") || join(root, "tmp", "fixtures-recorded")
 		});
 	} catch (err) {
-		console.error(err?.message ?? String(err));
-		process.exit(1);
+		const pinError = findTlsPinError(err);
+		if (pinError) {
+			// One line, the key that was presented and never the host: the key is public, the host is not.
+			console.error(`TLS pin mismatch: the console presented ${pinError.observedPin ?? "no certificate"}`);
+			exitCode = 3;
+		} else {
+			console.error(err?.message ?? String(err));
+			exitCode = 1;
+		}
+	} finally {
+		send.close?.();
 	}
+	process.exit(exitCode);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
