@@ -62,6 +62,31 @@ describe("parseSpkiPin accepts four spellings of one 32-byte digest", () => {
 		expect(parsed.equals(DIGEST)).toBe(true);
 	});
 
+	// A digest whose base64 starts with "/" (first byte 0xfc to 0xff) next to the "sha256/" prefix looks like curl's "sha256//": about one key in
+	// sixty-four. The leading "/" belongs to the digest unless the rest, with it, is not a digest.
+	describe("a digest whose base64 starts with a slash", () => {
+		const slashy = Buffer.concat([Buffer.from([0xff]), DIGEST.subarray(1)]);
+		const slashB64 = slashy.toString("base64");
+
+		test("the base64 really starts with a slash", () => {
+			expect(slashB64[0]).toBe("/");
+		});
+
+		test.each([
+			["sha256/<base64>", `sha256/${slashB64}`],
+			["sha256//<base64> (curl)", `sha256//${slashB64}`],
+			["bare base64", slashB64],
+			["unpadded base64 behind sha256/", `sha256/${slashB64.slice(0, 43)}`],
+			["unpadded base64 behind sha256//", `sha256//${slashB64.slice(0, 43)}`]
+		])("%s parses to the same digest", (_label, text) => {
+			expect(parseSpkiPin(text)?.equals(slashy)).toBe(true);
+		});
+
+		test("formatSpkiPin and parseSpkiPin round-trip it", () => {
+			expect(parseSpkiPin(formatSpkiPin(slashy))?.equals(slashy)).toBe(true);
+		});
+	});
+
 	test("formatSpkiPin always prints sha256/<base64>, 44 characters of base64", () => {
 		const text = formatSpkiPin(DIGEST);
 		expect(text).toBe(`sha256/${B64}`);
