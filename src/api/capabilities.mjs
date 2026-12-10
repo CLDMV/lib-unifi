@@ -44,7 +44,7 @@ import { laneOf } from "../lib/crud.mjs";
  *
  * `operations` has one entry per operation the library walks (the route table's rows tried newest first, a refusal moving to the next
  * row). Each entry says what the last call did: `status` is "answered", "unavailable" (every row refused, or none could be tried),
- * "error" (a terminal error stopped the walk), "untried" or "not-migrated" (the operation does not go through the walk yet); `row` is the row id that answered and `reason` why it was tried when it
+ * "error" (a terminal error stopped the walk), "untried" or "not-migrated" (the probe's own `info` read, the one operation that stays off the walk); `row` is the row id that answered and `reason` why it was tried when it
  * was ("cached", "family-affinity", "range-match", "newest", "fallback", "pinned"); `after` lists the rows that did not answer before it;
  * `attempts` is the last 20 requests sent (row, method, path template, status, controller code, timing; `attemptCount` is the total), never a host, a body or an id;
  * `skipped` lists the rows that were not tried and why ("not-ready", "lane-unavailable", "lane-confined", "derived", "pinned");
