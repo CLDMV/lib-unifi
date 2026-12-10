@@ -18,7 +18,7 @@ import { createUnifi } from "@cldmv/lib-unifi";
 import { legacyRoutes, mockFetch, CONTROLLER } from "./helpers/routes.mjs";
 
 const LEGACY_CREDS = { legacy: { username: "digby", password: "doc-password" } };
-const STANDALONE = { sysinfo: null, sites: false };
+const STANDALONE = { login: "legacy", sysinfo: null, sites: false };
 const ROWS = [
 	{ name: "device-auth-1", x_password: "doc-radius-pass-1", vlan: 20 },
 	{ name: "device-auth-2", x_password: "doc-radius-pass-2", vlan: 30 },

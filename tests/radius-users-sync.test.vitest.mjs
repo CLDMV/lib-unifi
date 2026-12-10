@@ -27,7 +27,7 @@ const LEGACY_CREDS = { legacy: { username: "digby", password: "doc-password" } }
 const LANES = {
 	v2: { options: {}, create: /\/radius\/users\/batch_add$/, update: /\/radius\/users\/batch_update$/ },
 	v1: { options: { sysinfo: "sysinfo-7.3" }, create: /\/rest\/radiususer$/, update: /\/rest\/radiususer\/[^/]+$/ },
-	legacy: { options: { sysinfo: null, sites: false }, create: /\/rest\/account$/, update: /\/rest\/account\/[^/]+$/ }
+	legacy: { options: { login: "legacy", sysinfo: null, sites: false }, create: /\/rest\/account$/, update: /\/rest\/account\/[^/]+$/ }
 };
 const PASSWORDS = ["example-pass-a", "example-pass-b", "example-pass-new", "example-pass-old", "example-pass-changed", "example-pass-x"];
 

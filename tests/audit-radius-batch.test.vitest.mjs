@@ -27,30 +27,30 @@ const ROW = { name: "device-auth-2", x_password: "doc-radius-pass-2", tunnel_typ
 
 describe("radius.users on the standalone legacy surface take one object, not the batch array", () => {
 	test("create unwraps a single-row batch to the object rest/account takes", async () => {
-		const fetch = mockFetch(legacyRoutes({ sysinfo: null, sites: false }));
+		const fetch = mockFetch(legacyRoutes({ login: "legacy", sysinfo: null, sites: false }));
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
 		const caps = await unifi.capabilities();
 		expect(caps.endpointVersion).toBe("legacy");
 		await unifi.radius.users.create([ROW]);
 		const post = fetch.calls.find((call) => call.method === "POST" && call.pathname.includes("/rest/"));
-		expect(post.pathname).toBe("/proxy/network/api/s/default/rest/account");
+		expect(post.pathname).toBe("/api/s/default/rest/account");
 		expect(JSON.parse(post.body)).toEqual(ROW);
 		await unifi.slothlet.shutdown();
 	});
 
 	test("update PUTs the object to rest/account/{id}", async () => {
-		const fetch = mockFetch(legacyRoutes({ sysinfo: null, sites: false }));
+		const fetch = mockFetch(legacyRoutes({ login: "legacy", sysinfo: null, sites: false }));
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
 		await unifi.capabilities();
 		await unifi.radius.users.update("r1a2b3c4d5e6f7a8b9c0d1e2", [{ _id: "r1a2b3c4d5e6f7a8b9c0d1e2", ...ROW }]);
 		const put = fetch.calls.find((call) => call.method === "PUT" && call.pathname.includes("/rest/"));
-		expect(put.pathname).toBe("/proxy/network/api/s/default/rest/account/r1a2b3c4d5e6f7a8b9c0d1e2");
+		expect(put.pathname).toBe("/api/s/default/rest/account/r1a2b3c4d5e6f7a8b9c0d1e2");
 		expect(JSON.parse(put.body)).toEqual({ _id: "r1a2b3c4d5e6f7a8b9c0d1e2", ...ROW });
 		await unifi.slothlet.shutdown();
 	});
 
 	test("the dry-run plan shows the object, and sends nothing", async () => {
-		const fetch = mockFetch(legacyRoutes({ sysinfo: null, sites: false }));
+		const fetch = mockFetch(legacyRoutes({ login: "legacy", sysinfo: null, sites: false }));
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
 		await unifi.capabilities();
 		const before = fetch.calls.length;
