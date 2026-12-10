@@ -48,11 +48,15 @@ describe("admins (legacy-only)", () => {
 		await unifi.slothlet.shutdown();
 	});
 
-	test("a legacy (pre-UnFi-OS) surface carries the list but no single-admin read", async () => {
+	test("a legacy (pre-UniFi OS) surface answers the single-admin read through the v2 detail row the list fell back to", async () => {
 		const fetch = mockFetch(legacyRoutes({ sysinfo: "sysinfo-7.3" }));
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
 		expect((await unifi.admins.list()).length).toBe(1);
-		await expect(unifi.admins.get("m1a2b3c4d5e6f7a8b9c0d1e2")).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE" });
+		expect(await unifi.admins.get("m1a2b3c4d5e6f7a8b9c0d1e2")).toMatchObject({ _id: "m1a2b3c4d5e6f7a8b9c0d1e2", site_role: "admin" });
+		expect((await unifi.capabilities()).operations["admins.get"]).toMatchObject({
+			row: "admins.get@legacy:v2-user-id",
+			reason: "family-affinity"
+		});
 		await unifi.slothlet.shutdown();
 	});
 });

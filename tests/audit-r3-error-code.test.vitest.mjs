@@ -21,11 +21,13 @@ const LEGACY_CREDS = { legacy: { username: "digby", password: "doc-password" } }
 
 // N-5: errorCode is tested for presence (Art-of-WiFi isset), so errorCode 0 is a failure too.
 describe("a v2 2xx answer with errorCode 0 is a failure", () => {
-	test("admins.list throws ApiError", async () => {
+	test("admins.list: a v2 2xx errorCode 0 body is a refusal of the v2 row, and the walk goes on to the next row", async () => {
 		const failing = { path: /\/v2\/api\/site\/default\/user$/, body: { errorCode: 0, message: "api.err.Invalid" } };
 		const fetch = mockFetch([failing, ...legacyRoutes()]);
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
-		await expect(unifi.admins.list()).rejects.toMatchObject({ code: "API_ERROR", controllerCode: "0" });
+		expect(await unifi.admins.list()).toHaveLength(1);
+		const [first] = (await unifi.capabilities()).operations["admins.list"].attempts;
+		expect(first).toMatchObject({ row: "admins.list@legacy:v2-user", status: 200, outcome: "refused", errorCode: "API_ERROR" });
 		await unifi.slothlet.shutdown();
 	});
 });
