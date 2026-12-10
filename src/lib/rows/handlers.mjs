@@ -29,10 +29,30 @@
 import { officialSiteFromRow, legacySiteFromRow } from "../normalize/site.mjs";
 import { officialNetworkUpdateBody, legacyNetworkUpdateBody, legacyNetworkFromRow } from "../normalize/network.mjs";
 import { officialClientFromRow, legacyClientFromStaRow } from "../normalize/client.mjs";
+import { ValidationError } from "../errors.mjs";
+import { radiusArrayBody, radiusObjectBodies, radiusObjectBody } from "../normalize/radius.mjs";
 import { officialPolicyFromRow, legacyStaticDnsFromRow, officialForwardPolicyBody, legacyForwardBody } from "../normalize/dns-record.mjs";
 
 /** Maps a collection through a row normaliser and drops the rows it refuses (null). */
 const each = (normalise) => (rows) => (Array.isArray(rows) ? rows.map((row) => normalise(row)).filter(Boolean) : rows);
+
+/**
+ * Refuses a row whose `_id` differs from the id the route carries (the update rows whose path has `{id}`).
+ * @param {object[]|object} body
+ * @param {string} id
+ * @throws {ValidationError} VALIDATION_BODY
+ */
+function sameId(body, id) {
+	for (const row of Array.isArray(body) ? body : [body]) {
+		if (row._id !== undefined && row._id !== id) {
+			throw new ValidationError(
+				"VALIDATION_BODY",
+				`a row's _id (${JSON.stringify(row._id)}) differs from the id argument (${JSON.stringify(id)})`
+			);
+		}
+	}
+	return body;
+}
 
 /** @type {Readonly<Record<string, { normalise?: (data: any) => any, build?: (context: { vars: object, input: any, read: (op: string, vars?: object) => Promise<any> }) => any }>>} */
 const HANDLERS = Object.freeze(
@@ -54,7 +74,15 @@ const HANDLERS = Object.freeze(
 		"dns.forward.create@legacy:v2-static-dns": { build: ({ input }) => legacyForwardBody(input) },
 		"dns.forward.create@legacy:rest-static-dns": { build: ({ input }) => legacyForwardBody(input) },
 		"dns.forward.update@legacy:v2-static-dns-id": { build: ({ input }) => legacyForwardBody(input) },
-		"dns.forward.update@legacy:rest-static-dns-id": { build: ({ input }) => legacyForwardBody(input) }
+		"dns.forward.update@legacy:rest-static-dns-id": { build: ({ input }) => legacyForwardBody(input) },
+		// RADIUS users: the v2 collection and rest/radiususer take the batch array, rest/account one object per request.
+		"radius.users.create@legacy:v2-batch-add": { build: ({ input }) => radiusArrayBody(input) },
+		"radius.users.create@legacy:rest-radiususer": { build: ({ input }) => radiusArrayBody(input) },
+		"radius.users.create@legacy:rest-account": { build: ({ input }) => radiusObjectBodies(input) },
+		// The v2 batch_update path carries no {id}, so a multi-row batch with distinct _ids goes out as given.
+		"radius.users.update@legacy:v2-batch-update": { build: ({ input }) => radiusArrayBody(input) },
+		"radius.users.update@legacy:rest-radiususer-id": { build: ({ vars, input }) => sameId(radiusArrayBody(input), vars.id) },
+		"radius.users.update@legacy:rest-account-id": { build: ({ vars, input }) => sameId(radiusObjectBody(input), vars.id) }
 	})
 );
 

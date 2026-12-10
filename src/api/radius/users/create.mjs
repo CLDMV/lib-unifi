@@ -13,9 +13,7 @@
  *
  */
 
-import { legacyWrite, requireLegacy } from "../../../lib/crud.mjs";
-import { radiusUserCreateBodies } from "../../../lib/normalize/radius.mjs";
-import { BatchError } from "../../../lib/errors.mjs";
+import { createUsers } from "../../../lib/radius/ops.mjs";
 
 /**
  * @fileoverview `radius.users.create(users, options)` — add RADIUS user accounts. The
@@ -32,6 +30,12 @@ import { BatchError } from "../../../lib/errors.mjs";
  * made, so a dry-run answer carries it — it is payload data, not a library
  * credential.
  *
+ * The three collections are rows of the shared walk: the controller's surface and version pick the one tried first, and a clear refusal (404,
+ * 405 or 400) moves on to the next. A 5xx or a timeout does not: it stops with `writeState: "unknown"` and nothing is retried. The answer
+ * carries `row` (`{ id, reason }`) and `attempts`.
+ * A batch walks on its first request only: once one request answers the rest go to that same collection, and a later failure is a
+ * `BatchError` (with `writeState`), never a switch of collection.
+ *
  * @param {object|object[]} data the change, in the legacy controller's own field names
  * @param {{ dryRun?: boolean }} [options]
  * @returns {Promise<object>} `{ ok: true, capability: "legacy", response }`; on the
@@ -43,35 +47,5 @@ import { BatchError } from "../../../lib/errors.mjs";
  * @throws {CapabilityError} when the legacy path is unavailable
  */
 export default async function run(data, options = {}) {
-	const caps = await requireLegacy("radius.users");
-	const bodies = radiusUserCreateBodies(data, caps.endpointVersion);
-	if (bodies.length === 1) return legacyWrite("radius.users.create", { data: bodies[0] }, options);
-
-	// dryRun is snapshotted once (same getter-flip class as the other writes).
-	const dryRun = options?.dryRun === true;
-	if (dryRun) {
-		const requests = [];
-		for (const body of bodies) requests.push((await legacyWrite("radius.users.create", { data: body }, { dryRun: true })).request);
-		return { dryRun: true, capability: "legacy", requests };
-	}
-	const results = [];
-	for (let index = 0; index < bodies.length; index++) {
-		try {
-			const sent = await legacyWrite("radius.users.create", { data: bodies[index] }, { dryRun: false });
-			results.push({ index, name: bodies[index].name ?? null, _id: sent.response?.data?.[0]?._id ?? null, response: sent.response });
-		} catch (err) {
-			if (index === 0) throw err;
-			throw new BatchError(
-				`RADIUS create stopped at row ${index + 1} of ${bodies.length} (${err?.message ?? err}); created before it: ${results.map((entry) => entry.name ?? `#${entry.index + 1}`).join(", ")}`,
-				{
-					// No raw answers on the error: a created row's answer echoes its x_password.
-					created: results.map(({ index: at, name, _id }) => ({ index: at, name, _id })),
-					failedIndex: index,
-					total: bodies.length,
-					cause: err
-				}
-			);
-		}
-	}
-	return { ok: true, capability: "legacy", results: results.map(({ index, response }) => ({ index, response })) };
+	return createUsers(data, options);
 }

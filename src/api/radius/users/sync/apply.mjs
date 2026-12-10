@@ -15,6 +15,7 @@
 
 import { self } from "@cldmv/slothlet/runtime";
 import { ValidationError, findTlsPinError } from "../../../../lib/errors.mjs";
+import { createUsers, deleteUser, listUsers, updateUser } from "../../../../lib/radius/ops.mjs";
 import {
 	comparePassword,
 	currentOf,
@@ -28,8 +29,9 @@ import {
 /**
  * @fileoverview `radius.users.sync.apply(plan, users, options)` — the write side of the RADIUS user sync: takes a plan
  * from `radius.users.sync.plan` and the same `users` array it was made from, checks both, and writes the `create`,
- * `update` and `delete` entries through `radius.users.create`, `radius.users.update` and `radius.users.delete`, so each
- * lane keeps those leaves' own request shapes (one array POST on the UniFi OS lanes, one POST per row with a
+ * `update` and `delete` entries with the same request shapes as `radius.users.create`, `radius.users.update` and `radius.users.delete`, pinned to
+ * the collection the plan was read from (`plan.family`): nothing walks to another collection, and a refused write is reported for its entry. Each
+ * collection keeps its own request shape (one array POST on the UniFi OS lanes, one POST per row with a
  * `BatchError` on the standalone `legacy` lane). `unchanged`, `extra` and `skip` entries are not written.
  * The plan carries no password, so the passwords come from `users` (matched by name; each create and update entry needs
  * one). Every other attribute written is the plan's own `desired` value, so a changed `users` entry cannot change what is
@@ -85,7 +87,9 @@ export default async function apply(plan, users, options = {}) {
 			"radius.users.sync.apply plan: it was made on another controller lane than this instance uses; plan again"
 		);
 	}
-	const rows = await self.radius.users.list();
+	// Every call below is pinned to the collection the plan was read from: nothing walks to another one (a plan's ids and diff belong to it).
+	const family = checked.family;
+	const rows = await listUsers({ family });
 	const present = Array.isArray(rows) ? rows.filter((row) => row && typeof row === "object" && !Array.isArray(row)) : [];
 	const byId = new Map(present.filter((row) => typeof row._id === "string").map((row) => [row._id, row]));
 	const holders = new Map();
@@ -130,10 +134,9 @@ export default async function apply(plan, users, options = {}) {
 				requests.push({ dryRun: true, error: safeError(error, secrets) });
 			}
 		};
-		for (const chunk of chunks(creates)) await ask(() => self.radius.users.create(chunk.map(createBody), { dryRun: true }));
-		for (const entry of updates)
-			await ask(() => self.radius.users.update(entry.id, [updateBody(entry, byId.get(entry.id))], { dryRun: true }));
-		for (const entry of deletes) await ask(() => self.radius.users.delete(entry.id, { dryRun: true }));
+		for (const chunk of chunks(creates)) await ask(() => createUsers(chunk.map(createBody), { dryRun: true, family }));
+		for (const entry of updates) await ask(() => updateUser(entry.id, [updateBody(entry, byId.get(entry.id))], { dryRun: true, family }));
+		for (const entry of deletes) await ask(() => deleteUser(entry.id, { dryRun: true, family }));
 		return { dryRun: true, plan, requests };
 	}
 
@@ -175,7 +178,7 @@ export default async function apply(plan, users, options = {}) {
 			continue;
 		}
 		try {
-			const sent = await self.radius.users.create(chunk.map(createBody), { dryRun: false });
+			const sent = await createUsers(chunk.map(createBody), { dryRun: false, family });
 			chunk.forEach((entry, index) => {
 				const answered = sent.results ? sent.results[index]?.response : sent.response;
 				const rowsBack = answered?.data;
@@ -196,7 +199,7 @@ export default async function apply(plan, users, options = {}) {
 					else if (index === failedAt) settle(entry, outcome(error.cause ?? error));
 					else settle(entry, { status: "not-attempted", reason: "batch-stopped" });
 				});
-			} else if (caps.endpointVersion === "legacy") {
+			} else if (family === "radius:account") {
 				// One POST per row: the first row failed and nothing after it was sent.
 				chunk.forEach((entry, index) =>
 					index === 0 ? settle(entry, outcome(error)) : settle(entry, { status: "not-attempted", reason: "batch-stopped" })
@@ -214,7 +217,7 @@ export default async function apply(plan, users, options = {}) {
 			continue;
 		}
 		try {
-			await self.radius.users.update(entry.id, [updateBody(entry, byId.get(entry.id))], { dryRun: false });
+			await updateUser(entry.id, [updateBody(entry, byId.get(entry.id))], { dryRun: false, family });
 			settle(entry, { status: "applied" });
 		} catch (error) {
 			settle(entry, outcome(error));
@@ -228,7 +231,7 @@ export default async function apply(plan, users, options = {}) {
 			continue;
 		}
 		try {
-			await self.radius.users.delete(entry.id, { dryRun: false });
+			await deleteUser(entry.id, { dryRun: false, family });
 			settle(entry, { status: "applied" });
 		} catch (error) {
 			settle(entry, outcome(error));

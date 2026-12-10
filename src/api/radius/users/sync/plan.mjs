@@ -14,6 +14,7 @@
  */
 
 import { self } from "@cldmv/slothlet/runtime";
+import { listUsers } from "../../../../lib/radius/ops.mjs";
 import { ValidationError } from "../../../../lib/errors.mjs";
 import { buildSyncPlan, readDesired, readSyncOptions } from "../../../../lib/radius/sync.mjs";
 
@@ -47,7 +48,7 @@ import { buildSyncPlan, readDesired, readSyncOptions } from "../../../../lib/rad
  * @param {{ name: string, password: string, vlan?: number, tunnelType?: number, tunnelMediumType?: number }[]} users the desired users
  * @param {{ prune?: boolean, defaults?: { vlan?: number, tunnelType?: number, tunnelMediumType?: number }, rewriteUnknownPasswords?: boolean }} [options]
  *   `prune` plans deletes for rows not in `users` (refused when `users` is empty); no default for `defaults`
- * @returns {Promise<{ version: 1, endpointVersion: string|null, prune: boolean, passwordsKnown: boolean, entries: object[], summary: object }>}
+ * @returns {Promise<{ version: 1, endpointVersion: string|null, family: string, prune: boolean, passwordsKnown: boolean, entries: object[], summary: object }>}
  * @throws {ValidationError} VALIDATION_SYNC_INPUT or VALIDATION_SYNC_OPTIONS
  * @throws {CapabilityError} when the legacy path is unavailable
  */
@@ -60,7 +61,14 @@ export default async function plan(users, options = {}) {
 			"radius.users.sync: prune with no desired users would delete every user; pass the users to keep"
 		);
 	}
-	const rows = await self.radius.users.list();
+	// The read goes through the shared walk and names the collection that answered: the plan is only good for that collection.
+	const { data: rows, family } = await listUsers({ withRow: true });
 	const caps = await self.capabilities();
-	return buildSyncPlan({ desired, rows: Array.isArray(rows) ? rows : [], options: read, endpointVersion: caps.endpointVersion ?? null });
+	return buildSyncPlan({
+		desired,
+		rows: Array.isArray(rows) ? rows : [],
+		options: read,
+		endpointVersion: caps.endpointVersion ?? null,
+		family
+	});
 }

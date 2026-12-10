@@ -1,0 +1,122 @@
+/**
+ *
+ *	@Project: @cldmv/lib-unifi
+ *	@Filename: src/lib/radius/ops.mjs
+ *	@Date: 2026-12-10T00:00:00-08:00 (1796889600)
+ *	@Author: Shinrai <CLDMV>
+ *	@Email: <git+npm@cldmv.net>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-10T00:00:00-08:00 (1796889600)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+import { legacyOnly, requireLegacy, walkRead, walkWrite } from "../crud.mjs";
+import { ROWS } from "../rows/table.mjs";
+import { ValidationError } from "../errors.mjs";
+import { radiusRows } from "../normalize/radius.mjs";
+
+/**
+ * @fileoverview The RADIUS user operations on the shared walk, behind the `radius.users.*` leaves and `radius.users.sync.apply`. They are
+ * legacy-only, so every walk is confined to the legacy lane. A call walks the three collections (v2 `radius/users`, `rest/radiususer`,
+ * `rest/account`) by the controller's surface and version and moves on only after a clear refusal. A plan-based apply passes `family`, the
+ * collection its plan was read from, and then never walks: the call is pinned to that collection's row.
+ */
+
+/** The legacy lane only: the official Integration API carries RADIUS profiles, not user accounts. */
+const CONFINE = Object.freeze({ lane: "legacy" });
+
+/** The leaf's own refusal when there is no legacy session to send on. */
+const unavailable = (report) => legacyOnly("radius.users", report);
+
+/**
+ * The row of an operation in a collection (a pin), or null for a walk that is not pinned.
+ * @param {string} op e.g. "radius.users.create"
+ * @param {string|null|undefined} family e.g. "radius:account"
+ * @returns {string|null}
+ * @throws {ValidationError} VALIDATION_PLAN_INVALID when the family has no row for the operation
+ */
+function pinOf(op, family) {
+	if (family === undefined || family === null) return null;
+	const row = ROWS.find((candidate) => candidate.op === op && candidate.lane === "legacy" && candidate.family === family);
+	if (!row) {
+		throw new ValidationError(
+			"VALIDATION_PLAN_INVALID",
+			`radius.users.sync.apply plan: ${JSON.stringify(family)} is not a RADIUS collection`
+		);
+	}
+	return row.id;
+}
+
+/**
+ * Reads the site's RADIUS users.
+ * @param {{ family?: string|null, withRow?: boolean }} [options] `family` pins the read to one collection; `withRow` answers the walk's result
+ * @returns {Promise<any[]|{ data: any[], row: { id: string, reason: string }, family: string }>} the rows
+ */
+export async function listUsers(options = {}) {
+	await requireLegacy("radius.users");
+	const result = await walkRead("radius.users.list", {
+		confine: CONFINE,
+		paged: false,
+		unavailable,
+		pin: pinOf("radius.users.list", options.family)
+	});
+	if (!options.withRow) return result.data;
+	return { data: result.data, row: result.row, family: ROWS.find((row) => row.id === result.row.id).family };
+}
+
+/**
+ * Creates one or more RADIUS users.
+ * @param {object|object[]} data one row or an array of rows
+ * @param {{ dryRun?: boolean, family?: string|null }} [options]
+ * @returns {Promise<object>}
+ */
+export async function createUsers(data, options = {}) {
+	await requireLegacy("radius.users");
+	const rows = radiusRows(data);
+	return walkWrite(
+		"radius.users.create",
+		{
+			input: rows,
+			confine: CONFINE,
+			unavailable,
+			pin: pinOf("radius.users.create", options.family),
+			// A row that sends one request per user names the user and the controller's id for each, never the answer (it echoes x_password).
+			batch: { size: rows.length, summarize: (body, index) => ({ name: rows[index]?.name ?? null, _id: body?.data?.[0]?._id ?? null }) }
+		},
+		{ dryRun: options?.dryRun === true }
+	);
+}
+
+/**
+ * Updates one RADIUS user.
+ * @param {string} id
+ * @param {object|object[]} data
+ * @param {{ dryRun?: boolean, family?: string|null }} [options]
+ * @returns {Promise<object>}
+ */
+export async function updateUser(id, data, options = {}) {
+	await requireLegacy("radius.users");
+	return walkWrite(
+		"radius.users.update",
+		{ vars: { id }, input: radiusRows(data), confine: CONFINE, unavailable, pin: pinOf("radius.users.update", options.family) },
+		{ dryRun: options?.dryRun === true }
+	);
+}
+
+/**
+ * Deletes one RADIUS user.
+ * @param {string} id
+ * @param {{ dryRun?: boolean, family?: string|null }} [options]
+ * @returns {Promise<object>}
+ */
+export async function deleteUser(id, options = {}) {
+	await requireLegacy("radius.users");
+	return walkWrite(
+		"radius.users.delete",
+		{ vars: { id }, confine: CONFINE, unavailable, pin: pinOf("radius.users.delete", options.family) },
+		{ dryRun: options?.dryRun === true }
+	);
+}

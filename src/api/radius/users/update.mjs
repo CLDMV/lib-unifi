@@ -13,8 +13,7 @@
  *
  */
 
-import { legacyWrite, requireLegacy } from "../../../lib/crud.mjs";
-import { radiusUserBody } from "../../../lib/normalize/radius.mjs";
+import { updateUser } from "../../../lib/radius/ops.mjs";
 import { ValidationError } from "../../../lib/errors.mjs";
 
 /**
@@ -25,6 +24,10 @@ import { ValidationError } from "../../../lib/errors.mjs";
  * surface's `rest/account/{id}` takes the one row as an object, so a one-row
  * array is unwrapped there).
  * Legacy-only.
+ *
+ * The three collections are rows of the shared walk: the controller's surface and version pick the one tried first, and a clear refusal (404,
+ * 405 or 400) moves on to the next. A 5xx or a timeout does not: it stops with `writeState: "unknown"` and nothing is retried. The answer
+ * carries `row` (`{ id, reason }`) and `attempts`.
  *
  * @param {string} id the row id (`list()` rows carry it)
  * @param {object|object[]} data the change, in the legacy controller's own field names
@@ -42,17 +45,5 @@ export default async function run(id, data, options = {}) {
 	if (data === null || (typeof data !== "object" && !Array.isArray(data))) {
 		throw new ValidationError("VALIDATION_BODY", "the change must be an object or an array of rows, in the controller's own field names");
 	}
-	const caps = await requireLegacy("radius.users");
-	const body = radiusUserBody(data, caps.endpointVersion);
-	// Only where the path carries {id}: the unifi_os_v2 batch_update path does not, so a
-	// multi-row batch with distinct _ids goes out as given.
-	for (const row of caps.endpointVersion === "unifi_os_v2" ? [] : Array.isArray(body) ? body : [body]) {
-		if (row._id !== undefined && row._id !== id) {
-			throw new ValidationError(
-				"VALIDATION_BODY",
-				`a row's _id (${JSON.stringify(row._id)}) differs from the id argument (${JSON.stringify(id)})`
-			);
-		}
-	}
-	return legacyWrite("radius.users.update", { id, data: body }, options);
+	return updateUser(id, data, options);
 }

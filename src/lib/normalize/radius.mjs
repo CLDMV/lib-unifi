@@ -33,7 +33,7 @@ import { ValidationError } from "../errors.mjs";
  * @returns {object[]}
  * @throws {ValidationError} on no rows or a row that is not an object
  */
-function rowsOf(data) {
+export function radiusRows(data) {
 	const rows = Array.isArray(data) ? data : [data];
 	if (rows.length === 0 || rows.some((row) => row === null || typeof row !== "object" || Array.isArray(row))) {
 		throw new ValidationError(
@@ -45,15 +45,23 @@ function rowsOf(data) {
 }
 
 /**
- * Shapes a RADIUS write body for the serving surface.
- * @param {object|object[]} data the caller's change: one row or an array of rows
- * @param {string|null} endpointVersion the probed endpoint version
- * @returns {object|object[]} one object on the standalone `legacy` surface, an array of rows elsewhere
- * @throws {ValidationError} on no rows, a row that is not an object, or more than one row for the one-object surface
+ * The body of a row that takes the batch shape (the v2 collection and `rest/radiususer`): an array of rows, one object wrapped as `[obj]`.
+ * @param {object|object[]} data one row or an array of rows
+ * @returns {object[]}
+ * @throws {ValidationError} on no rows or a row that is not an object
  */
-export function radiusUserBody(data, endpointVersion) {
-	const rows = rowsOf(data);
-	if (endpointVersion !== "legacy") return rows;
+export function radiusArrayBody(data) {
+	return radiusRows(data);
+}
+
+/**
+ * The body of a row that takes one object (`rest/account/{id}`).
+ * @param {object|object[]} data one row, or a one-row array
+ * @returns {object}
+ * @throws {ValidationError} on no rows, a row that is not an object, or more than one row
+ */
+export function radiusObjectBody(data) {
+	const rows = radiusRows(data);
 	if (rows.length !== 1) {
 		throw new ValidationError(
 			"VALIDATION_BODY",
@@ -61,6 +69,27 @@ export function radiusUserBody(data, endpointVersion) {
 		);
 	}
 	return rows[0];
+}
+
+/**
+ * The request bodies of a create on a row that takes one object per request (`rest/account`): one body per row, in order.
+ * @param {object|object[]} data one row or an array of rows
+ * @returns {object[]}
+ * @throws {ValidationError} on no rows or a row that is not an object
+ */
+export function radiusObjectBodies(data) {
+	return radiusRows(data);
+}
+
+/**
+ * Shapes a RADIUS write body for the serving surface.
+ * @param {object|object[]} data the caller's change: one row or an array of rows
+ * @param {string|null} endpointVersion the probed endpoint version
+ * @returns {object|object[]} one object on the standalone `legacy` surface, an array of rows elsewhere
+ * @throws {ValidationError} on no rows, a row that is not an object, or more than one row for the one-object surface
+ */
+export function radiusUserBody(data, endpointVersion) {
+	return endpointVersion === "legacy" ? radiusObjectBody(data) : radiusArrayBody(data);
 }
 
 /**
@@ -72,6 +101,5 @@ export function radiusUserBody(data, endpointVersion) {
  * @throws {ValidationError} on no rows or a row that is not an object
  */
 export function radiusUserCreateBodies(data, endpointVersion) {
-	const rows = rowsOf(data);
-	return endpointVersion === "legacy" ? rows : [rows];
+	return endpointVersion === "legacy" ? radiusObjectBodies(data) : [radiusArrayBody(data)];
 }

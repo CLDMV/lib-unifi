@@ -26,6 +26,7 @@ import { ValidationError } from "../errors.mjs";
  * {
  *   version: 1,
  *   endpointVersion,           // the probed lane the rows were read from
+ *   family,                    // the collection the rows were read from ("radius:v2", "radius:radiususer" or "radius:account"); apply is pinned to it
  *   prune: false,              // true only when the caller asked for deletes
  *   passwordsKnown: true,      // false when a matched row did not carry x_password, so a change could not be told
  *   entries: [{
@@ -189,10 +190,10 @@ function attributeChanges(current, desired) {
 
 /**
  * Computes the plan from the desired list and the controller's rows.
- * @param {{ desired: ReturnType<typeof readDesired>, rows: unknown[], options: ReturnType<typeof readSyncOptions>, endpointVersion: string|null }} input
+ * @param {{ desired: ReturnType<typeof readDesired>, rows: unknown[], options: ReturnType<typeof readSyncOptions>, endpointVersion: string|null, family?: string|null }} input
  * @returns {object} the plan (no password in it)
  */
-export function buildSyncPlan({ desired, rows, options, endpointVersion }) {
+export function buildSyncPlan({ desired, rows, options, endpointVersion, family = null }) {
 	const usable = rows.filter(isObject).filter((row) => typeof row.name === "string");
 	const exact = new Map();
 	for (const row of usable) exact.set(row.name, [...(exact.get(row.name) ?? []), row]);
@@ -311,6 +312,7 @@ export function buildSyncPlan({ desired, rows, options, endpointVersion }) {
 	return {
 		version: SYNC_PLAN_VERSION,
 		endpointVersion,
+		family,
 		prune: options.prune,
 		passwordsKnown,
 		entries,
@@ -326,6 +328,11 @@ export function buildSyncPlan({ desired, rows, options, endpointVersion }) {
 	};
 }
 
+/** The collection each probed lane read its rows from, for a plan with no `family` of its own. */
+const FAMILY_OF_LANE = Object.freeze(
+	Object.assign(Object.create(null), { unifi_os_v2: "radius:v2", unifi_os_v1: "radius:radiususer", legacy: "radius:account" })
+);
+
 const attributesOk = (attributes) =>
 	isObject(attributes) &&
 	["vlan", "tunnelType", "tunnelMediumType"].every(
@@ -338,12 +345,12 @@ const attributesOk = (attributes) =>
  * Validates a plan handed to `radius.users.sync.apply` and returns a private copy of the entries to write. Each
  * property is read once, so a getter cannot make what is sent differ from what was checked.
  * @param {unknown} plan
- * @returns {{ endpointVersion: string|null, passwordsKnown: boolean, entries: object[] }}
+ * @returns {{ endpointVersion: string|null, family: string|null, passwordsKnown: boolean, entries: object[] }}
  * @throws {ValidationError} VALIDATION_PLAN_INVALID
  */
 export function validateSyncPlan(plan) {
 	if (!isObject(plan)) throw badPlan("must be an object");
-	const { version, prune, entries, endpointVersion, passwordsKnown } = plan;
+	const { version, prune, entries, endpointVersion, family, passwordsKnown } = plan;
 	if (version !== SYNC_PLAN_VERSION) throw badPlan(`version must be ${SYNC_PLAN_VERSION}`);
 	if (typeof prune !== "boolean") throw badPlan("prune must be a boolean");
 	if (!Array.isArray(entries)) throw badPlan("entries must be an array");
@@ -398,6 +405,8 @@ export function validateSyncPlan(plan) {
 	});
 	return {
 		endpointVersion: typeof endpointVersion === "string" ? endpointVersion : null,
+		// The collection apply is pinned to: the plan's own, else the one its lane has always meant (a plan made before `family` existed).
+		family: typeof family === "string" ? family : (FAMILY_OF_LANE[endpointVersion] ?? null),
 		passwordsKnown: passwordsKnown !== false,
 		entries: copies
 	};

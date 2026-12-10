@@ -13,11 +13,15 @@
  *
  */
 
-import { legacyWrite } from "../../../lib/crud.mjs";
+import { deleteUser } from "../../../lib/radius/ops.mjs";
 
 /**
  * @fileoverview `radius.users.delete(id, options)` — delete a RADIUS user account by
  * id (`radius.users.list()` rows carry it). Legacy-only.
+ *
+ * The three collections are rows of the shared walk: the controller's surface and version pick the one tried first, and a clear refusal (404,
+ * 405 or 400) moves on to the next. A 5xx or a timeout does not: it stops with `writeState: "unknown"` and nothing is retried. The answer
+ * carries `row` (`{ id, reason }`) and `attempts`.
  *
  * @param {string} id the row id (`list()` rows carry it)
  * @param {{ dryRun?: boolean }} [options]
@@ -27,5 +31,5 @@ import { legacyWrite } from "../../../lib/crud.mjs";
  * @throws {CapabilityError} when the legacy path is unavailable
  */
 export default async function run(id, options = {}) {
-	return legacyWrite("radius.users.delete", { id }, options);
+	return deleteUser(id, options);
 }

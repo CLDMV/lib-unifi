@@ -58,14 +58,30 @@ export const MIGRATED = Object.freeze(
 		"dns.records.delete",
 		"dns.forward.list",
 		"dns.forward.create",
-		"dns.forward.update"
+		"dns.forward.update",
+		"radius.users.list",
+		"radius.users.create",
+		"radius.users.update",
+		"radius.users.delete"
 	])
 );
 
 /** The legacy-only operations: their leaves always walk confined to the legacy lane, so the plan is computed the same way. */
 const LEGACY_CONFINED = Object.freeze(
-	new Set(["clients.records", "devices.statistics.list", "devices.config.update", "switching.ports.list"])
+	new Set([
+		"clients.records",
+		"devices.statistics.list",
+		"devices.config.update",
+		"switching.ports.list",
+		"radius.users.list",
+		"radius.users.create",
+		"radius.users.update",
+		"radius.users.delete"
+	])
 );
+
+/** An operation whose leaf is an alias of another: its entry in the report is that operation's (`dns.forward.list` is `dns.records.list`). */
+const ALIASES = Object.freeze({ "dns.forward.list": "dns.records.list" });
 
 /** The official-only operations: their leaves always walk confined to the official lane (the table's static-DNS delete rows are not reached). */
 const OFFICIAL_CONFINED = Object.freeze(new Set(["dns.records.create", "dns.records.update", "dns.records.delete"]));
@@ -145,6 +161,10 @@ export async function buildOperations(report, options = {}) {
 					error: null,
 					at: null
 				};
+	}
+	// An alias answers as the operation it runs, so the report cannot say "untried" for a leaf whose walk it has recorded.
+	for (const [alias, target] of Object.entries(ALIASES)) {
+		if (operations[alias] && operations[target]) operations[alias] = structuredClone(operations[target]);
 	}
 	return operations;
 }
