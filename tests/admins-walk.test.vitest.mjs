@@ -240,6 +240,13 @@ describe("a terminal answer never falls through", () => {
 		await unifi.slothlet.shutdown();
 	});
 
+	test("a 401 that survives the one re-login stops the walk", async () => {
+		const { unifi, fetch } = await open(V10, [refuse(V2_LIST, "GET", 401), { method: "GET", path: STAT, body: ADMINS }]);
+		await expect(unifi.admins.list()).rejects.toMatchObject({ code: "API_ERROR", status: 401 });
+		expect(adminCalls(fetch).every((call) => call === "GET /v2/api/site/default/user")).toBe(true);
+		await unifi.slothlet.shutdown();
+	});
+
 	test("a 5xx stops the walk", async () => {
 		const { unifi, fetch } = await open(V10, [refuse(V2_LIST), refuse(STAT, "GET", 503), { method: "POST", path: SITEMGR, body: ADMINS }]);
 		await expect(unifi.admins.list()).rejects.toMatchObject({ code: "API_ERROR", status: 503 });
