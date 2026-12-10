@@ -1,0 +1,232 @@
+/**
+ *
+ *	@Project: @cldmv/lib-unifi
+ *	@Filename: src/lib/tls/https-fetch.mjs
+ *	@Date: 2026-12-09T14:40:00-08:00 (1796856000)
+ *	@Author: Shinrai <CLDMV>
+ *	@Email: <git+npm@cldmv.net>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-09T21:19:52-08:00 (1796879992)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+import https from "node:https";
+import { Readable, pipeline } from "node:stream";
+import { urlToHttpOptions } from "node:url";
+import zlib from "node:zlib";
+import { TlsPinError, TransportError, ValidationError, findTlsPinError } from "../errors.mjs";
+
+/**
+ * @fileoverview A fetch-shaped adapter over `https.request`, for exactly the surface lib-unifi uses (the call
+ * sites and the response reads are listed in CLDMV/lib-unifi#29's design). It is not a general fetch: what it
+ * cannot do is refused with a `VALIDATION_PINNED_*` code, never silently approximated. Internal; the pinned
+ * fetch and the recorder's insecure mode build on it.
+ *
+ * - Input: a string or `URL`, https only. Anything else is refused before a connection is made.
+ * - `init`: `method`, `headers` (anything `Headers` takes), `body` (a string, or none), `signal`, `redirect`
+ *   (`"manual"`, the default, or `"error"`; nothing is ever followed). `credentials` is accepted and ignored (there
+ *   is no cookie jar). Every other key (`dispatcher`, `agent`, ...) is ignored and never reaches `https.request`:
+ *   the agent is always the adapter's own.
+ * - Response: a global `Response` with the real status, headers (two `Set-Cookie` stay two) and a web-stream body.
+ *   A 3xx comes back as an ordinary response with its `Location`, `redirected: false`, as Node's fetch returns it.
+ * - Aborts reject with `signal.reason` (an `AbortSignal.timeout` is a `TimeoutError`, a manual abort an
+ *   `AbortError`), settled at once: a request destroyed before it has a socket emits no `error` until the agent's
+ *   handshake timer fires, so waiting for one would stretch the abort to that timer.
+ */
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+/** Statuses and methods whose response has no body (`Response` throws when given one). */
+const NULL_BODY_STATUSES = new Set([204, 205, 304]);
+const DECODERS = {
+	"gzip": () => zlib.createGunzip(),
+	"x-gzip": () => zlib.createGunzip(),
+	"deflate": () => zlib.createInflate(),
+	"br": () => zlib.createBrotliDecompress()
+};
+
+/** A network failure in real fetch's shape. */
+const failed = (cause) => new TypeError("fetch failed", { cause });
+
+/**
+ * What a request rejects with for an error from `https.request`: a pin error as a fresh copy of itself (a
+ * request never shares a mutable error object with another), anything else as `TypeError("fetch failed")`.
+ */
+function failureFor(err) {
+	const pin = findTlsPinError(err);
+	if (pin) {
+		return new TlsPinError(pin.code, pin.message, { observedPin: pin.observedPin, host: pin.host, port: pin.port });
+	}
+	return failed(err);
+}
+
+/**
+ * Builds a fetch over an agent.
+ *
+ * @param {import("node:https").Agent} agent
+ * @param {{ isClosed?: () => boolean }} [options] `isClosed` is checked before every request
+ * @returns {(input: string|URL, init?: object) => Promise<Response>}
+ */
+export function createHttpsFetch(agent, { isClosed = () => false } = {}) {
+	return function pinnedFetch(input, init) {
+		return new Promise((resolve, reject) => {
+			if (isClosed()) {
+				reject(new TransportError("TRANSPORT_PINNED_FETCH_CLOSED", "the pinned fetch was closed"));
+				return;
+			}
+			let prepared;
+			try {
+				prepared = prepare(input, init ?? {});
+			} catch (err) {
+				reject(err);
+				return;
+			}
+			const { url, method, headers, body, redirect, signal } = prepared;
+			if (signal?.aborted) {
+				reject(signal.reason);
+				return;
+			}
+
+			let settled = false;
+			let response = null;
+			const settle = (action, value) => {
+				if (settled) return false;
+				settled = true;
+				action(value);
+				return true;
+			};
+			const onAbort = () => {
+				const reason = signal.reason;
+				// Settle first: destroying a request that has no socket yet raises no error until the handshake timer fires.
+				if (settle(reject, reason)) request?.destroy(reason);
+				else response?.destroy(reason);
+			};
+			const cleanup = () => signal?.removeEventListener("abort", onAbort);
+
+			let request;
+			try {
+				request = https.request({ ...urlToHttpOptions(url), method, headers, agent });
+			} catch (err) {
+				reject(failed(err));
+				return;
+			}
+			// Stays attached for the request's whole life: an error after the promise settled (a socket error mid-body, a destroy
+			// from an abort) must be swallowed here, or Node raises it as an unhandled 'error' event and ends the process.
+			request.on("error", (err) => {
+				if (settle(reject, failureFor(err))) cleanup();
+			});
+			request.on("response", (res) => {
+				response = res;
+				if (settled) {
+					res.destroy();
+					return;
+				}
+				try {
+					settle(resolve, buildResponse(res, method, redirect));
+				} catch (err) {
+					res.destroy();
+					settle(reject, err instanceof TypeError ? err : failed(err));
+					cleanup();
+					return;
+				}
+				// The abort listener stays until the body is done: an abort mid-body errors the body with the reason.
+				res.once("close", cleanup);
+			});
+			signal?.addEventListener("abort", onAbort, { once: true });
+			request.end(body ?? undefined);
+		});
+	};
+}
+
+/**
+ * Validates and normalizes one call. Nothing here touches the network.
+ * @param {unknown} input
+ * @param {object} init
+ */
+function prepare(input, init) {
+	if (!(typeof input === "string" || input instanceof URL)) {
+		throw new ValidationError(
+			"VALIDATION_PINNED_INPUT",
+			"the pinned fetch takes a URL string or a URL object, not a Request or anything else"
+		);
+	}
+	let url;
+	try {
+		url = new URL(input);
+	} catch (cause) {
+		throw new TypeError("Failed to parse URL", { cause });
+	}
+	if (url.protocol !== "https:") {
+		throw new TlsPinError("TLS_PIN_NOT_HTTPS", `the pinned fetch only connects over https: ${url.protocol} is refused`, {
+			host: url.hostname,
+			port: url.port === "" ? null : Number(url.port)
+		});
+	}
+	const redirect = init.redirect ?? "manual";
+	if (redirect !== "manual" && redirect !== "error") {
+		throw new ValidationError(
+			"VALIDATION_PINNED_REDIRECT",
+			'redirect must be "manual" (the default) or "error": the pinned fetch never follows a redirect'
+		);
+	}
+	const body = init.body;
+	if (body !== undefined && body !== null && typeof body !== "string") {
+		throw new ValidationError("VALIDATION_PINNED_BODY", "the request body must be a string, or absent");
+	}
+	const method = typeof init.method === "string" ? init.method.toUpperCase() : "GET";
+	if (body !== undefined && body !== null && (method === "GET" || method === "HEAD")) {
+		throw new TypeError("Request with GET/HEAD method cannot have body");
+	}
+	// `Headers` validates names and values and joins duplicates.
+	const headers = Object.fromEntries(new Headers(init.headers).entries());
+	return { url, method, headers, body, redirect, signal: init.signal ?? null };
+}
+
+/**
+ * Builds the `Response` for an `IncomingMessage`.
+ *
+ * @param {import("node:http").IncomingMessage} res
+ * @param {string} method
+ * @param {"manual"|"error"} redirect
+ * @returns {Response}
+ * @throws {TypeError} an unusable status, a redirect under `redirect: "error"`, or an encoding it cannot decode
+ */
+function buildResponse(res, method, redirect) {
+	const status = res.statusCode;
+	// `Response` takes 200-599 only (a 1xx never reaches here: Node hands those to its own events).
+	if (!(status >= 200 && status <= 599)) throw failed(new RangeError(`unusable status ${status}`));
+	if (redirect === "error" && REDIRECT_STATUSES.has(status)) {
+		throw failed(new TypeError("unexpected redirect"));
+	}
+	const headers = new Headers();
+	for (let index = 0; index + 1 < res.rawHeaders.length; index += 2) {
+		try {
+			headers.append(res.rawHeaders[index], res.rawHeaders[index + 1]);
+		} catch {
+			// A header `Headers` refuses (an invalid name or value) is dropped, as fetch drops it.
+		}
+	}
+	const nullBody = method === "HEAD" || NULL_BODY_STATUSES.has(status);
+	let body = null;
+	if (nullBody) {
+		res.resume();
+	} else {
+		const encoding = (headers.get("content-encoding") ?? "").trim().toLowerCase();
+		let source = res;
+		if (encoding !== "" && encoding !== "identity") {
+			const make = DECODERS[encoding];
+			if (!make) throw failed(new TypeError(`unsupported content-encoding: ${encoding.slice(0, 40)}`));
+			// pipeline() carries a destroy-with-error on `res` to the decoder, and a cancel on the decoder back to `res`.
+			source = pipeline(res, make(), () => {});
+		}
+		body = Readable.toWeb(source);
+	}
+	try {
+		return new Response(body, { status, statusText: res.statusMessage ?? "", headers });
+	} catch {
+		// A reason phrase the constructor refuses is dropped.
+		return new Response(body, { status, statusText: "", headers });
+	}
+}

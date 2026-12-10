@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T20:28:26-08:00 (1796876906)
+ *	@Last modified time: 2026-12-09T21:19:52-08:00 (1796879992)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -15,9 +15,10 @@
 
 import slothlet from "@cldmv/slothlet";
 import { fileURLToPath } from "node:url";
-import { normalizeConfig, normalizeCredentials } from "./lib/config.mjs";
+import { normalizeCredentials, resolveConfig } from "./lib/config.mjs";
 import { createLegacyAuth, createOfficialTransport, shutdownRefusal } from "./lib/auth-client.mjs";
 import { ValidationError } from "./lib/errors.mjs";
+import { pinnedFetchFor } from "./lib/tls/pinned-fetch.mjs";
 import { bindInstance } from "#registry";
 
 // The opt-in controller address detection: it runs BEFORE `createUnifi` (which
@@ -26,6 +27,9 @@ export { detectController } from "./lib/detect.mjs";
 // The credential-free check that an address is a UniFi controller: it too runs BEFORE `createUnifi`
 // (whose first request sends the API key or the login), so it is a named export of the entry.
 export { identifyController } from "./lib/identify.mjs";
+// The SPKI-pinned fetch and the trust-on-first-use reader for self-signed controllers (CLDMV/lib-unifi#29): named exports of the entry too.
+export { createPinnedFetch } from "./lib/tls/pinned-fetch.mjs";
+export { readSpkiPin } from "./lib/tls/read-pin.mjs";
 
 /**
  * @fileoverview The library entry: `createUnifi` composes the library's own
@@ -121,12 +125,13 @@ export { identifyController } from "./lib/identify.mjs";
  * await unifi.clients.fixed.ip.set("00:00:5e:00:53:01", "192.0.2.10", { dryRun: true });
  */
 export async function createUnifi(config = {}) {
-	// The config is validated FIRST: `normalizeConfig` reads nothing from the
+	// The config is validated FIRST: `resolveConfig` reads nothing from the
 	// credentials, and a refused config must not call the caller's credential
-	// getter (a secret-store read, say) for nothing (CLDMV/lib-unifi#22).
-	let settings;
+	// getter (a secret-store read, say) for nothing (CLDMV/lib-unifi#22). The
+	// SPKI pins are parsed here too, so a bad pin list is refused before it.
+	let resolved;
 	try {
-		settings = normalizeConfig(config);
+		resolved = resolveConfig(config);
 	} catch (err) {
 		// A native promise passed as `credentials` already exists and cannot be "not called":
 		// when it rejects, nobody awaits it any more, so mark it handled (the ConfigError is the error).
@@ -149,24 +154,15 @@ export async function createUnifi(config = {}) {
 	// or anything that can send one (asserted by
 	// tests/credentials.test.vitest.mjs and tests/exfil.test.vitest.mjs).
 	const sealed = normalizeCredentials({ ...config, credentials });
-	const legacyAuth = createLegacyAuth({
-		fetch: settings.fetch,
-		credentials: sealed.legacy,
-		baseUrl: settings.baseUrl,
-		site: settings.site,
-		timeoutMs: settings.timeoutMs,
-		loginTimeoutMs: settings.loginTimeoutMs,
-		userAgent: settings.userAgent
-	});
-	const officialTransport = createOfficialTransport({
-		fetch: settings.fetch,
-		apiKey: sealed.apiKey,
-		baseUrl: settings.baseUrl,
-		officialBase: settings.officialBase,
-		site: settings.site,
-		timeoutMs: settings.timeoutMs,
-		userAgent: settings.userAgent
-	});
+	// With `tls.spkiPins` the factory builds the pinned fetch itself, AFTER the config and the credentials are
+	// resolved: a refused config or a throwing credential getter leaves no agent behind. The context and the
+	// settings carry the fetch function (as they carry a caller's), never the agent and never a pin value.
+	const pinned = resolved.spkiPins
+		? pinnedFetchFor(resolved.spkiPins, Math.max(resolved.settings.timeoutMs, resolved.settings.loginTimeoutMs))
+		: null;
+	const settings = pinned ? { ...resolved.settings, fetch: pinned.fetch } : resolved.settings;
+	let legacyAuth = null;
+	let officialTransport = null;
 	// The bound entry exposes ONLY the route-table dispatches (review M-1):
 	// `call(leafName, args)` answers the official and legacy request paths —
 	// `args.table` ("official" | "legacy") picks the route table, the one thing
@@ -189,97 +185,124 @@ export async function createUnifi(config = {}) {
 	const revoke = () => {
 		if (closed) return;
 		closed = true;
-		legacyAuth.close();
-		officialTransport.close();
+		legacyAuth?.close();
+		officialTransport?.close();
+		// The pinned agent last: every connection it holds closes with the instance.
+		pinned?.close();
 	};
-	const entry = Object.freeze({
-		call: async (leafName, args = {}) => {
-			if (closed) throw shutdownRefusal();
-			const table = args?.table;
-			if (table === "legacy") return legacyAuth.call(leafName, args);
-			if (table === "official") return officialTransport.call(leafName, args);
-			throw new ValidationError(
-				"VALIDATION_ROUTE",
-				`call() needs args.table "legacy" or "official" — no route table answers ${JSON.stringify(String(table ?? ""))}`
-			);
-		},
-		page: async (leafName, args = {}) => {
-			if (closed) throw shutdownRefusal();
-			return officialTransport.page(leafName, args);
-		}
-	});
-	// bindInstance creates the per-instance key and the lifecycle wiring: the
-	// config-level `init` handler registers the entry under the key at the cold
-	// start (and at a restart's init), `shutdown` releases it — both pinned to
-	// slothlet's lifecycle token, both re-subscribed on every load, so the
-	// release wiring survives a reload (a runtime `lifecycle.on` belongs to the
-	// old emitter and is dropped by it). A NON-RESTART shutdown is terminal:
-	// the registry calls `revoke` and refuses every later init, with any
-	// token. The key goes into the context: it is the one object the factory
-	// and the leaves share, and it is `===` itself across reload(),
-	// reload({keepInstanceID:true}) and restart() (that option becomes
-	// `reload({ instance: "keep" })` at the slothlet 4.0 bump — swap it here,
-	// in src/lib/registry.mjs, src/lib/crud.mjs and the README). The handle is
-	// a frozen nullary arrow — see src/lib/registry.mjs for why not a plain
-	// object (a run()/scope() envelope deep-clones the context).
-	const { key: instanceHandle, lifecycle, verify, release } = bindInstance(entry, revoke);
-	const composed = await slothlet({
-		// A path string in node mode (the layout doc's shape: the api/ folder
-		// next to this entry, resolved the same from src/ and from dist/).
-		base: fileURLToPath(new URL("./api/", import.meta.url)),
-		mode: "eager",
-		context: {
-			unifi: {
-				...settings,
-				// Non-secret availability flags the probe gates on (the VALUES are
-				// only inside the closures — which the context does not carry).
-				hasApiKey: sealed.apiKey !== null,
-				hasLegacy: Boolean(sealed.legacy.username) && sealed.legacy.password !== null && sealed.legacy.password !== undefined,
-				// The registry binding's per-instance handle (a frozen nullary
-				// function — see above for why not a frozen {}): the leaves look
-				// their transport entry up with it. No credential, no transport —
-				// an object holding it can reach the entry only through the
-				// route-table dispatches, which is what a leaf gets anyway.
-				handle: instanceHandle
-			}
-		},
-		// The registry entry's whole life is wired through the CONFIG-LEVEL
-		// lifecycle subscribers, not a runtime `lifecycle.on`.
-		lifecycle
-	});
-	// r6 M-2: exactly ONE init call — the factory's own — must have bound the
-	// entry by now. The store's config.lifecycle is reachable before the
-	// genuine init emits, so a stranger could have pinned its own token first
-	// (the r5 probe P race); every init invocation is counted, refused ones
-	// included, and anything but exactly one is a fail-closed path: revoke
-	// FIRST (r8 N-2 — the entry closes and the credentials drop before
-	// anything below awaits, so the poisoned compose never sits bound with
-	// live credentials across the shutdown), then tear slothlet's instance
-	// down best-effort (the registry's shutdown handler runs with the genuine
-	// token and refuses nothing — `revoke` is idempotent — so no
-	// WARNING_LIFECYCLE_HANDLER_ERROR is logged, r7 nit), then release the
-	// instance unconditionally and rethrow.
+	// Everything from here to the return revokes on ANY throw (a closure that fails to build, a bindInstance or
+	// slothlet() failure): the closures and the pinned agent never outlive a compose that did not finish.
 	try {
-		verify();
-	} catch (error) {
-		// Revoke before anything awaits (r8 N-2): `revoke` closes the entry and
-		// drops the credentials and every session. slothlet's shutdown then runs
-		// the registry's shutdown handler with the genuine token — it refuses
-		// nothing (the closure is not yet `terminated`, and `revoke` is
-		// idempotent), so the race path stays quiet. `release` is the
-		// unconditional belt-and-braces teardown — it sets `terminated`, drops
-		// the binding and runs the idempotent `revoke`.
-		revoke();
+		legacyAuth = createLegacyAuth({
+			fetch: settings.fetch,
+			credentials: sealed.legacy,
+			baseUrl: settings.baseUrl,
+			site: settings.site,
+			timeoutMs: settings.timeoutMs,
+			loginTimeoutMs: settings.loginTimeoutMs,
+			userAgent: settings.userAgent
+		});
+		officialTransport = createOfficialTransport({
+			fetch: settings.fetch,
+			apiKey: sealed.apiKey,
+			baseUrl: settings.baseUrl,
+			officialBase: settings.officialBase,
+			site: settings.site,
+			timeoutMs: settings.timeoutMs,
+			userAgent: settings.userAgent
+		});
+		const entry = Object.freeze({
+			call: async (leafName, args = {}) => {
+				if (closed) throw shutdownRefusal();
+				const table = args?.table;
+				if (table === "legacy") return legacyAuth.call(leafName, args);
+				if (table === "official") return officialTransport.call(leafName, args);
+				throw new ValidationError(
+					"VALIDATION_ROUTE",
+					`call() needs args.table "legacy" or "official" — no route table answers ${JSON.stringify(String(table ?? ""))}`
+				);
+			},
+			page: async (leafName, args = {}) => {
+				if (closed) throw shutdownRefusal();
+				return officialTransport.page(leafName, args);
+			}
+		});
+		// bindInstance creates the per-instance key and the lifecycle wiring: the
+		// config-level `init` handler registers the entry under the key at the cold
+		// start (and at a restart's init), `shutdown` releases it — both pinned to
+		// slothlet's lifecycle token, both re-subscribed on every load, so the
+		// release wiring survives a reload (a runtime `lifecycle.on` belongs to the
+		// old emitter and is dropped by it). A NON-RESTART shutdown is terminal:
+		// the registry calls `revoke` and refuses every later init, with any
+		// token. The key goes into the context: it is the one object the factory
+		// and the leaves share, and it is `===` itself across reload(),
+		// reload({keepInstanceID:true}) and restart() (that option becomes
+		// `reload({ instance: "keep" })` at the slothlet 4.0 bump — swap it here,
+		// in src/lib/registry.mjs, src/lib/crud.mjs and the README). The handle is
+		// a frozen nullary arrow — see src/lib/registry.mjs for why not a plain
+		// object (a run()/scope() envelope deep-clones the context).
+		const { key: instanceHandle, lifecycle, verify, release } = bindInstance(entry, revoke);
+		const composed = await slothlet({
+			// A path string in node mode (the layout doc's shape: the api/ folder
+			// next to this entry, resolved the same from src/ and from dist/).
+			base: fileURLToPath(new URL("./api/", import.meta.url)),
+			mode: "eager",
+			context: {
+				unifi: {
+					...settings,
+					// Non-secret availability flags the probe gates on (the VALUES are
+					// only inside the closures — which the context does not carry).
+					hasApiKey: sealed.apiKey !== null,
+					hasLegacy: Boolean(sealed.legacy.username) && sealed.legacy.password !== null && sealed.legacy.password !== undefined,
+					// The registry binding's per-instance handle (a frozen nullary
+					// function — see above for why not a frozen {}): the leaves look
+					// their transport entry up with it. No credential, no transport —
+					// an object holding it can reach the entry only through the
+					// route-table dispatches, which is what a leaf gets anyway.
+					handle: instanceHandle
+				}
+			},
+			// The registry entry's whole life is wired through the CONFIG-LEVEL
+			// lifecycle subscribers, not a runtime `lifecycle.on`.
+			lifecycle
+		});
+		// r6 M-2: exactly ONE init call — the factory's own — must have bound the
+		// entry by now. The store's config.lifecycle is reachable before the
+		// genuine init emits, so a stranger could have pinned its own token first
+		// (the r5 probe P race); every init invocation is counted, refused ones
+		// included, and anything but exactly one is a fail-closed path: revoke
+		// FIRST (r8 N-2 — the entry closes and the credentials drop before
+		// anything below awaits, so the poisoned compose never sits bound with
+		// live credentials across the shutdown), then tear slothlet's instance
+		// down best-effort (the registry's shutdown handler runs with the genuine
+		// token and refuses nothing — `revoke` is idempotent — so no
+		// WARNING_LIFECYCLE_HANDLER_ERROR is logged, r7 nit), then release the
+		// instance unconditionally and rethrow.
 		try {
-			await composed.slothlet.shutdown();
-		} catch {
-			// Best-effort: the entry is already closed over, so nothing can send
-			// a credentialed request even if slothlet's own teardown errors.
+			verify();
+		} catch (error) {
+			// Revoke before anything awaits (r8 N-2): `revoke` closes the entry and
+			// drops the credentials and every session. slothlet's shutdown then runs
+			// the registry's shutdown handler with the genuine token — it refuses
+			// nothing (the closure is not yet `terminated`, and `revoke` is
+			// idempotent), so the race path stays quiet. `release` is the
+			// unconditional belt-and-braces teardown — it sets `terminated`, drops
+			// the binding and runs the idempotent `revoke`.
+			revoke();
+			try {
+				await composed.slothlet.shutdown();
+			} catch {
+				// Best-effort: the entry is already closed over, so nothing can send
+				// a credentialed request even if slothlet's own teardown errors.
+			}
+			release();
+			throw error;
 		}
-		release();
+		return composed;
+	} catch (error) {
+		revoke();
 		throw error;
 	}
-	return composed;
 }
 
 export default createUnifi;

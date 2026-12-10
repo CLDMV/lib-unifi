@@ -7,13 +7,13 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T20:04:39-08:00 (1796875479)
+ *	@Last modified time: 2026-12-09T21:19:52-08:00 (1796879992)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
-import { ApiError, AuthError, CapabilityError, TransportError, ValidationError } from "./errors.mjs";
+import { ApiError, AuthError, CapabilityError, TransportError, ValidationError, findTlsPinError } from "./errors.mjs";
 import { LEGACY_PREFIX, UNIFI_OS_PREFIX } from "./config.mjs";
 import { resolveUrl } from "./url.mjs";
 
@@ -338,6 +338,9 @@ export function createLegacyAuth(auth) {
 		const key = siteKey || auth.site;
 		const startedAt = Date.now();
 		let osError;
+		// A pin mismatch in step 1 is remembered: step 2 still tries (it sends nothing unless that port's key is pinned too),
+		// and if neither step succeeds the mismatch is thrown, not an AuthError that reads as a refused password.
+		let osPinError = null;
 
 		// --- Step 1: UniFi OS login on the baseUrl's own port (443 by default) ---
 		const osLoginUrl = new URL("/api/auth/login", auth.baseUrl);
@@ -379,6 +382,7 @@ export function createLegacyAuth(auth) {
 				`UniFi OS login to ${osLoginUrl} answered ${res.status}${cookies ? "" : " with no session cookie"}`
 			);
 		} catch (err) {
+			osPinError = findTlsPinError(err);
 			osError = new AuthError("AUTH_LOGIN_FAILED", `UniFi OS login to ${osLoginUrl} failed: ${err?.message ?? err}`);
 		}
 
@@ -428,6 +432,8 @@ export function createLegacyAuth(auth) {
 			// throw, or setSession's) is the answer, never AUTH_LOGIN_FAILED.
 			if (closed) throw shutdownRefusal();
 			sessions.delete(key);
+			const pinFailure = osPinError ?? findTlsPinError(err);
+			if (pinFailure) throw pinFailure;
 			throw new AuthError("AUTH_LOGIN_FAILED", `login failed after ${Date.now() - startedAt}ms total (UniFi OS + legacy attempts)`, {
 				attempts: [osError?.message, err?.message].filter(Boolean)
 			});
@@ -513,6 +519,9 @@ export function createLegacyAuth(auth) {
 				redirect: "manual"
 			});
 		} catch (err) {
+			// A pin mismatch is not a transport failure: it is thrown as it is, never retried or wrapped.
+			const pinFailure = findTlsPinError(err);
+			if (pinFailure) throw pinFailure;
 			throw new TransportError("TRANSPORT_REQUEST_FAILED", `${plan.method} ${requestUrl} failed: ${err?.message ?? err}`);
 		}
 
@@ -674,7 +683,9 @@ export function createLegacyAuth(auth) {
 			if (!res.ok) return null;
 			const body = await res.json();
 			return { data: body?.data?.[0] ?? null, body };
-		} catch {
+		} catch (err) {
+			const pinFailure = findTlsPinError(err);
+			if (pinFailure) throw pinFailure;
 			return null;
 		}
 	}
@@ -709,8 +720,10 @@ export function createLegacyAuth(auth) {
 				const res = await auth.fetch(`${hostUrl}${path}`, { signal, redirect: "manual" });
 				const text = await res.text();
 				if (res.ok || text.includes("Cannot GET /api")) return kind;
-			} catch {
-				/* the controller did not answer as this device type */
+			} catch (err) {
+				// A pin mismatch ends the detection; any other failure only means "not this device type".
+				const pinFailure = findTlsPinError(err);
+				if (pinFailure) throw pinFailure;
 			}
 		}
 		return "unknown";
@@ -929,6 +942,8 @@ export function createOfficialTransport(transport) {
 				redirect: "manual"
 			});
 		} catch (err) {
+			const pinFailure = findTlsPinError(err);
+			if (pinFailure) throw pinFailure;
 			throw new TransportError("TRANSPORT_REQUEST_FAILED", `${method} ${url} failed: ${err?.message ?? err}`);
 		}
 

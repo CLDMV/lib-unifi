@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T20:04:40-08:00 (1796875480)
+ *	@Last modified time: 2026-12-09T21:19:52-08:00 (1796879992)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -18,6 +18,7 @@ import { context } from "@cldmv/slothlet/runtime";
 import { getProbeCache, setProbeCache } from "./session.mjs";
 import { transports } from "./crud.mjs";
 import { officialInfo, resolveOfficialSiteId } from "./transport/official.mjs";
+import { findTlsPinError } from "./errors.mjs";
 
 /**
  * @fileoverview The capability probe — the port of unifi-cli's endpoint-type
@@ -75,7 +76,10 @@ async function legacyProbe(leafName, siteKey) {
 	try {
 		const body = await transports().call(leafName, { table: "legacy", siteKey, relogin: false });
 		return body !== null && body !== undefined;
-	} catch {
+	} catch (err) {
+		// A pin mismatch fails the probe: it is not "this capability is absent".
+		const pinFailure = findTlsPinError(err);
+		if (pinFailure) throw pinFailure;
 		return false;
 	}
 }
@@ -88,7 +92,9 @@ async function officialProbe(leafName) {
 	try {
 		await transports().page(leafName, { offset: 0, limit: 1 });
 		return true;
-	} catch {
+	} catch (err) {
+		const pinFailure = findTlsPinError(err);
+		if (pinFailure) throw pinFailure;
 		return false;
 	}
 }
@@ -117,6 +123,9 @@ async function probeLegacy(siteKey) {
 	try {
 		await entry.call("session.login", { table: "legacy", siteKey });
 	} catch (err) {
+		// A pin mismatch is not a login failure and is not classified: the probe rejects with it.
+		const pinFailure = findTlsPinError(err);
+		if (pinFailure) throw pinFailure;
 		// The probe classifies; it does not raise. The failure reason rides the
 		// report so callers can tell a refused login from an unreachable one.
 		return { authError: { code: err?.code ?? "AUTH_LOGIN_FAILED", message: err?.message ?? String(err), attempts: err?.attempts ?? null } };
@@ -204,7 +213,8 @@ async function probeLegacy(siteKey) {
  * `fetch` and `timeoutMs` it uses are the settings `createUnifi` validated at
  * compose time; a `context.run({ unifi: { ... } })` override of either has no
  * effect on it. The context only supplies the non-secret availability flags
- * and labels (`site`, `hasApiKey`, `hasLegacy`, `tls`).
+ * and labels (`site`, `hasApiKey`, `hasLegacy`, `tls`). A pin mismatch rejects the probe
+ * with the `TlsPinError` and nothing is cached.
  * @param {{ refresh?: boolean }} [options]
  * @returns {Promise<object>} the capability report
  */
@@ -234,9 +244,9 @@ export async function runProbe(options = {}) {
 		// Official surface failure (the API key refused, or the info/site list
 		// unreachable) — so a silently-degraded all-legacy instance is visible.
 		officialError: null,
-		// TLS pinning is the caller's fetch's business; the report only says how
-		// many pins were configured (the values are never stored or reported).
-		tls: { spkiPins: config.tls.spkiPins }
+		// How many pins were configured and whether the library enforces them (it
+		// built the pinned fetch itself). The values are never stored or reported.
+		tls: { spkiPins: config.tls.spkiPins, pinned: config.tls.pinned }
 	};
 
 	if (config.hasApiKey) {
@@ -259,6 +269,9 @@ export async function runProbe(options = {}) {
 			result.dns.forward = policiesOk ? "official" : "none";
 			if (info.applicationVersion) result.version = info.applicationVersion;
 		} catch (err) {
+			// A pin mismatch is not an unusable surface: the probe rejects with it and caches nothing.
+			const pinFailure = findTlsPinError(err);
+			if (pinFailure) throw pinFailure;
 			// The official surface answered nothing usable — fall through to
 			// legacy, but say why: a refused key with working legacy credentials
 			// degrades silently otherwise.

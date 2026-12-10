@@ -6,15 +6,15 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-12-09T19:21:28-08:00 (1796872888)
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-09T21:19:52-08:00 (1796879992)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 import { self } from "@cldmv/slothlet/runtime";
-import { CapabilityError, ValidationError } from "../../../lib/errors.mjs";
+import { CapabilityError, ValidationError, findTlsPinError } from "../../../lib/errors.mjs";
 import { resolveWritableLane } from "../../../lib/ip-lane.mjs";
 import { writeDeviceConfig } from "../../../lib/device-config.mjs";
 import { canonicalIpv4 } from "../../../lib/devices/ip-plan.mjs";
@@ -264,6 +264,9 @@ export default async function apply(plan, options = {}) {
 					} catch (error) {
 						// A transport error leaves the write state unknown; a rejection from the controller is a plain failure.
 						if (error?.refused === true) refused.add(entry.mac);
+						// A pin mismatch halts the run whatever `continueOnError` says: every later request would meet the same key.
+						// Nothing was sent for the row, so it is a plain failure, not `unknown`.
+						if (findTlsPinError(error)) halted = true;
 						settle(entry, {
 							status: error?.name === "TransportError" ? "unknown" : "failed",
 							error: describeError(error),

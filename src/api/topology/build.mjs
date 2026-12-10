@@ -7,14 +7,14 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T17:22:12-08:00 (1796865732)
+ *	@Last modified time: 2026-12-09T21:19:52-08:00 (1796879992)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 import { self } from "@cldmv/slothlet/runtime";
-import { CapabilityError } from "../../lib/errors.mjs";
+import { CapabilityError, findTlsPinError } from "../../lib/errors.mjs";
 import { legacyRead, officialGate, officialGet, officialRead, requireLegacy } from "../../lib/crud.mjs";
 import { legacyNetworkFromRow, officialNetworkFromDetail } from "../../lib/normalize/network.mjs";
 import { buildTopology, readTopologyOptions } from "../../lib/topology/build.mjs";
@@ -103,10 +103,17 @@ export default async function build(options = {}) {
 
 /**
  * A failure that is not about one read: the instance was shut down (`TRANSPORT_NOT_REGISTERED`), the credentials were refused
- * (an `AuthError`, whose codes all start with `AUTH_`, or a 401 / 403 from a controller). Those fail the build; a 404, 5xx, 429, timeout or transport failure does not.
+ * (an `AuthError`, whose codes all start with `AUTH_`, or a 401 / 403 from a controller), or the controller's key matched no SPKI pin (a `TlsPinError`).
+ * Those fail the build; a 404, 5xx, 429, timeout or transport failure does not.
  */
 function mustPropagate(err) {
-	return err?.code === "TRANSPORT_NOT_REGISTERED" || String(err?.code).startsWith("AUTH_") || err?.status === 401 || err?.status === 403;
+	return (
+		err?.code === "TRANSPORT_NOT_REGISTERED" ||
+		String(err?.code).startsWith("AUTH_") ||
+		err?.status === 401 ||
+		err?.status === 403 ||
+		findTlsPinError(err) !== null
+	);
 }
 
 /** The legacy networks, mapped the way `networks.list` maps them. */

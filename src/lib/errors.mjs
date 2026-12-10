@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T13:31:15-08:00 (1796851875)
+ *	@Last modified time: 2026-12-09T21:19:52-08:00 (1796879992)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -124,6 +124,43 @@ export class FixedIpWriteError extends UnifiError {
 	}
 }
 
+/**
+ * The key a TLS connection presented matched none of the configured SPKI pins (or no key could be read).
+ * Never wrapped into another error and never retried: the connection was refused before one byte of the
+ * request was written. Codes: TLS_PIN_MISMATCH, TLS_PIN_NO_CERTIFICATE (no certificate, a resumed session
+ * or an unreadable certificate), TLS_PIN_NOT_HTTPS. `observedPin` is the key's own pin (`sha256/<base64>`,
+ * public, safe to show) or null; `host` and `port` name the endpoint. The configured pin values, the path,
+ * the headers and the body are never on it.
+ */
+export class TlsPinError extends UnifiError {
+	/**
+	 * @param {string} code
+	 * @param {string} message
+	 * @param {{ observedPin?: string|null, host?: string|null, port?: number|null, cause?: unknown }} [options]
+	 */
+	constructor(code, message, options = {}) {
+		super(code, message, options);
+		this.observedPin = options.observedPin ?? null;
+		this.host = options.host ?? null;
+		this.port = options.port ?? null;
+	}
+}
+
+/**
+ * Finds a `TlsPinError` in an error or its `cause` chain (at most four links deep). A pin error is
+ * rethrown as it is wherever a catch would otherwise convert, retry or swallow an error.
+ * @param {unknown} err
+ * @returns {TlsPinError|null}
+ */
+export function findTlsPinError(err) {
+	let current = err;
+	for (let depth = 0; depth <= 4 && current; depth++) {
+		if (current.name === "TlsPinError" && typeof current.code === "string" && current.code.startsWith("TLS_PIN_")) return current;
+		current = current.cause;
+	}
+	return null;
+}
+
 /** The class names the type guard recognizes across instance boundaries. */
 const UNIFI_ERROR_NAMES = new Set([
 	"UnifiError",
@@ -135,7 +172,8 @@ const UNIFI_ERROR_NAMES = new Set([
 	"ValidationError",
 	"BatchError",
 	"FixedIpWriteError",
-	"DetectError"
+	"DetectError",
+	"TlsPinError"
 ]);
 
 /**

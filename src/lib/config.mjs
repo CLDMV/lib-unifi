@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T08:59:41-08:00 (1796835581)
+ *	@Last modified time: 2026-12-09T21:19:52-08:00 (1796879992)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -15,6 +15,7 @@
 
 import { ConfigError } from "./errors.mjs";
 import { redactUserinfo } from "./redact.mjs";
+import { readSpkiPinsOption } from "./tls/pins.mjs";
 
 /**
  * @fileoverview The factory config model, ported from unifi-cli's
@@ -79,7 +80,7 @@ export const MAX_TIMEOUT_MS = 2147483647;
  * @returns {number} an integer from 1 to MAX_TIMEOUT_MS
  * @throws {ConfigError} CONFIG_TIMEOUT_INVALID
  */
-function normalizeTimeout(name, value, fallback) {
+export function normalizeTimeout(name, value, fallback) {
 	if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return fallback;
 	if (!Number.isInteger(value) || value > MAX_TIMEOUT_MS) {
 		throw new ConfigError("CONFIG_TIMEOUT_INVALID", `${name} must be an integer from 1 to ${MAX_TIMEOUT_MS} (milliseconds): got ${value}`);
@@ -88,35 +89,17 @@ function normalizeTimeout(name, value, fallback) {
 }
 
 /**
- * Normalizes and validates the factory's non-secret settings. Throws
- * ConfigError on anything the library cannot build requests from.
+ * Validates a controller address and returns its parsed origin. The checks (and their `ConfigError`
+ * codes) are `createUnifi`'s, shared with `identifyController` and `readSpkiPin`.
  *
- * @param {{
- *   baseUrl: string,
- *   fetch: typeof fetch,
- *   site?: string,
- *   officialBase?: string,
- *   timeoutMs?: number,
- *   loginTimeoutMs?: number,
- * }} raw
- * @returns {{
- *   baseUrl: string, origin: string, fetch: typeof fetch, site: string,
- *   tls: { spkiPins: number|null }, officialBase: string,
- *   timeoutMs: number, loginTimeoutMs: number, userAgent: string,
- * }} the settings — `baseUrl` is the parsed ORIGIN (review S-1); no credential
- *   value on it; `tls.spkiPins` carries only the COUNT of configured pins
- *   (pinning is the injected fetch's business, and the values are never
- *   reported anywhere)
+ * @param {unknown} rawBaseUrl
+ * @returns {URL} the parsed address, https, no userinfo, query, fragment or path
+ * @throws {ConfigError} CONFIG_BASE_URL_REQUIRED, CONFIG_BASE_URL_INVALID, CONFIG_BASE_URL_USERINFO, CONFIG_BASE_URL_QUERY,
+ *   CONFIG_BASE_URL_FRAGMENT, CONFIG_BASE_URL_SCHEME, CONFIG_BASE_URL_PATH
  */
-export function normalizeConfig(raw = {}) {
-	if (typeof raw?.baseUrl !== "string" || raw.baseUrl.trim() === "") {
-		throw new ConfigError("CONFIG_BASE_URL_REQUIRED", 'createUnifi requires a `baseUrl`, e.g. "https://192.0.2.1"');
-	}
-	if (typeof raw.fetch !== "function") {
-		throw new ConfigError("CONFIG_FETCH_REQUIRED", "createUnifi requires an injected `fetch` — the library never opens sockets itself");
-	}
-
-	let baseUrl = raw.baseUrl.trim();
+export function normalizeBaseUrl(rawBaseUrl) {
+	assertBaseUrlGiven(rawBaseUrl);
+	let baseUrl = rawBaseUrl.trim();
 	if (!/^https?:\/\//i.test(baseUrl)) {
 		baseUrl = `https://${baseUrl.replace(/^\/+/, "")}`;
 	}
@@ -133,7 +116,7 @@ export function normalizeConfig(raw = {}) {
 	// is refused above all else, but a value that hides it somewhere the parser
 	// does not read as userinfo (a backslash form, an `@` in a query) must not
 	// carry it into a message either.
-	const shown = JSON.stringify(redactUserinfo(raw.baseUrl));
+	const shown = JSON.stringify(redactUserinfo(rawBaseUrl));
 	// S-A2: a baseUrl that carries anything but an origin is refused. Userinfo
 	// would put a credential-looking value in every URL the library builds and
 	// leak it to logs; a query or a fragment has nothing to attach to; plain
@@ -162,27 +145,101 @@ export function normalizeConfig(raw = {}) {
 	if (parsed.pathname !== "" && parsed.pathname !== "/") {
 		throw new ConfigError("CONFIG_BASE_URL_PATH", `baseUrl must name the console origin only — a path is not supported: ${shown}`);
 	}
+	return parsed;
+}
+
+/** Throws CONFIG_BASE_URL_REQUIRED unless `value` is a non-blank string. */
+function assertBaseUrlGiven(value) {
+	if (typeof value !== "string" || value.trim() === "") {
+		throw new ConfigError("CONFIG_BASE_URL_REQUIRED", 'createUnifi requires a `baseUrl`, e.g. "https://192.0.2.1"');
+	}
+}
+
+/**
+ * Normalizes and validates the factory's non-secret settings and reads the SPKI pins. Throws
+ * ConfigError on anything the library cannot build requests from. The order is part of the contract:
+ * the base URL is required first, then the pins are parsed, then `fetch` against pins, and only then is
+ * the rest read, so a refused config never reaches the credential getter (CLDMV/lib-unifi#22).
+ * `raw.tls` and `raw.tls.spkiPins` are each read once.
+ *
+ * @param {{
+ *   baseUrl: string,
+ *   fetch?: typeof fetch,
+ *   site?: string,
+ *   officialBase?: string,
+ *   tls?: { spkiPins?: string[] },
+ *   timeoutMs?: number,
+ *   loginTimeoutMs?: number,
+ * }} raw
+ * @returns {{
+ *   settings: {
+ *     baseUrl: string, origin: string, fetch: typeof fetch|null, site: string,
+ *     tls: { spkiPins: number|null, pinned: boolean }, officialBase: string,
+ *     timeoutMs: number, loginTimeoutMs: number, userAgent: string,
+ *   },
+ *   spkiPins: Buffer[]|null
+ * }} `settings.baseUrl` is the parsed ORIGIN (review S-1); no credential value and no pin value on it;
+ *   `settings.fetch` is the caller's fetch or null (the factory then builds the pinned one);
+ *   `settings.tls.spkiPins` is only the COUNT of distinct pins; `spkiPins` holds the parsed 32-byte
+ *   digests for the factory to build the pinned fetch from, and never goes on a context
+ * @throws {ConfigError} CONFIG_BASE_URL_REQUIRED, CONFIG_TLS_INVALID, CONFIG_TLS_PINS_INVALID, CONFIG_TLS_PIN_INVALID,
+ *   CONFIG_FETCH_REQUIRED, CONFIG_TLS_PINS_WITH_FETCH, the base URL codes of `normalizeBaseUrl`, CONFIG_OFFICIAL_BASE_INVALID, CONFIG_TIMEOUT_INVALID
+ */
+export function resolveConfig(raw = {}) {
+	assertBaseUrlGiven(raw?.baseUrl);
+	const spkiPins = readSpkiPinsOption(raw.tls);
+	const given = raw.fetch;
+	const callerFetch = typeof given === "function" ? given : null;
+	if (given !== undefined && given !== null && callerFetch === null) {
+		throw new ConfigError("CONFIG_FETCH_REQUIRED", "`fetch` must be a function");
+	}
+	if (spkiPins !== null && callerFetch !== null) {
+		throw new ConfigError(
+			"CONFIG_TLS_PINS_WITH_FETCH",
+			"`fetch` and `tls.spkiPins` cannot be given together: a caller's fetch would not be bound to the pins. Pass one of them"
+		);
+	}
+	if (spkiPins === null && callerFetch === null) {
+		throw new ConfigError(
+			"CONFIG_FETCH_REQUIRED",
+			"createUnifi requires a `fetch` (the library never opens sockets for a caller's fetch), or `tls.spkiPins` so it can build a pinned one"
+		);
+	}
+	const parsed = normalizeBaseUrl(raw.baseUrl);
 	const origin = parsed.origin;
 	const officialBase = normalizeOfficialBase(raw.officialBase);
 
 	return {
-		// The ORIGIN only (review S-1): a bare `?` or `#` parses to an empty
-		// search/hash and slips past the refusals above, but the raw string must
-		// not be stored — concatenated into a request URL its `?` turns the whole
-		// path into a query and the credentialed request lands on `GET /`.
-		baseUrl: origin,
-		origin,
-		fetch: raw.fetch,
-		site: typeof raw.site === "string" && raw.site.trim() !== "" ? raw.site.trim() : "default",
-		// TLS pinning is the injected fetch's business (the caller binds it); the
-		// library only counts the configured pins so capabilities() can report
-		// that pinning was asked for. The pin VALUES are not stored anywhere.
-		tls: { spkiPins: Array.isArray(raw.tls?.spkiPins) ? raw.tls.spkiPins.length : null },
-		officialBase,
-		timeoutMs: normalizeTimeout("timeoutMs", raw.timeoutMs, 10000),
-		loginTimeoutMs: normalizeTimeout("loginTimeoutMs", raw.loginTimeoutMs, 8000),
-		userAgent: "@cldmv/lib-unifi"
+		settings: {
+			// The ORIGIN only (review S-1): a bare `?` or `#` parses to an empty
+			// search/hash and slips past the refusals above, but the raw string must
+			// not be stored — concatenated into a request URL its `?` turns the whole
+			// path into a query and the credentialed request lands on `GET /`.
+			baseUrl: origin,
+			origin,
+			fetch: callerFetch,
+			site: typeof raw.site === "string" && raw.site.trim() !== "" ? raw.site.trim() : "default",
+			// Only the count and whether the library builds the pinned fetch itself:
+			// capabilities() reports both. The pin VALUES are not stored anywhere on
+			// the settings.
+			tls: { spkiPins: spkiPins === null ? null : spkiPins.length, pinned: spkiPins !== null },
+			officialBase,
+			timeoutMs: normalizeTimeout("timeoutMs", raw.timeoutMs, 10000),
+			loginTimeoutMs: normalizeTimeout("loginTimeoutMs", raw.loginTimeoutMs, 8000),
+			userAgent: "@cldmv/lib-unifi"
+		},
+		spkiPins
 	};
+}
+
+/**
+ * The settings half of `resolveConfig`, for callers that take a caller's fetch only.
+ * @param {Parameters<typeof resolveConfig>[0]} [raw]
+ * @returns {ReturnType<typeof resolveConfig>["settings"]}
+ * @throws {ConfigError} as `resolveConfig`
+ */
+export function normalizeConfig(raw = {}) {
+	return resolveConfig(raw).settings;
 }
 
 /**

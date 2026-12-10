@@ -7,14 +7,14 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T15:27:27-08:00 (1796858847)
+ *	@Last modified time: 2026-12-09T21:19:52-08:00 (1796879992)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 import { self } from "@cldmv/slothlet/runtime";
-import { ValidationError } from "../../../../lib/errors.mjs";
+import { ValidationError, findTlsPinError } from "../../../../lib/errors.mjs";
 import {
 	comparePassword,
 	currentOf,
@@ -149,8 +149,13 @@ export default async function apply(plan, users, options = {}) {
 		const same = ["vlan", "tunnelType", "tunnelMediumType"].every((key) => now[key] === entry.current[key]);
 		return same && comparePassword(row, passwords.get(entry.name)) === entry.passwordChanged ? null : "current-changed";
 	};
-	const outcome = (error) => ({ status: error?.name === "TransportError" ? "unknown" : "failed", error: safeError(error, secrets) });
 	let halted = false;
+	// A pin mismatch means the controller is not the one that was pinned: it is a plain failure (nothing was sent) and
+	// it halts the run whatever `continueOnError` says, since every later request would meet the same key.
+	const outcome = (error) => {
+		if (findTlsPinError(error)) halted = true;
+		return { status: error?.name === "TransportError" ? "unknown" : "failed", error: safeError(error, secrets) };
+	};
 	const bad = (entry) => ["failed", "unknown"].includes(results.get(entry.name)?.status);
 
 	const runnable = (list) => {

@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T13:56:47-08:00 (1796853407)
+ *	@Last modified time: 2026-12-09T21:19:52-08:00 (1796879992)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -57,7 +57,9 @@
  * "unknown", not "not-unifi", but a console that hides these paths would read as not-unifi.
  */
 
-import { normalizeConfig } from "./config.mjs";
+import { resolveConfig } from "./config.mjs";
+import { findTlsPinError } from "./errors.mjs";
+import { pinnedFetchFor } from "./tls/pinned-fetch.mjs";
 
 /** The most bytes read from any one response body. */
 const MAX_BODY_BYTES = 65536;
@@ -170,7 +172,7 @@ async function readBounded(response, deadline) {
 }
 
 /**
- * Sends one credential-free GET. Never throws: a failure is reported as `{ error }`. The wait for the
+ * Sends one credential-free GET. A failure is reported as `{ error }`; the only throw is a `TlsPinError`. The wait for the
  * response headers is raced against the timeout too, so a fetch that ignores the signal and never
  * answers ends as a `TimeoutError`; a response that arrives after that is released.
  * @param {Function} fetchFn
@@ -209,6 +211,9 @@ async function send(fetchFn, origin, path, timeoutMs) {
 		return { status: response.status, response, deadline };
 	} catch (err) {
 		deadline.dispose();
+		// A pin mismatch is not an answer about the address: it ends the check (the caller gets the error).
+		const pinFailure = findTlsPinError(err);
+		if (pinFailure) throw pinFailure;
 		// An answer that arrives after the timeout is not wanted: let its connection go.
 		Promise.resolve(pending).then(
 			(late) => release(late?.body),
@@ -295,7 +300,22 @@ function isStatusShape(parsed) {
  * }
  */
 export async function identifyController(options = {}) {
-	const { origin, fetch: fetchFn, timeoutMs } = normalizeConfig(options ?? {});
+	const { settings, spkiPins } = resolveConfig(options ?? {});
+	const { origin, timeoutMs } = settings;
+	// With `tls.spkiPins` the pinned fetch is built here, after the options are validated, and closed when the check ends.
+	const pinned = spkiPins ? pinnedFetchFor(spkiPins, timeoutMs) : null;
+	try {
+		return await identify({ fetchFn: pinned?.fetch ?? settings.fetch, origin, timeoutMs });
+	} finally {
+		pinned?.close();
+	}
+}
+
+/**
+ * The request sequence of `identifyController`, over an already-built fetch.
+ * @param {{ fetchFn: Function, origin: string, timeoutMs: number }} input
+ */
+async function identify({ fetchFn, origin, timeoutMs }) {
 	const evidence = [];
 
 	/**
