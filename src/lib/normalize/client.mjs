@@ -55,6 +55,16 @@ export function isIpv4(ip) {
 }
 
 /**
+ * An IPv4 address in canonical dotted form (no spaces, no leading zeros), or null when it is not an IPv4 address.
+ * What a leaf sends is this form, never the string as typed: leading zeros read as octal in some parsers.
+ * @param {unknown} value
+ * @returns {string|null}
+ */
+export function canonicalIpv4(value) {
+	return typeof value === "string" && isIpv4(value) ? value.trim().split(".").map(Number).join(".") : null;
+}
+
+/**
  * Normalizes one legacy `stat/sta` connected-client row.
  * @param {object} row
  * @returns {object|null}

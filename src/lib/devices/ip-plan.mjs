@@ -14,7 +14,7 @@
  */
 
 import { ValidationError } from "../errors.mjs";
-import { isIpv4, normalizeMac } from "../normalize/client.mjs";
+import { canonicalIpv4, isIpv4, normalizeMac } from "../normalize/client.mjs";
 import { classifyDevice } from "./classify.mjs";
 import { targetIp } from "./rules.mjs";
 import { readDevice } from "./row.mjs";
@@ -90,15 +90,6 @@ export function readPlanOptions(options) {
 		kinds: kinds ? new Set(kinds) : null,
 		prefixes: (skipNamePrefixes ?? []).map((prefix) => prefix.trim().toLowerCase())
 	};
-}
-
-/**
- * An IPv4 address in canonical dotted form (no spaces, no leading zeros), or null when it is not an IPv4 address.
- * @param {unknown} value
- * @returns {string|null}
- */
-export function canonicalIpv4(value) {
-	return typeof value === "string" && isIpv4(value) ? value.trim().split(".").map(Number).join(".") : null;
 }
 
 /** The reserved fixed IP a `rest/user` record holds, or null: it counts only with `use_fixedip: true` and an IPv4 `fixed_ip`. */

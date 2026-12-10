@@ -16,6 +16,7 @@
 import { self } from "@cldmv/slothlet/runtime";
 import { ValidationError } from "../../../lib/errors.mjs";
 import { walkRead, walkWrite } from "../../../lib/crud.mjs";
+import { canonicalIpv4 } from "../../../lib/normalize/client.mjs";
 import { forwardUnavailable } from "../../../lib/dns.mjs";
 import { FORWARD_DOMAIN_TYPE, LEGACY_FORWARD_TYPE, isDomainName, isIpLiteral } from "../../../lib/normalize/dns-record.mjs";
 
@@ -55,13 +56,15 @@ export default async function set(forward, options = {}) {
 			`dns.forward.set needs a base domain (Ubiquiti's guidance: enter the base domain only), got ${JSON.stringify(forward?.domain)}`
 		);
 	}
-	const target = typeof forward?.target === "string" ? forward.target.trim() : null;
-	if (!target || !isIpLiteral(target)) {
+	const typed = typeof forward?.target === "string" ? forward.target.trim() : null;
+	if (!typed || !isIpLiteral(typed)) {
 		throw new ValidationError(
 			"VALIDATION_TARGET",
 			`dns.forward.set needs the forwarding target as an IP literal, got ${JSON.stringify(forward?.target)}`
 		);
 	}
+	// An IPv4 target is sent in canonical form (no leading zeros); an IPv6 literal is sent as given.
+	const target = canonicalIpv4(typed) ?? typed;
 
 	const caps = await self.capabilities();
 	if (caps.dns.forward === "none") throw forwardUnavailable();

@@ -15,7 +15,7 @@
 
 import { ApiError, FixedIpWriteError, isUnifiError } from "./errors.mjs";
 import { transports } from "./crud.mjs";
-import { resolveClientId, resolveClientNetworkId } from "./normalize/client.mjs";
+import { canonicalIpv4, resolveClientId, resolveClientNetworkId } from "./normalize/client.mjs";
 
 /**
  * @fileoverview The fixed-IP write, split out of `clients.fixed.ip.set` so that
@@ -52,7 +52,9 @@ export function resolveWriteTarget(records, staRows, mac) {
  * @throws {ApiError|TransportError} as it came, when the first write failed in a way other than a refusal of the body
  *   (no request carrying the old payload is sent; a 401 is replayed once by the transport, with the same body, after a re-login)
  */
-export async function writeFixedIp({ clientId, networkId, mac, ip, dryRun }) {
+export async function writeFixedIp({ clientId, networkId, mac, ip: given, dryRun }) {
+	// What is sent and reported is the canonical address (trimmed, no leading zeros), never the string as typed.
+	const ip = canonicalIpv4(given) ?? given;
 	const oldBody = { fixed_ip: ip, use_fixedip: true };
 	const send = (data) => transports().call("clients.fixed.ip.set", { id: clientId, data, table: "legacy", dryRun });
 

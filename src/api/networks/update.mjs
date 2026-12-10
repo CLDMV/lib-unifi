@@ -16,7 +16,7 @@
 import { self } from "@cldmv/slothlet/runtime";
 import { ValidationError } from "../../lib/errors.mjs";
 import { laneForId, noSurface, walkWrite } from "../../lib/crud.mjs";
-import { isIpv4 } from "../../lib/normalize/client.mjs";
+import { canonicalIpv4, isIpv4 } from "../../lib/normalize/client.mjs";
 
 /**
  * @fileoverview `networks.update(id, patch, options)` — the normalised
@@ -62,7 +62,7 @@ export default async function update(id, patch = {}, options = {}) {
 		throw new ValidationError("VALIDATION_DOMAIN", "patch.domain must be a non-empty string, or null to clear it");
 	}
 	const changed = {};
-	if (dns !== undefined) changed.dns = Array.isArray(dns) ? [...dns] : dns;
+	if (dns !== undefined) changed.dns = Array.isArray(dns) ? dns.map((server) => canonicalIpv4(server)) : dns;
 	if (domain !== undefined) changed.domain = domain;
 
 	// dryRun is snapshotted once (review S-2): a getter that flips between
@@ -92,7 +92,7 @@ export default async function update(id, patch = {}, options = {}) {
 		"networks.update",
 		{
 			vars: { id },
-			input: { dns, domain },
+			input: { dns: changed.dns, domain },
 			confine: { lane },
 			unavailable
 		},
