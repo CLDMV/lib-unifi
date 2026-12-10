@@ -57,5 +57,6 @@ describe("a pin failure during the reads", () => {
 		expect(urls).toHaveLength(2);
 		const index = JSON.parse(readFileSync(join(outDir, "index.json"), "utf8"));
 		expect(index.reads).toHaveLength(1);
+		expect(index.reads[0]).toMatchObject({ name: "legacy-sysinfo", status: "stopped", reason: "tls pin" });
 	});
 });

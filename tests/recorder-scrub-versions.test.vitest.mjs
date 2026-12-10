@@ -26,11 +26,11 @@ import { createScrubber, scrub } from "./helpers/scrub.mjs";
 describe("version strings survive the scrubber", () => {
 	test("sysinfo: the version fields are unchanged, the hostname and name next to them are scrubbed", () => {
 		const row = {
-			version: "7.5.187.0",
-			previous_version: "7.4.156.0",
-			console_display_version: "4.1.13.2",
-			udm_version: "4.1.13.0",
-			build: "0123456789ab",
+			version: "7.5.187",
+			previous_version: "7.4.156",
+			console_display_version: "v4.1.13",
+			udm_version: "4.1.13+1043",
+			build: "8123",
 			hostname: "console-host.home.arpa",
 			name: "Example Console Name",
 			ubnt_device_type: "UDMPRO"
@@ -46,15 +46,15 @@ describe("version strings survive the scrubber", () => {
 		expect(rendered.includes("Example Console Name"), "name").toBe(false);
 	});
 
-	test("the model field is untouched by this: ubnt_device_type goes through the same pass as before", () => {
-		const before = scrub({ data: [{ ubnt_device_type: "UDMPRO" }] }, createScrubber(), "legacy-sysinfo");
-		const withVersion = scrub({ data: [{ ubnt_device_type: "UDMPRO", version: "7.5.187.0" }] }, createScrubber(), "legacy-sysinfo");
-		expect(withVersion.data[0].ubnt_device_type).toBe(before.data[0].ubnt_device_type);
+	test("the model field is untouched by this: ubnt_device_type keeps its value next to a version", () => {
+		const out = scrub({ data: [{ ubnt_device_type: "UDMPRO", version: "7.5.187" }] }, createScrubber(), "legacy-sysinfo");
+		expect(out.data[0].ubnt_device_type).toBe("UDMPRO");
+		expect(out.data[0].version).toBe("7.5.187");
 	});
 
 	test("official info: applicationVersion is unchanged", () => {
-		const out = scrub({ applicationVersion: "9.0.114.1", hostname: "console-host.home.arpa" }, createScrubber(), "official-info");
-		expect(out.applicationVersion).toBe("9.0.114.1");
+		const out = scrub({ applicationVersion: "9.0.114", hostname: "console-host.home.arpa" }, createScrubber(), "official-info");
+		expect(out.applicationVersion).toBe("9.0.114");
 		expect(out).not.toHaveProperty("hostname");
 	});
 
@@ -79,13 +79,43 @@ describe("version strings survive the scrubber", () => {
 		expect(out.data[0].version).not.toBe("00-00-5e-00-53-f0");
 		expect(out.data[0].build).not.toBe("1a2b3c4d-e5f6-4a7b-8c9d-0123456789ab");
 	});
+});
 
-	test("the pass is per endpoint: a `version` key elsewhere keeps the ordinary scrub", () => {
-		const out = scrub(
-			{ data: [{ _id: "a1b2c3d4e5f6a7b8c9d0e1f2", version: "7.5.187.0", name: "Example" }] },
-			createScrubber(),
-			"legacy-devices"
-		);
-		expect(out.data[0].version).not.toBe("7.5.187.0");
+/**
+ * What the pattern passes make of a value under a key the version pass does not cover: the treatment origin/dev gives it.
+ * `ubnt_device_type` is an allowed sysinfo key with no special handling.
+ */
+const ordinary = (value) => scrub({ data: [{ ubnt_device_type: value }] }, createScrubber(), "legacy-sysinfo").data[0].ubnt_device_type;
+
+describe("only version-shaped text passes: anything else is scrubbed exactly as before", () => {
+	const planted = [
+		"console-host.home.arpa",
+		"v7.5.187+console-host.home.arpa",
+		"00005e0053f0",
+		"FCECDA123456",
+		"a1b2c3d4e5f6a7b8c9d0e1f2",
+		"203.0.113.7",
+		// A bare 12-hex build: over-scrubbing is the safe side, so it is scrubbed.
+		"0123456789ab",
+		// A four-part numeric version is an IPv4-shaped value and is scrubbed as one: an accepted trade-off.
+		"7.5.187.0"
+	];
+	const sysinfoKeys = ["version", "previous_version", "console_display_version", "udm_version", "build"];
+
+	for (const value of planted) {
+		test(`${value} under every version key gives what origin/dev's scrubber gives`, () => {
+			const expected = ordinary(value);
+			expect(expected, "the reference scrub changes it").not.toBe(value);
+			for (const key of sysinfoKeys) {
+				expect(scrub({ data: [{ [key]: value }] }, createScrubber(), "legacy-sysinfo").data[0][key], key).toBe(expected);
+			}
+			expect(scrub({ applicationVersion: value }, createScrubber(), "official-info").applicationVersion).toBe(expected);
+		});
+	}
+
+	test("plain numeric builds and dotted versions with a short suffix pass", () => {
+		for (const value of ["8123", "9.0.114", "v7.5.187", "7.5.187-rc1", "4.1.13+1043", "5.0.12.9fce4b8.250917.1053"]) {
+			expect(scrub({ data: [{ build: value }] }, createScrubber(), "legacy-sysinfo").data[0].build, value).toBe(value);
+		}
 	});
 });

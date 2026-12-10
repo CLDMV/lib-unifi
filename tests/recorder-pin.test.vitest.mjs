@@ -23,6 +23,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { spawn } from "node:child_process";
 import { X509Certificate } from "node:crypto";
+import https from "node:https";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -243,10 +244,91 @@ describe("nothing sets NODE_TLS_REJECT_UNAUTHORIZED", () => {
 			expect(readFileSync(file, "utf8").includes("NODE_TLS_REJECT_UNAUTHORIZED"), file).toBe(false);
 		}
 	});
+});
 
-	test("a run does not need it: the child's environment has none and the insecure run still works", async () => {
+describe("refused combinations and arguments (nothing is sent)", () => {
+	test("--insecure-skip-pin together with UNIFI_SPKI_PIN exits 1 before any connection", async () => {
 		const server = await serve();
-		const { code, output } = await runCli(server, { args: ["--insecure-skip-pin"] });
+		const { code, output } = await runCli(server, { args: ["--insecure-skip-pin"], env: { UNIFI_SPKI_PIN: own.pin } });
+		expect(code).toBe(1);
+		expect(output).toContain("--insecure-skip-pin and UNIFI_SPKI_PIN are both set; remove one");
+		expect(server.stats.connections).toBe(0);
+	});
+
+	test.each([["--insecure-skip-pin=1"], ["--insecure-skip-pinn"], ["--nonsense"]])(
+		"an unknown or malformed option (%s) exits 1 before any connection",
+		async (flag) => {
+			const server = await serve();
+			const { code, output } = await runCli(server, { args: [flag] });
+			expect(code).toBe(1);
+			expect(output).toContain("unknown or malformed argument");
+			expect(output).not.toContain(PASSWORD);
+			expect(server.stats.connections).toBe(0);
+		}
+	);
+
+	test("the flag used as the value of --site is refused, not taken as the flag", async () => {
+		const server = await serve();
+		const { code } = await runCli(server, { args: ["--site", "--insecure-skip-pin"] });
+		expect(code).toBe(1);
+		expect(server.stats.connections).toBe(0);
+	});
+
+	test("the known options still work together", async () => {
+		const server = await serve();
+		const { code, output } = await runCli(server, { args: ["--site", "example-site", "--insecure-skip-pin"] });
 		expect(code, output).toBe(0);
+	});
+});
+
+describe("a pin error that is not a mismatch does not claim one", () => {
+	test("an http:// BASE_URL with a pin: TLS check failed with the code, exit 1, nothing sent", async () => {
+		const server = await serve();
+		const { code, output } = await runCli(server, { env: { UNIFI_SPKI_PIN: own.pin, BASE_URL: server.url.replace("https:", "http:") } });
+		expect(code).toBe(1);
+		expect(output).toContain("TLS check failed (TLS_PIN_NOT_HTTPS); nothing was sent");
+		expect(output).not.toContain("mismatch");
+		expect(server.stats.connections).toBe(0);
+	});
+
+	test("an http:// BASE_URL with --insecure-skip-pin: the same line, not a mismatch", async () => {
+		const server = await serve();
+		const { code, output } = await runCli(server, {
+			args: ["--insecure-skip-pin"],
+			env: { BASE_URL: server.url.replace("https:", "http:") }
+		});
+		expect(code).toBe(1);
+		expect(output).toContain("TLS check failed (TLS_PIN_NOT_HTTPS); nothing was sent");
+		expect(output).not.toContain("mismatch");
+		expect(server.stats.connections).toBe(0);
+	});
+});
+
+describe("a key change in the middle of a run", () => {
+	test("a mismatch on the first official read exits 3 and index.json says the run was stopped there", async () => {
+		const requests = [];
+		const server = https.createServer({ cert: own.cert, key: own.key }, (req, res) => {
+			requests.push(req.url);
+			res.setHeader("connection", "close");
+			res.setHeader("content-type", "application/json");
+			if (req.url === "/api/auth/login") res.setHeader("x-csrf-token", "example-csrf-0001");
+			res.end(JSON.stringify({ meta: { rc: "ok" }, data: [] }));
+			// The console's key changes after the official info answer; the next connection presents the other key.
+			if (req.url.endsWith("/integration/v1/info")) server.setSecureContext({ cert: other.cert, key: other.key });
+		});
+		server.on("tlsClientError", () => {});
+		await new Promise((done) => server.listen(0, "127.0.0.1", done));
+		try {
+			const url = `https://127.0.0.1:${server.address().port}`;
+			const { code, output } = await runCli({ url }, { env: { UNIFI_SPKI_PIN: own.pin, API_KEY: "example-api-key-0001" } });
+			expect(code, output).toBe(3);
+			expect(output).toContain(other.pin);
+			expect(requests.at(-1)).toMatch(/\/integration\/v1\/info$/);
+			const index = JSON.parse(readFileSync(join(scratch, "out", "index.json"), "utf8"));
+			expect(index.reads.at(-1)).toMatchObject({ name: "official-sites", status: "stopped", reason: "tls pin" });
+		} finally {
+			server.closeAllConnections();
+			await new Promise((done) => server.close(done));
+		}
 	});
 });
