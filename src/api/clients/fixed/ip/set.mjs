@@ -36,7 +36,8 @@ import { isIpv4, normalizeMac } from "../../../../lib/normalize/client.mjs";
  *
  * When the controller clearly refuses the `"with-network-id"` body (an HTTP 400, or a 2xx `meta.rc`
  * error envelope, both an ApiError), the write is retried ONCE with the old payload; any other first
- * answer (401, 403, 404, 405, a 5xx) is surfaced as it is with no second request, because the first
+ * answer (401, 403, 404, 405, a 5xx) is surfaced as it is with no request carrying the old payload
+ * (a 401 is replayed once by the transport, with the same body, after a re-login), because the first
  * write may have landed (404 and 405 name the route or the record, the same for both payloads). The result's
  * `payloadForm` says which form the controller accepted, and `rejected` (present only after a
  * fallback) carries the first attempt's rejection as `{ form, code, status, controllerCode, message }`,

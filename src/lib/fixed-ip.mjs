@@ -49,7 +49,8 @@ export function resolveWriteTarget(records, staRows, mac) {
  * @param {{ clientId: string, networkId: string|null, mac: string, ip: string, dryRun: boolean }} input
  * @returns {Promise<object>} what `clients.fixed.ip.set` answers
  * @throws {FixedIpWriteError} when the controller rejected both payload forms
- * @throws {ApiError|TransportError} as it came, when the first write failed in a way other than a clear refusal of the body (no second request is sent)
+ * @throws {ApiError|TransportError} as it came, when the first write failed in a way other than a refusal of the body
+ *   (no request carrying the old payload is sent; a 401 is replayed once by the transport, with the same body, after a re-login)
  */
 export async function writeFixedIp({ clientId, networkId, mac, ip, dryRun }) {
 	const oldBody = { fixed_ip: ip, use_fixedip: true };
@@ -94,10 +95,9 @@ export async function writeFixedIp({ clientId, networkId, mac, ip, dryRun }) {
 }
 
 /**
- * True when the controller clearly refused the request body, so the write cannot have been applied: an HTTP 400,
- * or a 2xx answer whose envelope reports an error (`meta.rc: "error"`). A 401, 403, 404, 405, 5xx, a timeout or a
- * transport error is not a refusal of the body: the write may have landed, or a second request cannot do better
- * (404 and 405 name the route or the record, which is the same for both payloads).
+ * True when the controller reported the request refused (an HTTP 400, or a 2xx `meta.rc: "error"` envelope).
+ * A 401, 403, 404, 405, 5xx, a timeout or a transport error is not such a refusal: the write may have landed,
+ * or a second request cannot do better (404 and 405 name the route or the record, the same for both payloads).
  * @param {unknown} error
  * @returns {boolean}
  */

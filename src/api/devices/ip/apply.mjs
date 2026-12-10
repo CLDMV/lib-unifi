@@ -58,8 +58,8 @@ import { describeError, readApplyOptions, reservationIndex, validatePlan } from 
  * (reason `dependency-failed`). A batch with a `failed` or `unknown` entry halts the run unless `options.continueOnError` is true: the
  * entries not yet sent are `not-attempted` (reason `halted`).
  * A transport error (the request failed or timed out, or the answer was unreadable) is `status: "unknown"`: the write may or may not have
- * happened and it is never retried here; re-list the reservations before trying that entry again. A controller rejection is `failed`. A 502, 503
- * or 504 on a write is reported as `failed` too (that is how `clients.fixed.ip.set` types it), but a gateway that timed out may have passed the write on, so
+ * happened and it is never retried here; re-list the reservations before trying that entry again. A controller rejection is `failed`. A 5xx
+ * on a write is reported as `failed` too (that is how `clients.fixed.ip.set` types it), but a gateway that timed out may have passed the write on, so
  * the state is unknown there as well: plan again before retrying that entry.
  * Nothing a single entry does throws out of the call; it is a result.
  * With `{ dryRun: true }` nothing with a side effect is sent. The answer is `{ dryRun: true, plan, requests }`: `plan` is the plan you passed,
