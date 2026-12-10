@@ -15,7 +15,7 @@
 
 import { self } from "@cldmv/slothlet/runtime";
 import { CapabilityError, findTlsPinError } from "../../lib/errors.mjs";
-import { legacyRead, officialGate, officialGet, officialRead, requireLegacy } from "../../lib/crud.mjs";
+import { officialGate, officialOnlyRefusal, requireLegacy, walkLegacyRows, walkRead } from "../../lib/crud.mjs";
 import { legacyNetworkFromRow, officialNetworkFromDetail } from "../../lib/normalize/network.mjs";
 import { buildTopology, readTopologyOptions } from "../../lib/topology/build.mjs";
 import { enrichEnabled, fillClientMacs } from "../../lib/enrich/index.mjs";
@@ -80,12 +80,15 @@ export default async function build(options = {}) {
 	let detailFailed = [];
 	if (devices === undefined) {
 		sources.devices = lane;
-		if (lane === "legacy") devices = await legacyRead("devices.list");
+		if (lane === "legacy") devices = (await walkLegacyRows("devices.list", TOPOLOGY_READ)).data;
 		else ({ rows: devices, failed: detailFailed } = await officialDevices());
 	}
 	if (clients === undefined) {
 		try {
-			clients = lane === "legacy" ? await legacyRead("clients.list") : await officialRead("clients.list", { idOf: (client) => client?.id });
+			clients =
+				lane === "legacy"
+					? (await walkLegacyRows("clients.list", TOPOLOGY_READ)).data
+					: await officialList("clients.list", (client) => client?.id);
 			// The official overview rows carry no MAC: each client's detail does (CLDMV/lib-unifi#42). A failed read leaves the row as it was.
 			if (enrich && lane === "official") clients = await fillClientMacs(clients);
 			sources.clients = lane;
@@ -126,17 +129,52 @@ function mustPropagate(err) {
 	);
 }
 
+/** What every topology read passes the walk: the build picks its own lane and always sent its reads, so the probe's verdict does not close one. */
+const TOPOLOGY_READ = { ignoreVerdict: true };
+
+/**
+ * One official list read through the walk, confined to the official lane and paged with `idOf`'s repeated-id check. The rows are as the
+ * controller sent them (`raw`): the build works on the official fields, never on a row normaliser's output. With the official lane unusable
+ * it refuses without a request, in the words `officialGate` has always used for the collection.
+ * @param {string} op e.g. "clients.list"
+ * @param {(item: any) => string|null} idOf
+ * @returns {Promise<object[]>}
+ */
+async function officialList(op, idOf) {
+	const result = await walkRead(op, {
+		confine: { lane: "official" },
+		raw: true,
+		ignoreVerdict: true,
+		idOf,
+		unavailable: officialOnlyRefusal(op)
+	});
+	return result.data;
+}
+
+/** One official detail read through the walk, confined to the official lane, unwrapped and unnormalised. */
+async function officialDetail(op, id) {
+	const result = await walkRead(op, {
+		vars: { id },
+		confine: { lane: "official" },
+		paged: false,
+		raw: true,
+		ignoreVerdict: true,
+		unavailable: officialOnlyRefusal(op)
+	});
+	return result.data;
+}
+
 /** The legacy networks, mapped the way `networks.list` maps them. */
 async function legacyNetworks() {
-	return (await legacyRead("networks.list")).map((row) => legacyNetworkFromRow(row)).filter(Boolean);
+	return (await walkLegacyRows("networks.list", TOPOLOGY_READ)).data.map((row) => legacyNetworkFromRow(row)).filter(Boolean);
 }
 
 /** The official networks, read from the official lane only (never `networks.list`, which falls back to legacy rows). */
 async function officialNetworks() {
-	const overview = await officialRead("networks.list", { idOf: (network) => network?.id });
+	const overview = await officialList("networks.list", (network) => network?.id);
 	const networks = [];
 	for (const entry of overview) {
-		const normalized = officialNetworkFromDetail(await officialGet("networks.get", { id: entry.id }));
+		const normalized = officialNetworkFromDetail(await officialDetail("networks.get", entry.id));
 		if (normalized) networks.push(normalized);
 	}
 	return networks;
@@ -151,7 +189,7 @@ const DETAIL_CONCURRENCY = 4;
  * @returns {Promise<{ rows: object[], failed: string[] }>}
  */
 async function officialDevices() {
-	const overview = await officialRead("devices.list", { idOf: (device) => device?.id });
+	const overview = await officialList("devices.list", (device) => device?.id);
 	const rows = [...overview];
 	const failed = [];
 	let next = 0;
@@ -159,7 +197,7 @@ async function officialDevices() {
 		while (next < overview.length) {
 			const index = next++;
 			try {
-				rows[index] = { ...overview[index], ...(await officialGet("devices.get", { id: overview[index].id })) };
+				rows[index] = { ...overview[index], ...(await officialDetail("devices.get", overview[index].id)) };
 			} catch (err) {
 				if (mustPropagate(err)) throw err;
 				failed.push(overview[index].id);

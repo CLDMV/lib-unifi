@@ -224,8 +224,8 @@ export async function officialPages(leafName, options = {}) {
 
 /**
  * Lists an official collection through its route-table name, gated on the
- * probed official surface. The official-only leaves use `officialOnlyRead` (the walk); this direct read is what `topology.build` calls
- * for the three lists it reads from the official lane alone.
+ * probed official surface. The official-only leaves use `officialOnlyRead` (the walk); no leaf calls this direct read now
+ * (`topology.build` moved onto the walk), so it is a candidate for the cleanup stage.
  * @param {string} leafName e.g. "clients.list"
  * @param {{ maxPages?: number, idOf?: (item: any) => string|null }} [options]
  * @returns {Promise<any[]>}
@@ -252,7 +252,7 @@ export async function officialGet(leafName, vars = {}) {
  * @param {string} op the route-table leaf name, e.g. "wlans.list"
  * @returns {(report: object) => CapabilityError}
  */
-const officialOnlyRefusal = (op) => (report) => officialOnly(gateCapability(op), report);
+export const officialOnlyRefusal = (op) => (report) => officialOnly(gateCapability(op), report);
 
 /**
  * Lists an official-only collection through the walk: its one official row, paged, with the sanity checks of `officialPages`. The leaf
@@ -474,12 +474,15 @@ function mapError(error, op, unavailable, report) {
 }
 
 /** Everything a walk needs that comes from the instance: the probed report, the lanes, the controller block, the site and the connection token. */
-async function walkContext(op) {
+async function walkContext(op, { ignoreVerdict = false } = {}) {
 	// The probed report itself: the walk needs the lanes and the controller block, not the `operations` block `capabilities()` adds (which
 	// costs a dry walk of every operation, once per call, and a leaf like networks.list makes one walk per network).
 	const report = await runProbe();
 	// The probe's verdict for this operation's collection decides which lanes it may use at all (see lanes.mjs).
-	const lanes = lanesForOp(report, op);
+	// `ignoreVerdict`: the lanes are what the instance has (an official surface that answered, a legacy login), not what the collection's verdict names.
+	const lanes = ignoreVerdict
+		? { official: report?.official === true, legacy: report?.endpointVersion !== null && report?.endpointVersion !== undefined }
+		: lanesForOp(report, op);
 	return {
 		report,
 		options: {
@@ -513,6 +516,9 @@ const slotsOf = (vars) => ({ id: vars?.id, portIdx: vars?.portIdx });
  *   its own, like `admins.get@legacy:from-list`); without it derived rows are skipped. An error it throws has no `route`, so the walk
  *   treats it as terminal: a "not found" it raises is the answer and does not move the walk on
  * @param {(report: object) => Error} [options.unavailable] the leaf's own refusal, used when no row could be tried at all
+ * @param {boolean} [options.ignoreVerdict] open every lane the instance has, whatever the probe's verdict for the collection says. Only
+ *   `topology.build` passes it: it picks its own lane and has always sent its reads, so a collection the probe saw refused (a 401 or 403 on
+ *   it included) is still asked for, and the answer, a refusal as well, is the build's own. Every other caller keeps the verdict gate
  * @param {boolean} [options.raw] answer the rows as the controller sent them, skipping the row's `normalise` (a leaf that works on the raw
  *   `stat/sta` or `rest/user` fields, like the fixed-IP write's id resolution)
  * @returns {Promise<{ data: any, lane: "official"|"legacy", row: { id: string, reason: string }, attempts: object[], skipped: object[], order: string[] }>}
@@ -520,8 +526,18 @@ const slotsOf = (vars) => ({ id: vars?.id, portIdx: vars?.portIdx });
  *   handler, or a `raw` read, gives it as it came
  */
 export async function walkRead(op, options = {}) {
-	const { vars = {}, confine = null, paged = op.endsWith(".list"), idOf, unavailable, pin = null, derive = null, raw = false } = options;
-	const base = await walkContext(op);
+	const {
+		vars = {},
+		confine = null,
+		paged = op.endsWith(".list"),
+		idOf,
+		unavailable,
+		pin = null,
+		derive = null,
+		raw = false,
+		ignoreVerdict = false
+	} = options;
+	const base = await walkContext(op, { ignoreVerdict });
 	const slots = slotsOf(vars);
 	const send = async (row) => {
 		if (row.lane === "official") {
@@ -565,7 +581,7 @@ export async function walkRead(op, options = {}) {
  * controller's own fields (`user_id`, `config_network`), so the row's normaliser is skipped. With no legacy session, or a closed lane (a
  * `"none"` clients verdict), it refuses with the legacy-only error the leaves have always given for the collection.
  * @param {string} op the route-table leaf name, e.g. "clients.records"
- * @param {{ pin?: string|null }} [options] `pin` walks that row only
+ * @param {{ pin?: string|null, ignoreVerdict?: boolean }} [options] `pin` walks that row only; `ignoreVerdict` is `walkRead`'s (topology only)
  * @returns {Promise<Awaited<ReturnType<typeof walkRead>>>}
  */
 export function walkLegacyRows(op, options = {}) {
@@ -574,6 +590,7 @@ export function walkLegacyRows(op, options = {}) {
 		paged: false,
 		raw: true,
 		pin: options.pin ?? null,
+		ignoreVerdict: options.ignoreVerdict === true,
 		unavailable: (report) => legacyUnavailable(collectionOf(op), report)
 	});
 }
