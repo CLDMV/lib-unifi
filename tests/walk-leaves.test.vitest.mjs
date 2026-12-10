@@ -314,29 +314,36 @@ describe("the row cache belongs to the instance", () => {
 		await unifi.slothlet.shutdown();
 	});
 
-	test("a re-login after a 401 drops what was cached under the old session", async () => {
-		let unauthorized = false;
+	test("a re-login after a 401 drops what was cached under the old session and caches the answer under the new one", async () => {
+		const arm = { on: false, used: false };
 		const fetch = mockFetch([
 			{
 				path: "/proxy/network/api/s/default/stat/device",
 				status: 401,
 				body: { meta: { rc: "error", msg: "api.err.LoginRequired" } },
-				match: () => {
-					const once = unauthorized;
-					unauthorized = true;
-					return !once;
-				}
+				match: () => arm.on && !arm.used && (arm.used = true)
 			},
 			...legacyRoutes()
 		]);
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
 		await unifi.capabilities();
+		// Two operations answer under the first session, so both are cached against it.
+		await unifi.clients.list();
 		await unifi.devices.list();
-		// The 401 made the closure log in again; the row cached by the walk belongs to the session that answered.
-		const entry = (await unifi.capabilities()).operations["devices.list"];
-		expect(entry).toMatchObject({ status: "answered", row: "devices.list@legacy:stat-device" });
-		expect(entry.planned.reason).toBe("cached");
-		expect(fetch.calls.filter((c) => c.method === "POST" && c.pathname === "/api/auth/login").length).toBeGreaterThanOrEqual(2);
+		const before = (await unifi.capabilities()).operations;
+		expect(before["clients.list"].planned.reason).toBe("cached");
+		expect(before["devices.list"].planned.reason).toBe("cached");
+		const logins = () => fetch.calls.filter((c) => c.method === "POST" && c.pathname === "/api/auth/login").length;
+		const loginsBefore = logins();
+		// The 401 makes the closure log in again; the walk of devices.list answers under the new session.
+		arm.on = true;
+		await unifi.devices.list();
+		expect(logins()).toBe(loginsBefore + 1);
+		const after = (await unifi.capabilities()).operations;
+		// What the first session cached is gone: the clients operation, untouched since, is no longer trusted ...
+		expect(after["clients.list"].planned.reason).not.toBe("cached");
+		// ... and the answer that arrived after the login is cached under the session that gave it.
+		expect(after["devices.list"].planned.reason).toBe("cached");
 		await unifi.slothlet.shutdown();
 	});
 });

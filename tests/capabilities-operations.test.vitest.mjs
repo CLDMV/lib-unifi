@@ -94,8 +94,11 @@ function memoryLog() {
 	return { set: (site, op, record) => records.set(`${site}|${op}`, record), get: (site, op) => records.get(`${site}|${op}`) ?? null };
 }
 
+/** The hand-written operations count as migrated; the real list is `MIGRATED`. */
+const MIGRATED_HERE = new Set(["x.list", "y.get"]);
+
 const reportOf = (log, extra = {}) =>
-	buildOperations(REPORT, { table: TABLE, siteKey: "default", epoch: "e1", cache: rowCache, log, ...extra });
+	buildOperations(REPORT, { table: TABLE, siteKey: "default", epoch: "e1", cache: rowCache, log, migrated: MIGRATED_HERE, ...extra });
 
 beforeEach(() => {
 	rowCache.clear();
@@ -111,8 +114,9 @@ describe("operations over hand-written rows", () => {
 			row: null,
 			reason: null,
 			after: [],
-			planned: { first: OFF.id, reason: "newest", order: [OFF.id, LEG_A.id, LEG_B.id] },
+			planned: { first: OFF.id, reason: "range-match", order: [OFF.id, LEG_A.id, LEG_B.id] },
 			attempts: [],
+			attemptCount: 0,
 			skipped: [{ row: HELD.id, why: "not-ready", blockedBy: "lib-unifi#38" }],
 			error: null,
 			at: null
@@ -120,13 +124,29 @@ describe("operations over hand-written rows", () => {
 	});
 
 	test("a lane the instance cannot use is skipped as lane-unavailable and leaves the plan on the other lane", async () => {
-		const out = await buildOperations({ ...REPORT, official: false }, { table: TABLE, siteKey: "default", epoch: "e1", log: memoryLog() });
+		const out = await buildOperations(
+			{ ...REPORT, official: false },
+			{
+				table: TABLE,
+				siteKey: "default",
+				epoch: "e1",
+				log: memoryLog(),
+				migrated: MIGRATED_HERE
+			}
+		);
 		expect(out["x.list"].planned.first).toBe(LEG_A.id);
 		expect(out["x.list"].skipped).toContainEqual({ row: OFF.id, why: "lane-unavailable" });
 	});
 
 	test("an operation with no usable row plans nothing and says why for every row", async () => {
-		const out = await buildOperations({ official: false, endpointVersion: null, controller: UNKNOWN }, { table: TABLE, log: memoryLog() });
+		const out = await buildOperations(
+			{ official: false, endpointVersion: null, controller: UNKNOWN },
+			{
+				table: TABLE,
+				log: memoryLog(),
+				migrated: MIGRATED_HERE
+			}
+		);
 		expect(out["x.list"].status).toBe("untried");
 		expect(out["x.list"].planned).toEqual({ first: null, reason: "none", order: [] });
 		expect(out["x.list"].skipped.map((s) => [s.row, s.why])).toEqual([
@@ -140,7 +160,7 @@ describe("operations over hand-written rows", () => {
 	test("a derived row is reported skipped as derived when the walk has no way to compute it", async () => {
 		const DERIVED = mk("y.get@legacy:from-list", { family: "y", derived: true, path: null });
 		const REAL = mk("y.get@legacy:direct", { family: "y" });
-		const out = await buildOperations(REPORT, { table: [REAL, DERIVED], log: memoryLog() });
+		const out = await buildOperations(REPORT, { table: [REAL, DERIVED], log: memoryLog(), migrated: MIGRATED_HERE });
 		expect(out["y.get"].skipped).toContainEqual({ row: DERIVED.id, why: "derived" });
 		expect(out["y.get"].planned.first).toBe(REAL.id);
 	});
@@ -280,7 +300,18 @@ describe("capabilities().operations on a composed instance", () => {
 		const report = await unifi.capabilities();
 		expect(Object.keys(report.operations)).toEqual(operationNames());
 		for (const entry of Object.values(report.operations)) {
-			expect(Object.keys(entry).sort()).toEqual(["after", "at", "attempts", "error", "planned", "reason", "row", "skipped", "status"]);
+			expect(Object.keys(entry).sort()).toEqual([
+				"after",
+				"at",
+				"attemptCount",
+				"attempts",
+				"error",
+				"planned",
+				"reason",
+				"row",
+				"skipped",
+				"status"
+			]);
 			expect(Object.keys(entry.planned).sort()).toEqual(["first", "order", "reason"]);
 		}
 		expect(report.operations["networks.list"].status).toBe("untried");
