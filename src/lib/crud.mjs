@@ -329,7 +329,7 @@ const rowById = new Map(ROWS.map((row) => [row.id, row]));
 
 /**
  * The lane an id-bearing or read-modify-write operation stays in, which is the lane its ids came from: the row that answered the list read
- * (the cached row while its session is current, else the last answered unconfined list walk, which a re-login does not erase), else the lane
+ * (the cached row while its connection is current, else the last answered unconfined list walk), else the lane
  * the probe found for the capability. The walk then runs every family of that lane and never leaves it.
  *
  * Returns null when nothing names a lane: the probe found the collection unusable on both lanes (`"none"`) and no list read has answered.

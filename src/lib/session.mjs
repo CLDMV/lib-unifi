@@ -61,7 +61,7 @@ export function clearProbeCache() {
 	probeCache = null;
 }
 
-/** @returns {number} the instance-level session epoch */
+/** @returns {number} the instance-level connection epoch */
 export function getEpoch() {
 	return epoch;
 }
