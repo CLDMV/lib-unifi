@@ -1,5 +1,5 @@
 {
-	"_source": "GET /integration/v1/sites/{siteId}/networks overview page per the Integration API reference (getnetworksoverviewpage) and unpoller's IntegrationNetwork struct { dhcpGuarding, enabled, id, management, name, vlanId }. Hand-written.",
+	"_source": "GET /integration/v1/sites/{siteId}/networks overview page per the Integration API reference (getnetworksoverviewpage) and the #1 recording: rows carry id, name, vlanId, enabled, management and metadata. Hand-written.",
 	"offset": 0,
 	"limit": 200,
 	"count": 2,
@@ -11,8 +11,9 @@
 			"vlanId": 1,
 			"enabled": true,
 			"management": "GATEWAY",
-			"dhcpGuarding": false,
-			"metadata": { "origin": "USER_DEFINED" }
+			"metadata": {
+				"origin": "USER_DEFINED"
+			}
 		},
 		{
 			"id": "66666666-7777-4888-8999-000000000000",
@@ -20,8 +21,9 @@
 			"vlanId": 20,
 			"enabled": true,
 			"management": "GATEWAY",
-			"dhcpGuarding": false,
-			"metadata": { "origin": "USER_DEFINED" }
+			"metadata": {
+				"origin": "USER_DEFINED"
+			}
 		}
 	]
 }

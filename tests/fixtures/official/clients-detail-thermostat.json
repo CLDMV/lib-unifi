@@ -1,0 +1,13 @@
+{
+	"_source": "GET /integration/v1/sites/{siteId}/clients/{clientId} detail for the thermostat row of clients-page.json: the same fields plus macAddress, which the overview rows do not carry (CLDMV/lib-unifi#42). Hand-written; documentation values only.",
+	"id": "c2b3c4d5-e6f7-4a8b-9c0d-1e2f3a4b5c6d",
+	"name": "thermostat",
+	"type": "WIRELESS",
+	"macAddress": "00:00:5e:00:53:02",
+	"ipAddress": "198.51.100.21",
+	"connectedAt": "2026-11-27T01:00:00Z",
+	"access": {
+		"type": "DEFAULT"
+	},
+	"uplinkDeviceId": "b1a2b3c4-d5e6-4f7a-8b9c-1a2b3c4d5e6f"
+}

@@ -1,0 +1,13 @@
+{
+	"_source": "GET /integration/v1/sites/{siteId}/clients/{clientId} detail for the printer row of clients-page.json: the same fields plus macAddress, which the overview rows do not carry (CLDMV/lib-unifi#42). Hand-written; documentation values only.",
+	"id": "c1a2b3c4-d5e6-4f7a-8b9c-0d1e2f3a4b5c",
+	"name": "printer",
+	"type": "WIRED",
+	"macAddress": "00:00:5e:00:53:01",
+	"ipAddress": "192.0.2.10",
+	"connectedAt": "2026-11-27T00:00:00Z",
+	"access": {
+		"type": "DEFAULT"
+	},
+	"uplinkDeviceId": "c2b3c4d5-e6f7-4a8b-9c0d-2b3c4d5e6f7a"
+}

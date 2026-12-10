@@ -1,5 +1,5 @@
 {
-	"_source": "GET api/s/{site}/rest/networkconf rows per unifi-cli lib/api/map/map.mjs network_config and the legacy controller API field set read by jknyght9/unifi-dns client.py get_networks: dhcpd_dns_1..4, dhcpd_dns_enabled, domain_name, plus the standard networkconf fields (ipaddr, ipaddr_subnet, dhcpd_start/stop/leasetime/enabled, purpose, vlan, vlan_enabled). Hand-written; addresses are documentation ranges.",
+	"_source": "GET api/s/{site}/rest/networkconf rows in the older-controller address shape: ipaddr plus ipaddr_subnet (a netmask), with no ip_subnet. That shape is still valid and is read as the fallback (CLDMV/lib-unifi#33); the current shape is in networkconf-ip-subnet.json. Field set per unifi-cli lib/api/map/map.mjs network_config and jknyght9/unifi-dns client.py get_networks: dhcpd_dns_1..4, dhcpd_dns_enabled, domain_name, plus dhcpd_start/stop/leasetime/enabled, purpose, vlan, vlan_enabled. Hand-written; addresses are documentation ranges.",
 	"meta": { "rc": "ok" },
 	"data": [
 		{
