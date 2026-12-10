@@ -319,8 +319,16 @@ afterEach(() => {
 const run = async (options = {}) => {
 	const { fetch, calls } = mockFetch(options);
 	const outDir = join(scratch, "out");
-	const requests = await recorder.record({ fetch, baseUrl: BASE, site: SITE, credentials: { ...CREDENTIALS }, outDir, log: () => {} });
-	return { requests, calls, outDir };
+	const logs = [];
+	const requests = await recorder.record({
+		fetch,
+		baseUrl: BASE,
+		site: SITE,
+		credentials: { ...CREDENTIALS },
+		outDir,
+		log: (line) => logs.push(line)
+	});
+	return { requests, calls, outDir, logs };
 };
 const readOutput = (outDir) => {
 	const files = readdirSync(outDir);
@@ -440,18 +448,23 @@ describe("the recorder's request list", () => {
 		expect(calls).toEqual([`POST ${BASE}/api/auth/login`]);
 	});
 
-	test("without an API key the official lane is skipped", async () => {
+	test("without an API key the official lane is skipped cleanly, and index.json says skipped", async () => {
 		const { fetch } = mockFetch();
+		const outDir = join(scratch, "out");
 		const requests = await recorder.record({
 			fetch,
 			baseUrl: BASE,
 			site: SITE,
 			credentials: { username: "u", password: "p" },
-			outDir: join(scratch, "out"),
+			outDir,
 			log: () => {}
 		});
 		expect(requests.some((r) => r.lane === "official")).toBe(false);
 		expect(requests.some((r) => r.lane === "legacy")).toBe(true);
+		const index = JSON.parse(readFileSync(join(outDir, "index.json"), "utf8"));
+		const official = index.reads.filter((r) => r.lane === "official");
+		expect(official).toHaveLength(1);
+		expect(official[0]).toMatchObject({ status: "skipped", reason: "no API_KEY" });
 	});
 });
 
@@ -490,8 +503,8 @@ describe("what the recorder writes", () => {
 			expect(read(name)._source, name).toMatch(/never committed/);
 		}
 		// #13: the forward-domain row's type and structural fields are kept, its names and values are not.
-		const dns = read("legacy-static-dns");
-		const rows = dns.data ?? dns;
+		const rows = read("legacy-static-dns");
+		expect(Array.isArray(rows)).toBe(true);
 		expect(rows[0]).toMatchObject({ record_type: "forward", enabled: true, ttl: 300 });
 		expect(rows[1]).toMatchObject({ record_type: "CNAME", priority: 10, weight: 5, port: 53 });
 		expect(rows[0].key).not.toBe(P.host);
@@ -511,7 +524,8 @@ describe("what the recorder writes", () => {
 		expect(network.ip_subnet).not.toContain(P.ip);
 		// #11: admins keep role flags, not who they are.
 		for (const name of ["legacy-admins", "legacy-admins-rest", "legacy-admins-stat", "legacy-admin-detail"]) {
-			const admin = read(name).data?.[0] ?? read(name);
+			const answerBody = read(name);
+			const admin = Array.isArray(answerBody) ? answerBody[0] : (answerBody.data?.[0] ?? answerBody);
 			expect(admin, name).not.toHaveProperty("x_shadow");
 			expect(admin, name).not.toHaveProperty("last_ip");
 			expect(admin, name).not.toHaveProperty("last_site_name");
@@ -554,5 +568,235 @@ describe("the fetch seam", () => {
 	test("createFetch(env) is the one place the CLI's fetch comes from, and today it is the global fetch", () => {
 		expect(recorder.createFetch({ BASE_URL: BASE })).toBe(globalThis.fetch);
 		expect(recorder.createFetch({})).toBe(globalThis.fetch);
+	});
+});
+
+describe("headers per lane", () => {
+	const keysOf = (call) =>
+		Object.keys(call.init.headers ?? {})
+			.map((k) => k.toLowerCase())
+			.sort();
+
+	test("the login POST carries neither the API key nor a CSRF token nor a cookie", async () => {
+		const { calls } = await run();
+		const login = calls.find((c) => c.method === "POST");
+		expect(keysOf(login)).toEqual(["accept", "content-type"]);
+	});
+
+	test("an official read sends only X-API-KEY and Accept: never a cookie or a CSRF token", async () => {
+		const { calls, requests } = await run();
+		const official = calls.filter((c, i) => requests[i].lane === "official");
+		expect(official.length).toBeGreaterThan(20);
+		for (const call of official) {
+			expect(keysOf(call), call.url).toEqual(["accept", "x-api-key"]);
+			expect(call.init.headers["X-API-KEY"]).toBe(CREDENTIALS.apiKey);
+		}
+	});
+
+	test("a legacy read sends only the cookie, the CSRF token and Accept: never the API key", async () => {
+		const { calls, requests } = await run();
+		const legacy = calls.filter((c, i) => requests[i].lane === "legacy");
+		expect(legacy.length).toBeGreaterThan(10);
+		for (const call of legacy) {
+			expect(keysOf(call), call.url).toEqual(["accept", "cookie", "x-csrf-token"]);
+			expect(call.init.headers.Cookie).toBe("TOKEN=planted-session-cookie");
+		}
+	});
+});
+
+describe("what the maintainer's run showed", () => {
+	test("a user-chosen label is replaced, and the same name maps to the same stand-in across endpoints", () => {
+		const scrubber = createScrubber();
+		const networks = scrub({ data: [{ name: "Planted Net" }, { name: "Other Net" }] }, scrubber, "legacy-networkconf");
+		const clients = scrub(
+			{
+				data: [
+					{ mac: P.mac, network: "Planted Net" },
+					{ mac: P.mac2, network: "Other Net" }
+				]
+			},
+			scrubber,
+			"legacy-clients"
+		);
+		const records = scrub({ data: [{ _id: P.hex24, last_connection_network_name: "Planted Net" }] }, scrubber, "legacy-user-records");
+		expect(clients.data[0].network).toBe(networks.data[0].name);
+		expect(clients.data[1].network).toBe(networks.data[1].name);
+		expect(records.data[0].last_connection_network_name).toBe(networks.data[0].name);
+		expect(networks.data[0].name).not.toBe(networks.data[1].name);
+		for (const real of ["Planted Net", "Other Net"]) expect(JSON.stringify([networks, clients, records]).includes(real)).toBe(false);
+		// A TXT record's text is free text, not structure.
+		const dns = scrub(
+			{ data: [{ id: P.uuid, type: "TXT_RECORD", text: "v=spf1 planted-text" }] },
+			createScrubber(),
+			"official-dns-policies"
+		);
+		expect(JSON.stringify(dns)).not.toContain("planted-text");
+	});
+
+	test("sysinfo's timezone becomes a fixed stand-in", () => {
+		const out = scrub({ data: [{ version: "9.3.43", timezone: "America/Los_Angeles" }] }, createScrubber(), "legacy-sysinfo");
+		expect(out.data[0].timezone).toBe("Etc/UTC");
+		expect(out.data[0].version).toBe("9.3.43");
+	});
+
+	test("a top-level array stays an array, each element scrubbed; an empty one stays empty", async () => {
+		const { outDir } = await run({ overrides: { "v2/api/site/example-site/static-dns": [] } });
+		const radius = JSON.parse(readFileSync(join(outDir, "legacy-radius-users.json"), "utf8"));
+		expect(Array.isArray(radius)).toBe(true);
+		expect(radius).toHaveLength(1);
+		expect(radius[0]).toMatchObject({ vlan: 10 });
+		expect(radius[0]).not.toHaveProperty("x_password");
+		expect(radius[0].name).not.toBe(P.person);
+		expect(JSON.parse(readFileSync(join(outDir, "legacy-static-dns.json"), "utf8"))).toEqual([]);
+		// The provenance for an array file lives in index.json.
+		expect(JSON.parse(readFileSync(join(outDir, "index.json"), "utf8"))._source).toMatch(/never committed/);
+	});
+
+	test("legacy-sites uses the legacy site fields: ids and the description are scrubbed, flags and counts kept", () => {
+		const out = scrub(
+			{
+				data: [
+					{
+						_id: P.hex24,
+						name: "default",
+						desc: P.siteDesc,
+						attr_hidden_id: "default",
+						attr_no_delete: true,
+						device_count: 4,
+						role: "admin",
+						num_new_alarms: 0,
+						internalReference: "official-shape",
+						health: [{ subsystem: "wlan", status: "ok", num_adopted: 3, num_sta: 9, gw_mac: P.mac, lan_ip: P.ip, wan_ip: P.ip2 }]
+					}
+				]
+			},
+			createScrubber(),
+			"legacy-sites"
+		);
+		const site = out.data[0];
+		expect(site).toMatchObject({ attr_no_delete: true, device_count: 4, role: "admin", num_new_alarms: 0 });
+		expect(site.health[0]).toEqual({ subsystem: "wlan", status: "ok", num_adopted: 3, num_sta: 9 });
+		expect(site).not.toHaveProperty("internalReference");
+		expect(site._id).not.toBe(P.hex24);
+		expect(site.desc).not.toBe(P.siteDesc);
+		expect(JSON.stringify(out)).not.toContain(P.mac);
+	});
+
+	test("field discovery: networkconf DHCP/subnet keys, device system-stats and uplink, and portconf's current keys survive", () => {
+		const net = scrub(
+			{
+				data: [
+					{
+						ip_subnet: `${P.ip}/24`,
+						dhcpd_enabled: true,
+						dhcpd_start: P.ip,
+						dhcpd_stop: P.ip2,
+						dhcpd_leasetime: 86400,
+						dhcpd_gateway_enabled: false,
+						dhcpd_ntp_1: P.ip,
+						dhcpdv6_enabled: false,
+						ipv6_interface_type: "none",
+						internet_access_enabled: true,
+						network_isolation_enabled: false,
+						x_wan_password: P.token
+					}
+				]
+			},
+			createScrubber(),
+			"legacy-networkconf"
+		);
+		expect(net.data[0]).toMatchObject({
+			dhcpd_enabled: true,
+			dhcpd_leasetime: 86400,
+			dhcpd_gateway_enabled: false,
+			dhcpdv6_enabled: false,
+			ipv6_interface_type: "none",
+			internet_access_enabled: true,
+			network_isolation_enabled: false
+		});
+		expect(net.data[0].dhcpd_start).toMatch(/^(192\.0\.2|198\.51\.100|203\.0\.113)\./);
+		expect(net.data[0]).not.toHaveProperty("x_wan_password");
+		const dev = scrub(
+			{
+				data: [
+					{
+						mac: P.mac,
+						"system-stats": { cpu: "12.5", mem: "40.1", uptime: "864000" },
+						sys_stats: { loadavg_1: "0.4", mem_total: 1024, mem_used: 512 },
+						uplink: {
+							speed: 1000,
+							up: true,
+							full_duplex: true,
+							ip: P.ip,
+							mac: P.mac2,
+							netmask: "255.255.255.0",
+							media: "GE",
+							type: "wire",
+							"rx_bytes-r": 10,
+							port_idx: 3,
+							secret_thing: P.token
+						}
+					}
+				]
+			},
+			createScrubber(),
+			"legacy-devices"
+		);
+		expect(dev.data[0]["system-stats"]).toEqual({ cpu: "12.5", mem: "40.1", uptime: "864000" });
+		expect(dev.data[0].sys_stats).toEqual({ loadavg_1: "0.4", mem_total: 1024, mem_used: 512 });
+		expect(dev.data[0].uplink).toMatchObject({
+			speed: 1000,
+			up: true,
+			full_duplex: true,
+			media: "GE",
+			type: "wire",
+			netmask: "255.255.255.0",
+			"rx_bytes-r": 10,
+			port_idx: 3
+		});
+		expect(dev.data[0].uplink.ip).not.toBe(P.ip);
+		expect(dev.data[0].uplink).not.toHaveProperty("secret_thing");
+		const port = scrub(
+			{
+				data: [
+					{
+						name: P.person,
+						forward: "customize",
+						dot1x_ctrl: "force_authorized",
+						full_duplex: false,
+						egress_rate_limit_kbps_enabled: false,
+						stormctrl_bcast_enabled: true,
+						stormctrl_bcast_rate: 100,
+						tagged_vlan_mgmt: "auto",
+						native_networkconf_id: P.hex24,
+						port_security_mac_address: [P.mac]
+					}
+				]
+			},
+			createScrubber(),
+			"legacy-portconf"
+		);
+		expect(port.data[0]).toMatchObject({
+			forward: "customize",
+			dot1x_ctrl: "force_authorized",
+			full_duplex: false,
+			egress_rate_limit_kbps_enabled: false,
+			stormctrl_bcast_enabled: true,
+			stormctrl_bcast_rate: 100,
+			tagged_vlan_mgmt: "auto"
+		});
+		expect(port.data[0].native_networkconf_id).not.toBe(P.hex24);
+		expect(JSON.stringify(port)).not.toContain(P.mac);
+	});
+
+	test("a failed read's console line names the path pattern under <controller>, never the host, the site or an id", async () => {
+		const { logs } = await run({ failing: ["/rest/admin", "/devices/"], throwing: ["/stat/sysinfo"] });
+		const failed = logs.filter((line) => line.startsWith("read failed"));
+		expect(failed.length).toBeGreaterThanOrEqual(3);
+		expect(failed.some((line) => line.includes("<controller>/proxy/network/api/s/{site}/rest/admin"))).toBe(true);
+		for (const line of logs) {
+			for (const value of [new URL(BASE).host, SITE, P.uuid, P.mac, "https://", "http://"])
+				expect(line.includes(value), `${line} has ${value}`).toBe(false);
+		}
 	});
 });
