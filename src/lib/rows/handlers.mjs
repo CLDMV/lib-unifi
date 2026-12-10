@@ -19,8 +19,8 @@
  * - `normalise(data)` turns the answer of a read row (an array for a collection, a legacy envelope already unwrapped) into the shape the
  *   leaf returns. A row with no `normalise` answers as it came; a leaf that composes (the official `networks.list` overview, whose details
  *   are read one by one) leaves it out and does the composing itself.
- * - `build({ vars, input, read })` builds a write row's payload, or the command body of a `read-command` row. `read(op, vars)` reads another operation of the same lane through the
- *   walk (the official network update reads the stored network first).
+ * - `build({ vars, input, read })` builds a write row's payload, or the command body of a `read-command` row. `read(op, vars)` reads another
+ *   operation of the same lane through the walk (the official network update reads the stored network first).
  *
  * The table (`table.mjs`) stays pure data and the auth closures read only that table: nothing here is reachable from a closure, so a row
  * id a caller names can never run caller-reachable code in the transport.
