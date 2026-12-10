@@ -6,8 +6,8 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-12-09T19:21:28-08:00 (1796872888)
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-10T08:08:47-08:00 (1796918927)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -167,16 +167,19 @@ export function buildConfigNetwork({ current, ip, options }) {
 	return { ...base, type: "static", ip, netmask: netmaskText, gateway: gatewayText, ...dns };
 }
 
+/** The row `devices.ip.apply` pins its device-config writes to: a plan's ids and diff were computed against `stat/device`, so an apply never walks to another route. */
+export const DEVICE_CONFIG_ROW = "devices.config.update@legacy:rest-device-id";
+
 /**
  * Writes (or, with `dryRun`, plans) one adopted device's address through its own `config_network`: the checks every caller
  * shares (adopted, not a gateway, has a `config_network`), the merged block, and the `rest/device/{id}` write. Each refusal
  * carries a `reason` (`not-adopted`, `gateway-unverified`, `no-config-network`, and with `complete` `not-static`, `config-incomplete`, `target-off-subnet`) and `refused: true` next to its code, so a batch can report it.
- * @param {{ row: object, ip: string, options?: ReturnType<typeof readSetOptions>|object, dryRun: boolean, lane: string, complete?: boolean }} input `row` is a `stat/device` row; `complete` (a batch) also refuses a block that is not static, or lacks a netmask, gateway or dns1, with reason `not-static` / `config-incomplete`
+ * @param {{ row: object, ip: string, options?: ReturnType<typeof readSetOptions>|object, dryRun: boolean, lane: string, complete?: boolean, pinned?: boolean }} input `pinned` (an apply) keeps the write on `DEVICE_CONFIG_ROW`; `row` is a `stat/device` row; `complete` (a batch) also refuses a block that is not static, or lacks a netmask, gateway or dns1, with reason `not-static` / `config-incomplete`
  * @returns {Promise<object>} `{ ok: true, capability, mac, ip, id, write: "device-config", lane, config, response }`, or the dry run `{ dryRun: true, capability, request, mac, ip, id, write, lane }`
  * @throws {ValidationError} VALIDATION_DEVICE_NOT_ADOPTED, VALIDATION_DEVICE_NO_NETWORK_CONFIG and the build errors
  * @throws {CapabilityError} DEVICE_GATEWAY_UNVERIFIED
  */
-export async function writeDeviceConfig({ row, ip, options = {}, dryRun, lane, complete = false }) {
+export async function writeDeviceConfig({ row, ip, options = {}, dryRun, lane, complete = false, pinned = false }) {
 	const label = normalizeMac(row.mac) ?? row._id;
 	const refuse = (error, reason) => Object.assign(error, { reason, refused: true });
 	if (row.adopted === false) {
@@ -249,6 +252,7 @@ export async function writeDeviceConfig({ row, ip, options = {}, dryRun, lane, c
 			vars: { id: row._id },
 			input: { config_network: config },
 			confine: { lane: "legacy" },
+			...(pinned ? { pin: DEVICE_CONFIG_ROW } : {}),
 			unavailable: (report) => legacyOnly("devices.config", report)
 		},
 		{ dryRun }

@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T21:19:52-08:00 (1796879992)
+ *	@Last modified time: 2026-12-10T08:08:42-08:00 (1796918922)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -61,7 +61,8 @@ import { describeError, readApplyOptions, reservationIndex, validatePlan } from 
  * on a write is reported as `failed` too (that is how `clients.fixed.ip.set` types it), but a gateway that timed out may have passed the write on, so
  * the state is unknown there as well: plan again before retrying that entry.
  * Each reservation write runs on the shared walk, pinned to its one row (`clients.fixed.ip.set@legacy:rest-user-id`): the plan was read from
- * `rest/user`, so an apply never tries another route, and a refused write is that entry's `failed`.
+ * `rest/user`, so an apply never tries another route, and a refused write is that entry's `failed`. The device-config write is pinned the same way, to
+ * `devices.config.update@legacy:rest-device-id`, the row the plan's `stat/device` read belongs to.
  * Nothing a single entry does throws out of the call; it is a result.
  * With `{ dryRun: true }` nothing with a side effect is sent. The answer is `{ dryRun: true, plan, requests }`: `plan` is the plan you passed,
  * untouched, and `requests` holds each `set` entry's `clients.fixed.ip.set` dry-run answer (the request it would send and the `payloadForm`),
@@ -138,7 +139,7 @@ export default async function apply(plan, options = {}) {
 					{ reason: "not-a-device", refused: true }
 				);
 			}
-			return writeDeviceConfig({ row, ip: entry.target, dryRun: dry, lane, complete: true });
+			return writeDeviceConfig({ row, ip: entry.target, dryRun: dry, lane, complete: true, pinned: true });
 		}
 		const { clientId, networkId } = resolveWriteTarget(records, staRows, entry.mac);
 		return { ...(await writeFixedIp({ clientId, networkId, mac: entry.mac, ip: entry.target, dryRun: dry, pinned: true })), ...route };
