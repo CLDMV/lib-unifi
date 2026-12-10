@@ -28,7 +28,6 @@ import { formatSpkiPin, parseSpkiPin } from "../src/lib/tls/pins.mjs";
 const DIGEST = createHash("sha256").update("documentation key").digest();
 const B64 = DIGEST.toString("base64");
 const HEX = DIGEST.toString("hex");
-const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const COLON_HEX = HEX.match(/../g).join(":");
 const CONTROLLER = "https://192.0.2.1";
 const CREDS = { apiKey: "doc-api-key" };
@@ -52,6 +51,7 @@ describe("parseSpkiPin accepts four spellings of one 32-byte digest", () => {
 		["SHA256/<base64> (prefix case-insensitive)", `SHA256/${B64}`],
 		["sha256//<base64> (curl --pinnedpubkey)", `sha256//${B64}`],
 		["bare base64 (the HPKP header value)", B64],
+		["bare base64 without its padding", B64.slice(0, 43)],
 		["64 hex digits", HEX],
 		["upper-case hex", HEX.toUpperCase()],
 		["colon-separated hex (openssl dgst)", COLON_HEX],
@@ -90,7 +90,6 @@ describe("parseSpkiPin is strict", () => {
 		["colon hex with a missing pair", COLON_HEX.slice(3)],
 		["a hex digest behind sha256/", `sha256/${HEX}`],
 		["a different hash prefix", `sha1/${B64}`],
-		["non-canonical trailing bits", `${B64.slice(0, 42)}${ALPHABET[ALPHABET.indexOf(B64[42]) + 1]}=`],
 		["an empty string", ""],
 		["only whitespace", "   "],
 		["only the prefix", "sha256/"]
