@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T10:40:00-08:00 (1795896000)
+ *	@Last modified time: 2026-12-09T20:34:09-08:00 (1796877249)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -57,7 +57,21 @@ const BASE_KEYS = ["_source", "data", "meta", "rc", "msg", "totalCount", "count"
 
 /** The per-endpoint allow-list, derived from the hand-written fixtures' shapes. */
 const ALLOWED_KEYS = {
-	"legacy-sysinfo": ["build", "hostname", "name", "timezone", "ubnt_device_type", "update_available", "version"],
+	"legacy-sysinfo": [
+		"autobackup",
+		"build",
+		"console_display_version",
+		"hostname",
+		"https_port",
+		"inform_port",
+		"name",
+		"previous_version",
+		"timezone",
+		"ubnt_device_type",
+		"udm_version",
+		"update_available",
+		"version"
+	],
 	"legacy-sites": ["id", "internalReference", "name"],
 	"legacy-devices": [
 		"_id",
@@ -66,15 +80,21 @@ const ALLOWED_KEYS = {
 		"adoptedAt",
 		"channel",
 		"channelWidthMHz",
+		"bonding_enabled",
+		"config_network",
 		"configurationId",
 		"connector",
 		"cpu",
 		"deviceId",
+		"dns1",
+		"dns2",
+		"dnssuffix",
 		"enabled",
 		"features",
 		"firmwareUpdatable",
 		"firmwareVersion",
 		"frequencyGHz",
+		"gateway",
 		"id",
 		"idx",
 		"interfaces",
@@ -87,6 +107,7 @@ const ALLOWED_KEYS = {
 		"mem",
 		"model",
 		"name",
+		"netmask",
 		"poe",
 		"ports",
 		"provisionedAt",
@@ -107,6 +128,8 @@ const ALLOWED_KEYS = {
 		"version",
 		"wlanStandard"
 	],
+	// A single device (stat/device/{mac}): the list row's keys plus the per-port and per-radio tables the hand-written detail fixture carries.
+	"legacy-device-detail": [],
 	"legacy-clients": ["_id", "fixed_ip", "hostname", "ip", "mac", "network", "use_fixedip"],
 	"legacy-user-records": ["_id", "fixed_ip", "hostname", "last_connection_network_name", "local_dns_record", "mac", "name", "use_fixedip"],
 	"legacy-networkconf": [
@@ -121,12 +144,22 @@ const ALLOWED_KEYS = {
 		"dhcpd_start",
 		"dhcpd_stop",
 		"domain_name",
+		"dhcpd_gateway",
+		"dhcpd_gateway_enabled",
+		"enabled",
+		"gateway_type",
+		"igmp_snooping",
+		"ip_subnet",
 		"ipaddr",
 		"ipaddr_subnet",
+		"is_nat",
 		"name",
+		"networkgroup",
 		"purpose",
 		"vlan",
-		"vlan_enabled"
+		"vlan_enabled",
+		"wan_networkgroup",
+		"wan_type"
 	],
 	"legacy-portconf": [
 		"_id",
@@ -143,9 +176,34 @@ const ALLOWED_KEYS = {
 		"stp_port_mode",
 		"trafficshaping_enabled"
 	],
-	"legacy-static-dns": ["_id", "enabled", "key", "record_type", "value"],
+	"legacy-static-dns": ["_id", "enabled", "key", "port", "priority", "record_type", "ttl", "value", "weight"],
+	// The pre-v2 collection (api/s/{site}/rest/static-dns, #10): the same row shape, unverified.
+	"legacy-static-dns-v1": [],
 	"legacy-radius-users": ["_id", "name", "tunnel_medium_type", "tunnel_type", "vlan", "x_password"],
-	"legacy-admins": ["_id", "disabled", "email", "isOwner", "isSuper", "last_active", "name", "permissions", "role", "site_role"],
+	"legacy-admins": [
+		"_id",
+		"disabled",
+		"email",
+		"email_alert_enabled",
+		"is_admin",
+		"is_super",
+		"isOwner",
+		"isSuper",
+		"last_active",
+		"name",
+		"permissions",
+		"push_alert_enabled",
+		"readonly",
+		"requires_new_password",
+		"role",
+		"site_role"
+	],
+	// The same row shapes through the other admin reads (#11): the v2 detail, rest/admin and the site-less stat/admin.
+	"legacy-admin-detail": [],
+	"legacy-admins-rest": [],
+	"legacy-admins-stat": [],
+	// The Protect bootstrap detection read: only the NVR object's version survives.
+	"legacy-bootstrap": ["nvr", "version"],
 	"official-info": ["applicationVersion"],
 	"official-sites": ["id", "internalReference", "name"],
 	"official-networks": [
@@ -316,8 +374,62 @@ const ALLOWED_KEYS = {
 	"official-wans": ["id", "name"],
 	"official-dpi-applications": ["id", "name"],
 	"official-dpi-categories": ["id", "name"],
-	"official-countries": ["code", "name"]
+	"official-countries": ["code", "name"],
+	// Detail reads answer one row of the matching list: same shape, same allow-list (filled in below).
+	"official-client-detail": [],
+	"official-device-detail": [],
+	"official-network-detail": [],
+	"official-lag-detail": [],
+	"official-switch-stack-detail": [],
+	"official-mc-lag-detail": [],
+	"official-wifi-broadcast-detail": [],
+	"official-device-statistics": [
+		"cpuUtilizationPct",
+		"frequencyGHz",
+		"interfaces",
+		"lastHeartbeatAt",
+		"loadAverage15Min",
+		"loadAverage1Min",
+		"loadAverage5Min",
+		"memoryUtilizationPct",
+		"nextHeartbeatAt",
+		"radios",
+		"rxRateBps",
+		"txRateBps",
+		"txRetriesPct",
+		"uplink",
+		"uptimeSec"
+	],
+	"official-firewall-policy-ordering": ["afterSystemDefined", "beforeSystemDefined", "orderedFirewallPolicyIds"],
+	"official-acl-ordering": ["orderedAclRuleIds"]
 };
+
+/** Endpoints that answer the same shape as another one share its allow-list (a detail read is one row of its list). */
+const SHARES = {
+	"legacy-static-dns-v1": "legacy-static-dns",
+	"legacy-admin-detail": "legacy-admins",
+	"legacy-admins-rest": "legacy-admins",
+	"legacy-admins-stat": "legacy-admins",
+	"official-client-detail": "official-clients",
+	"official-device-detail": "official-devices",
+	"official-network-detail": "official-networks",
+	"official-lag-detail": "official-switching-lags",
+	"official-switch-stack-detail": "official-switch-stacks",
+	"official-mc-lag-detail": "official-mc-lag-domains",
+	"official-wifi-broadcast-detail": "official-wifi-broadcasts"
+};
+for (const [endpoint, source] of Object.entries(SHARES)) ALLOWED_KEYS[endpoint] = [...ALLOWED_KEYS[endpoint], ...ALLOWED_KEYS[source]];
+// stat/device/{mac}: the list row's keys plus the per-port and per-radio tables.
+ALLOWED_KEYS["legacy-device-detail"] = [
+	...ALLOWED_KEYS["legacy-devices"],
+	"max_txpower",
+	"min_txpower",
+	"poe_enabled",
+	"poe_mode",
+	"port_idx",
+	"port_table",
+	"radio_table"
+];
 
 /** The allow-list per endpoint, with the envelope keys merged in, as Sets. */
 const ALLOWED = new Map(Object.entries(ALLOWED_KEYS).map(([endpoint, keys]) => [endpoint, new Set([...BASE_KEYS, ...keys])]));
@@ -351,6 +463,19 @@ const splitCamelCase = (key) => String(key).replace(/([a-z0-9])([A-Z])/g, "$1 $2
  * actually carries.
  */
 const NUMERIC_SECRET_KEYS = /(?:^|[^a-z])(?:code|id|secret)(?:[^a-z]|$)/i;
+
+/**
+ * A netmask value is structural (255.255.255.0 says how a network is cut, not who owns it), so a `netmask` key keeps a valid
+ * contiguous mask as written instead of rewriting it into a documentation address.
+ * @param {string} value
+ * @returns {boolean}
+ */
+function isNetmask(value) {
+	const octets = value.split(".");
+	if (octets.length !== 4 || !octets.every((octet) => /^\d{1,3}$/.test(octet) && Number(octet) <= 255)) return false;
+	const bits = octets.map((octet) => Number(octet).toString(2).padStart(8, "0")).join("");
+	return /^1*0*$/.test(bits);
+}
 
 /** Documentation MAC prefix (00:00:5e:00:53:xx — RFC 7042's documentation range). */
 const DOC_MAC_PREFIX = "00:00:5e:00:53:";
@@ -523,6 +648,7 @@ export function scrub(value, scrubber = createScrubber(), endpoint = "") {
 			let out = node;
 			if (isSecretKey(key)) return scrubber.number(out);
 			if (NAME_KEYS.test(key) && out.trim() !== "") return scrubber.name(key);
+			if (key === "netmask" && isNetmask(out)) return out;
 			out = out.replace(UUID_PATTERN, (uuid) => scrubber.uuid(uuid));
 			out = out.replace(HEX24_PATTERN, (hex) => scrubber.hexId(hex));
 			out = out.replace(MAC_PATTERN, (mac) => scrubber.mac(mac));

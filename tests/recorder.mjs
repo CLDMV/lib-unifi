@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:56:08-08:00 (1795870568)
+ *	@Last modified time: 2026-12-09T20:34:10-08:00 (1796877250)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -16,34 +16,255 @@
 /**
  * @fileoverview The fixture recorder (PLAN §6.2, "Fixtures") — MAINTAINER ONLY.
  *
- * It reads the controller endpoints the committed fixtures document, scrubs
- * every name, MAC, IP, id and token out of each answer (tests/helpers/scrub.mjs,
- * against that endpoint's allow-list) and writes the scrubbed JSON to
- * `tmp/fixtures-recorded/` — a gitignored scratch directory. Nothing recorded is ever committed: the committed
- * fixtures stay hand-written; the recorded output exists so the maintainer can
- * eyeball real response shapes (field presence, envelope variants) against the
- * hand-written ones.
+ * It reads the controller endpoints the committed fixtures document (plus the ones the open "verify against a capture"
+ * issues need: the pre-v2 static-dns collection #10, the admin reads #11, the version fields #12, the forward-domain
+ * records #13 and the gateway rows #25), scrubs every name, MAC, IP, id and token out of each answer
+ * (tests/helpers/scrub.mjs, against that endpoint's allow-list) and writes the scrubbed JSON to `tmp/fixtures-recorded/`,
+ * a gitignored scratch directory. Nothing recorded is ever committed: the committed fixtures stay hand-written; the
+ * recorded output exists so the maintainer can eyeball real response shapes (field presence, envelope variants) against
+ * the hand-written ones. `index.json` in the same directory lists every read with `recorded` or `failed` (and why).
  *
- * The recorder only ever sends reads and the login. It never writes to the
- * controller.
+ * The recorder sends GETs and the one login POST (`/api/auth/login`), and nothing else. It never writes to the controller;
+ * it does not send the `cmd/sitemgr` get-admins command, which is a POST. Every read is a fixed path from the table in
+ * `record()`; the only values taken from an answer are the first row's id for the detail reads, and only when it is a
+ * plain path segment.
  *
- * Usage (maintainer, on a host that can reach the controller):
+ * Usage (maintainer, from a lib-unifi dev checkout on a host that can reach the controller):
  *
- *   BASE_URL=https://192.0.2.1 UNIFI_USERNAME=<local account> PASSWORD=<password> \
- *     [API_KEY=<Integration API key>] node tests/recorder.mjs [--site default]
+ *   npm run record                      # reads ~/.config/lib-unifi/recorder.env (override: LIB_UNIFI_RECORDER_ENV=<file>)
+ *   npm run record -- --site <site>     # a site other than "default"
  *
- * BASE_URL and SITE may also arrive as --base-url / --site arguments; the
- * credentials (UNIFI_USERNAME, PASSWORD, API_KEY) come from the environment ONLY —
- * never argv, where they would show in `ps` (review N-B). They are used in
- * memory only.
+ * The env file holds BASE_URL, UNIFI_USERNAME, PASSWORD and (for the official reads) API_KEY, one `NAME=value` per line.
+ * BASE_URL and SITE may also arrive as --base-url / --site arguments; the credentials come from the environment ONLY,
+ * never argv, where they would show in `ps` (review N-B). They are used in memory only.
+ *
+ * `record()` is exported for the tests: it takes the `fetch` to use, so the suite drives it with a mock and never
+ * reaches a network.
  */
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { createScrubber, scrub } from "./helpers/scrub.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+/** The provenance marker every written file carries. */
+const SOURCE_MARKER = "recorded from a live controller by the maintainer and scrubbed (tests/recorder.mjs); never committed";
+
+/** A value that is safe as one URL path segment: no slash, no query, not `.` or `..`. */
+const SAFE_SEGMENT = /^[A-Za-z0-9:._-]+$/;
+
+/**
+ * Returns the value when it is a plain path segment, else null.
+ * @param {unknown} value
+ * @returns {string|null}
+ */
+function segment(value) {
+	if (typeof value !== "string" && typeof value !== "number") return null;
+	const text = String(value);
+	return SAFE_SEGMENT.test(text) && text !== "." && text !== ".." ? text : null;
+}
+
+/**
+ * The rows of a controller answer: the bare array, or the `data` array of the envelope.
+ * @param {any} raw
+ * @returns {any[]}
+ */
+function rowsOf(raw) {
+	if (Array.isArray(raw)) return raw;
+	return Array.isArray(raw?.data) ? raw.data : [];
+}
+
+/**
+ * Runs the recorder: logs in, sends the fixed list of reads, scrubs and writes each answer.
+ * @param {object} options
+ * @param {typeof fetch} options.fetch the fetch to send with (a mock in the tests)
+ * @param {string} options.baseUrl the console's origin, e.g. https://192.0.2.1
+ * @param {string} [options.site] the legacy site name (default `default`)
+ * @param {{ username: string, password: string, apiKey?: string|null }} options.credentials
+ * @param {string} options.outDir where the scrubbed answers are written
+ * @param {(line: string) => void} [options.log] progress lines (never carry a URL, an id or an answer)
+ * @returns {Promise<{ method: string, lane: "login"|"legacy"|"official", pattern: string, url: string }[]>} every request sent, in order
+ * @throws {Error} on bad arguments or a failed login (before any read)
+ */
+export async function record({ fetch: send, baseUrl, site = "default", credentials, outDir, log = console.log }) {
+	if (typeof send !== "function") throw new Error("record() needs a fetch");
+	if (!baseUrl || !credentials?.username || !credentials?.password)
+		throw new Error("record() needs baseUrl and credentials.username/password");
+	const siteSegment = segment(site);
+	if (!siteSegment) throw new Error("record() needs a site that is a plain name");
+	const base = String(baseUrl).replace(/\/+$/, "");
+	const scrubber = createScrubber();
+	const requests = [];
+	const index = [];
+
+	// --- UniFi OS login (the recorder's only non-read) ---
+	const loginUrl = `${base}/api/auth/login`;
+	requests.push({ method: "POST", lane: "login", pattern: "api/auth/login", url: loginUrl });
+	const loginRes = await send(loginUrl, {
+		method: "POST",
+		headers: { "Content-Type": "application/json", "Accept": "application/json" },
+		body: JSON.stringify({ username: credentials.username, password: credentials.password }),
+		redirect: "manual"
+	});
+	if (!loginRes.ok) throw new Error(`login failed: ${loginRes.status}`);
+	const cookies = (
+		typeof loginRes.headers.getSetCookie === "function"
+			? loginRes.headers.getSetCookie()
+			: [loginRes.headers.get("set-cookie")].filter(Boolean)
+	)
+		.map((cookie) => cookie.split(";")[0].trim())
+		.join("; ");
+	const csrfToken = loginRes.headers.get("x-csrf-token");
+	const headers = {
+		"Accept": "application/json",
+		...(cookies ? { "Cookie": cookies } : {}),
+		...(csrfToken ? { "X-Csrf-Token": csrfToken } : {}),
+		...(credentials.apiKey ? { "X-API-KEY": credentials.apiKey } : {})
+	};
+
+	/**
+	 * One read: GET, parse JSON, scrub against `name`'s allow-list, write `<name>.json`. A read that fails is listed as
+	 * failed in index.json and the run goes on. Returns the raw (unscrubbed, in-memory only) answer, or null.
+	 */
+	async function read(name, lane, pattern, path) {
+		const url = `${base}${path}`;
+		requests.push({ method: "GET", lane, pattern, url });
+		const entry = { name, method: "GET", lane, pattern, status: "failed" };
+		index.push(entry);
+		let raw = null;
+		try {
+			const res = await send(url, { method: "GET", headers, redirect: "manual" });
+			if (!res.ok) {
+				entry.reason = `http ${res.status}`;
+			} else {
+				const text = await res.text();
+				if (text.trim() === "") entry.reason = "empty body";
+				else raw = JSON.parse(text);
+			}
+		} catch (err) {
+			// Only the error's class, never its message: a message can carry the URL or a controller answer.
+			entry.reason = err instanceof SyntaxError ? "not json" : `error ${err?.name ?? "Error"}`;
+		}
+		if (raw === null) {
+			log(`read failed (${entry.reason ?? "no answer"}): ${name}`);
+			return null;
+		}
+		const scrubbed = scrub(Array.isArray(raw) ? { data: raw } : raw, scrubber, name);
+		mkdirSync(outDir, { recursive: true });
+		writeFileSync(join(outDir, `${name}.json`), `${JSON.stringify({ _source: SOURCE_MARKER, ...scrubbed }, null, "\t")}\n`);
+		entry.status = "recorded";
+		log(`wrote ${name}.json`);
+		return raw;
+	}
+
+	/** Writes index.json: the read list with status, no answers, no resolved paths. */
+	function writeIndex() {
+		mkdirSync(outDir, { recursive: true });
+		writeFileSync(join(outDir, "index.json"), `${JSON.stringify({ _source: SOURCE_MARKER, reads: index }, null, "\t")}\n`);
+	}
+
+	try {
+		// --- legacy reads (UniFi OS: /proxy/network/<path>) ---
+		const legacy = (name, pattern, detail) => {
+			const filled = pattern.replace("{site}", siteSegment);
+			return read(name, "legacy", pattern, `/proxy/network/${detail === undefined ? filled : filled.replace(/\{(mac|id)\}/, detail)}`);
+		};
+		await legacy("legacy-sysinfo", "api/s/{site}/stat/sysinfo");
+		await legacy("legacy-sites", "api/stat/sites");
+		const devices = await legacy("legacy-devices", "api/s/{site}/stat/device");
+		const deviceMac = segment(String(rowsOf(devices)[0]?.mac ?? "").toLowerCase());
+		if (deviceMac) await legacy("legacy-device-detail", "api/s/{site}/stat/device/{mac}", deviceMac);
+		await legacy("legacy-clients", "api/s/{site}/stat/sta");
+		await legacy("legacy-user-records", "api/s/{site}/rest/user");
+		await legacy("legacy-networkconf", "api/s/{site}/rest/networkconf");
+		await legacy("legacy-portconf", "api/s/{site}/rest/portconf");
+		await legacy("legacy-static-dns", "v2/api/site/{site}/static-dns");
+		await legacy("legacy-static-dns-v1", "api/s/{site}/rest/static-dns");
+		await legacy("legacy-radius-users", "v2/api/site/{site}/radius/users");
+		const admins = await legacy("legacy-admins", "v2/api/site/{site}/user");
+		const adminRow = rowsOf(admins)[0];
+		const adminId = segment(adminRow?._id ?? adminRow?.id);
+		if (adminId) await legacy("legacy-admin-detail", "v2/api/site/{site}/user/{id}", adminId);
+		await legacy("legacy-admins-rest", "api/s/{site}/rest/admin");
+		await legacy("legacy-admins-stat", "api/stat/admin");
+		await legacy("legacy-bootstrap", "api/bootstrap");
+
+		// --- official reads (X-API-KEY) ---
+		if (!credentials.apiKey) {
+			log("no API_KEY: the official reads are skipped");
+			return requests;
+		}
+		const official = (name, pattern, siteId, id) => {
+			const filled = pattern.replace("{siteId}", siteId ?? "").replace("{id}", id ?? "");
+			return read(name, "official", pattern, `/proxy/network/integration/v1/${filled}`);
+		};
+		await official("official-info", "info");
+		const sites = await official("official-sites", "sites");
+		const siteRows = rowsOf(sites);
+		const siteRow = siteRows.find((row) => row?.internalReference === site || row?.name === site) ?? siteRows[0];
+		const siteId = segment(siteRow?.id);
+		await official("official-pending-devices", "pending-devices");
+		await official("official-dpi-applications", "dpi/applications");
+		await official("official-dpi-categories", "dpi/categories");
+		await official("official-countries", "countries");
+		if (!siteId) {
+			log("no official site id resolved: the site-scoped official reads are skipped");
+			return requests;
+		}
+		/** A site list read, then (when `detail` names a pattern) the detail read of its first row. */
+		const listAndDetail = async (name, pattern, detail) => {
+			const list = await official(name, pattern, siteId);
+			const id = segment(rowsOf(list)[0]?.id);
+			if (detail && id) {
+				const [detailName, detailPattern] = detail;
+				const detailRead = await official(detailName, detailPattern, siteId, id);
+				return { id, detailRead };
+			}
+			return { id, detailRead: null };
+		};
+		await listAndDetail("official-networks", "sites/{siteId}/networks", ["official-network-detail", "sites/{siteId}/networks/{id}"]);
+		await listAndDetail("official-clients", "sites/{siteId}/clients", ["official-client-detail", "sites/{siteId}/clients/{id}"]);
+		const { id: deviceId } = await listAndDetail("official-devices", "sites/{siteId}/devices", [
+			"official-device-detail",
+			"sites/{siteId}/devices/{id}"
+		]);
+		if (deviceId) await official("official-device-statistics", "sites/{siteId}/devices/{id}/statistics/latest", siteId, deviceId);
+		await official("official-device-tags", "sites/{siteId}/device-tags", siteId);
+		await official("official-dns-policies", "sites/{siteId}/dns/policies", siteId);
+		await official("official-firewall-policies", "sites/{siteId}/firewall/policies", siteId);
+		await official("official-firewall-policy-ordering", "sites/{siteId}/firewall/policies/ordering", siteId);
+		await official("official-firewall-zones", "sites/{siteId}/firewall/zones", siteId);
+		await official("official-acl-rules", "sites/{siteId}/acl-rules", siteId);
+		await official("official-acl-ordering", "sites/{siteId}/acl-rules/ordering", siteId);
+		await official("official-traffic-matching-lists", "sites/{siteId}/traffic-matching-lists", siteId);
+		await listAndDetail("official-wifi-broadcasts", "sites/{siteId}/wifi/broadcasts", [
+			"official-wifi-broadcast-detail",
+			"sites/{siteId}/wifi/broadcasts/{id}"
+		]);
+		await official("official-radius-profiles", "sites/{siteId}/radius/profiles", siteId);
+		await official("official-hotspot-vouchers", "sites/{siteId}/hotspot/vouchers", siteId);
+		await listAndDetail("official-switching-lags", "sites/{siteId}/switching/lags", [
+			"official-lag-detail",
+			"sites/{siteId}/switching/lags/{id}"
+		]);
+		await listAndDetail("official-switch-stacks", "sites/{siteId}/switching/switch-stacks", [
+			"official-switch-stack-detail",
+			"sites/{siteId}/switching/switch-stacks/{id}"
+		]);
+		await listAndDetail("official-mc-lag-domains", "sites/{siteId}/switching/mc-lag-domains", [
+			"official-mc-lag-detail",
+			"sites/{siteId}/switching/mc-lag-domains/{id}"
+		]);
+		await official("official-vpn-servers", "sites/{siteId}/vpn/servers", siteId);
+		await official("official-vpn-tunnels", "sites/{siteId}/vpn/site-to-site-tunnels", siteId);
+		await official("official-wans", "sites/{siteId}/wans", siteId);
+		return requests;
+	} finally {
+		writeIndex();
+	}
+}
 
 /** Parses --flag value / --flag=value arguments over environment defaults. */
 function arg(name, envName) {
@@ -56,140 +277,34 @@ function arg(name, envName) {
 	return process.env[envName];
 }
 
-const BASE_URL = arg("base-url", "BASE_URL");
-// The credentials come from the environment ONLY — never argv, where they
-// would show in `ps` (review N-B).
-// UNIFI_USERNAME, not USERNAME: the latter is the OS account's env var on
-// some systems and would silently answer for the controller login.
-const USERNAME = process.env.UNIFI_USERNAME ?? null;
-const PASSWORD = process.env.PASSWORD ?? null;
-const API_KEY = process.env.API_KEY ?? null;
-const SITE = arg("site", "SITE") || "default";
-const OUT_DIR = arg("out-dir", "OUT_DIR") || join(root, "tmp", "fixtures-recorded");
-
-const scrubber = createScrubber();
-
-/**
- * One authenticated read: fetch the URL with the session headers (or the API
- * key), parse JSON, scrub, and return the answer.
- * @param {string} url
- * @param {{ apiKey?: string, cookies?: string, csrfToken?: string|null }} auth
- * @returns {Promise<any>} the scrubbed answer, or null when the read failed
- */
-async function read(url, auth) {
-	const headers = {
-		"Accept": "application/json",
-		...(auth.cookies ? { "Cookie": auth.cookies } : {}),
-		...(auth.csrfToken ? { "X-Csrf-Token": auth.csrfToken } : {}),
-		...(auth.apiKey ? { "X-API-KEY": auth.apiKey } : {})
-	};
-	try {
-		const res = await fetch(url, { headers });
-		if (!res.ok) {
-			console.error(`read failed ${res.status} ${url}`);
-			return null;
-		}
-		const text = await res.text();
-		if (text.trim() === "") return null;
-		return JSON.parse(text);
-	} catch (err) {
-		console.error(`read failed ${url}: ${err?.message ?? err}`);
-		return null;
-	}
-}
-
-/**
- * Scrubs one answer against the endpoint's allow-list and writes it with the
- * recorder's provenance marker.
- */
-function write(name, answer) {
-	if (answer === null) return;
-	mkdirSync(OUT_DIR, { recursive: true });
-	const scrubbed = scrub(answer, scrubber, name);
-	writeFileSync(
-		join(OUT_DIR, `${name}.json`),
-		`${JSON.stringify({ _source: "recorded from a live controller by the maintainer and scrubbed (tests/recorder.mjs); never committed", ...scrubbed }, null, "\t")}\n`
-	);
-	console.log(`wrote ${name}.json`);
-}
-
-/** The recorder's main — only runs when invoked directly (never on import). */
+/** The CLI entry: only runs when invoked directly (never on import). */
 async function main() {
-	if (!BASE_URL || !USERNAME || !PASSWORD) {
+	// The credentials come from the environment ONLY, never argv, where they would show in `ps` (review N-B).
+	// UNIFI_USERNAME, not USERNAME: the latter is the OS account's env var on some systems and would silently answer
+	// for the controller login.
+	const baseUrl = arg("base-url", "BASE_URL");
+	const username = process.env.UNIFI_USERNAME ?? null;
+	const password = process.env.PASSWORD ?? null;
+	const apiKey = process.env.API_KEY ?? null;
+	if (!baseUrl || !username || !password) {
 		console.error("usage: BASE_URL=<url> UNIFI_USERNAME=<u> PASSWORD=<p> [API_KEY=<k>] node tests/recorder.mjs [--site <s>]");
+		console.error("or put those lines in the recorder env file and run `npm run record`");
 		process.exit(1);
 	}
-	const base = BASE_URL.replace(/\/+$/, "");
-
-	// --- UniFi OS login (the recorder's only non-read) ---
-	const loginRes = await fetch(`${base}/api/auth/login`, {
-		method: "POST",
-		headers: { "Content-Type": "application/json", "Accept": "application/json" },
-		body: JSON.stringify({ username: USERNAME, password: PASSWORD })
-	});
-	if (!loginRes.ok) {
-		console.error(`login failed: ${loginRes.status}`);
+	try {
+		await record({
+			fetch: globalThis.fetch,
+			baseUrl,
+			site: arg("site", "SITE") || "default",
+			credentials: { username, password, apiKey },
+			outDir: arg("out-dir", "OUT_DIR") || join(root, "tmp", "fixtures-recorded")
+		});
+	} catch (err) {
+		console.error(err?.message ?? String(err));
 		process.exit(1);
 	}
-	const cookies = (
-		typeof loginRes.headers.getSetCookie === "function"
-			? loginRes.headers.getSetCookie()
-			: [loginRes.headers.get("set-cookie")].filter(Boolean)
-	)
-		.map((cookie) => cookie.split(";")[0].trim())
-		.join("; ");
-	const csrfToken = loginRes.headers.get("x-csrf-token");
-	const auth = { cookies, csrfToken, apiKey: API_KEY };
-
-	const proxy = `${base}/proxy/network`;
-	const official = `${proxy}/integration/v1`;
-
-	// --- legacy reads ---
-	write("legacy-sysinfo", await read(`${proxy}/api/s/${SITE}/stat/sysinfo`, auth));
-	write("legacy-sites", await read(`${proxy}/api/stat/sites`, auth));
-	write("legacy-devices", await read(`${proxy}/api/s/${SITE}/stat/device`, auth));
-	write("legacy-clients", await read(`${proxy}/api/s/${SITE}/stat/sta`, auth));
-	write("legacy-user-records", await read(`${proxy}/api/s/${SITE}/rest/user`, auth));
-	write("legacy-networkconf", await read(`${proxy}/api/s/${SITE}/rest/networkconf`, auth));
-	write("legacy-portconf", await read(`${proxy}/api/s/${SITE}/rest/portconf`, auth));
-	write("legacy-static-dns", await read(`${proxy}/v2/api/site/${SITE}/static-dns`, auth));
-	write("legacy-radius-users", await read(`${proxy}/v2/api/site/${SITE}/radius/users`, auth));
-	write("legacy-admins", await read(`${proxy}/v2/api/site/${SITE}/user`, auth));
-
-	// --- official reads ---
-	write("official-info", await read(`${official}/info`, auth));
-	write("official-sites", await read(`${official}/sites`, auth));
-	const sites = (await read(`${official}/sites`, auth))?.data ?? [];
-	const siteId = sites.find((site) => site?.internalReference === SITE || site?.name === SITE)?.id ?? sites[0]?.id;
-	if (!siteId) {
-		console.error("no official site id resolved — the official reads are skipped");
-		return;
-	}
-	const scope = `${official}/sites/${siteId}`;
-	write("official-networks", await read(`${scope}/networks`, auth));
-	write("official-clients", await read(`${scope}/clients`, auth));
-	write("official-devices", await read(`${scope}/devices`, auth));
-	write("official-device-tags", await read(`${scope}/device-tags`, auth));
-	write("official-pending-devices", await read(`${official}/pending-devices`, auth));
-	write("official-dns-policies", await read(`${scope}/dns/policies`, auth));
-	write("official-firewall-policies", await read(`${scope}/firewall/policies`, auth));
-	write("official-firewall-zones", await read(`${scope}/firewall/zones`, auth));
-	write("official-acl-rules", await read(`${scope}/acl-rules`, auth));
-	write("official-traffic-matching-lists", await read(`${scope}/traffic-matching-lists`, auth));
-	write("official-wifi-broadcasts", await read(`${scope}/wifi/broadcasts`, auth));
-	write("official-radius-profiles", await read(`${scope}/radius/profiles`, auth));
-	write("official-hotspot-vouchers", await read(`${scope}/hotspot/vouchers`, auth));
-	write("official-switching-lags", await read(`${scope}/switching/lags`, auth));
-	write("official-switch-stacks", await read(`${scope}/switching/switch-stacks`, auth));
-	write("official-mc-lag-domains", await read(`${scope}/switching/mc-lag-domains`, auth));
-	write("official-vpn-servers", await read(`${scope}/vpn/servers`, auth));
-	write("official-vpn-tunnels", await read(`${scope}/vpn/site-to-site-tunnels`, auth));
-	write("official-wans", await read(`${scope}/wans`, auth));
-	write("official-dpi-applications", await read(`${official}/dpi/applications`, auth));
-	write("official-dpi-categories", await read(`${official}/dpi/categories`, auth));
-	write("official-countries", await read(`${official}/countries`, auth));
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
 	await main();
 }
