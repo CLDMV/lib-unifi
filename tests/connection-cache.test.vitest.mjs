@@ -41,13 +41,28 @@ const legacyDeviceReads = (fetch) => fetch.calls.filter((c) => c.pathname.endsWi
  * `calls` is both sets' calls.
  */
 function twoControllers(first, second) {
-	const a = mockFetch(first);
-	const b = mockFetch(second);
-	const state = { second: false };
-	const fetch = (url, init) => (state.second ? b : a)(url, init);
-	Object.defineProperty(fetch, "calls", { get: () => [...a.calls, ...b.calls] });
-	return { fetch, switchController: () => (state.second = true) };
+	const { fetch, use } = controllers(first, second);
+	return { fetch, switchController: () => use(1) };
 }
+
+/** A fetch that answers from the route set `use(i)` picked last (the first one to start with). `calls` is every set's calls. */
+function controllers(...sets) {
+	const mocks = sets.map((routes) => mockFetch(routes));
+	const state = { index: 0 };
+	const fetch = (url, init) => mocks[state.index](url, init);
+	Object.defineProperty(fetch, "calls", { get: () => mocks.flatMap((m) => m.calls) });
+	return { fetch, use: (index) => (state.index = index) };
+}
+
+/** Both sysinfo paths answering with the console fixture, with `patch` applied to its row (a different OS version, say). */
+function consoleSysinfo(patch = {}) {
+	const body = fixture("legacy/sysinfo-console");
+	body.data = [{ ...body.data[0], ...patch }];
+	return [`/proxy/network/api/s/default/stat/sysinfo`, `/api/s/default/stat/sysinfo`].map((path) => ({ path, body }));
+}
+
+/** Routes that answer 503 for the given legacy paths: a lane that is unreachable for a moment. */
+const unreachable = (...paths) => paths.map((path) => ({ path, status: 503, body: "" }));
 
 /** A route that answers 401 once, after `arm.on` is set: the session expired, and the closure logs in again and replays. */
 function expiresOnce(path) {
@@ -219,6 +234,108 @@ describe("a refresh that sees a different controller drops the row cache", () =>
 		switchController();
 		const refreshed = await unifi.capabilities({ refresh: true });
 		expect(refreshed.controller.surface).toBe("standalone");
+		expect(refreshed.operations["devices.list"].planned.reason).not.toBe("cached");
+		await unifi.slothlet.shutdown();
+	});
+});
+
+describe("a refresh that cannot read the controller keeps the row cache", () => {
+	/** A legacy-only instance on the console sysinfo, warmed (devices.list cached), then the second route set refreshed, then the first again. */
+	async function refreshThenRecover(sets, { warmWith = 0 } = {}) {
+		const { fetch, use } = controllers(...sets);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
+		use(warmWith);
+		await unifi.capabilities();
+		await unifi.devices.list();
+		expect((await unifi.capabilities()).operations["devices.list"].planned.reason).toBe("cached");
+		return { unifi, use };
+	}
+
+	test("the legacy login is unreachable for one refresh", async () => {
+		const down = unreachable("/api/auth/login", "/api/login").map((r) => ({ ...r, method: "POST" }));
+		const { unifi, use } = await refreshThenRecover([
+			[...consoleSysinfo(), ...legacyRoutes({ sysinfo: null })],
+			[...down, ...legacyRoutes()],
+			[...consoleSysinfo(), ...legacyRoutes({ sysinfo: null })]
+		]);
+		use(1);
+		const failed = await unifi.capabilities({ refresh: true });
+		expect(failed.authError).not.toBeNull();
+		use(2);
+		const recovered = await unifi.capabilities({ refresh: true });
+		expect(recovered.authError).toBeNull();
+		expect(recovered.operations["devices.list"].planned).toMatchObject({ first: LEGACY_DEVICES, reason: "cached" });
+		await unifi.slothlet.shutdown();
+	});
+
+	test("sysinfo answers 503 for one refresh (the versions read as unknown)", async () => {
+		const down = unreachable("/proxy/network/api/s/default/stat/sysinfo", "/api/s/default/stat/sysinfo");
+		const { unifi, use } = await refreshThenRecover([
+			[...consoleSysinfo(), ...legacyRoutes({ sysinfo: null })],
+			[...down, ...legacyRoutes({ sysinfo: null })]
+		]);
+		use(1);
+		const failed = await unifi.capabilities({ refresh: true });
+		expect(failed.controller.network.version).toBeNull();
+		expect(failed.operations["devices.list"].planned).toMatchObject({ first: LEGACY_DEVICES, reason: "cached" });
+		use(0);
+		const recovered = await unifi.capabilities({ refresh: true });
+		expect(recovered.operations["devices.list"].planned).toMatchObject({ first: LEGACY_DEVICES, reason: "cached" });
+		await unifi.slothlet.shutdown();
+	});
+
+	test("a version that was unknown becomes known: not a different controller", async () => {
+		const down = unreachable("/proxy/network/api/s/default/stat/sysinfo", "/api/s/default/stat/sysinfo");
+		const { unifi, use } = await refreshThenRecover(
+			[
+				[...down, ...legacyRoutes({ sysinfo: null })],
+				[...consoleSysinfo(), ...legacyRoutes({ sysinfo: null })]
+			],
+			{ warmWith: 0 }
+		);
+		use(1);
+		const known = await unifi.capabilities({ refresh: true });
+		expect(known.controller.network.version).not.toBeNull();
+		expect(known.operations["devices.list"].planned).toMatchObject({ first: LEGACY_DEVICES, reason: "cached" });
+		await unifi.slothlet.shutdown();
+	});
+
+	test("the official lane is down and the version falls back to the other source (the two sources differ)", async () => {
+		// The default fixtures: the official info says 10.5.67 and sysinfo says 9.3.43.
+		const info = { method: "GET", path: `${OFFICIAL_ROOT}/info`, status: 503, body: "" };
+		const refusing = officialRefusing();
+		const { fetch, use } = controllers(
+			[...refusing.routes, ...officialRoutes(), ...legacyRoutes()],
+			[...refusing.routes, info, ...officialRoutes(), ...legacyRoutes()]
+		);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
+		const first = await unifi.capabilities();
+		expect(first.controller.network.version).toBe("10.5.67");
+		refusing.state.on = true;
+		await unifi.devices.list();
+		use(1);
+		const refreshed = await unifi.capabilities({ refresh: true });
+		expect(refreshed.official).toBe(false);
+		expect(refreshed.controller.network.version).toBe("9.3.43");
+		expect(refreshed.operations["devices.list"].planned).toMatchObject({ first: LEGACY_DEVICES, reason: "cached" });
+		await unifi.slothlet.shutdown();
+	});
+});
+
+describe("a refresh that sees a different known OS version drops the row cache", () => {
+	test("the console reports another UniFi OS version: the next call walks", async () => {
+		const { fetch, switchController } = twoControllers(
+			[...consoleSysinfo({ console_display_version: "4.1.13" }), ...legacyRoutes({ sysinfo: null })],
+			[...consoleSysinfo({ console_display_version: "4.2.0" }), ...legacyRoutes({ sysinfo: null })]
+		);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
+		const first = await unifi.capabilities();
+		expect(first.controller.os.version).toBe("4.1.13");
+		await unifi.devices.list();
+		expect((await unifi.capabilities()).operations["devices.list"].planned.reason).toBe("cached");
+		switchController();
+		const refreshed = await unifi.capabilities({ refresh: true });
+		expect(refreshed.controller.os.version).toBe("4.2.0");
 		expect(refreshed.operations["devices.list"].planned.reason).not.toBe("cached");
 		await unifi.slothlet.shutdown();
 	});
