@@ -84,6 +84,8 @@ const skippedEntry = (row, why) => ({ row: row.id, why, ...(why === "not-ready" 
  * @param {{ lane?: string, family?: string }|null} [options.confine] stay in a lane, and (legacy rows only) a family
  * @param {string|null} [options.pin] walk this row only (a plan-based apply pinned to the family its plan was read from)
  * @param {{ size: number, summarize?: (body: unknown, index: number) => object }|null} [options.batch] the batch's request count
+ * @param {boolean} [options.officialUsable] the official lane is known to be usable (`/info` answered): its rows cover whatever Network
+ *   version was read, so a cross-lane list read stays official-first when the version is unknown or below 9.0
  * @param {boolean} [options.dryRun] send nothing: report the row the walk would try first
  * @param {(row: object, context: { form: string|null }) => unknown} [options.plan] builds the dry-run plan on the first row
  * @param {{ get(site: string, op: string): object|null, set(site: string, op: string, entry: object): void, delete(site: string, op: string): void, entries(site: string): [string, object][] }} [options.cache]
@@ -97,14 +99,31 @@ const skippedEntry = (row, why) => ({ row: row.id, why, ...(why === "not-ready" 
 export async function walk(op, options = {}) {
 	const { log = walkLog, siteKey = "default", dryRun = false } = options;
 	if (dryRun) return runWalk(op, options);
+	const confined = confineKeyOf(options.confine);
+	/** A confined walk never replaces the record of an unconfined one: the unconfined list is what says which lane the ids came from. */
+	const record = (entry) => {
+		const existing = confined && typeof log.get === "function" ? log.get(siteKey, op) : null;
+		if (existing && !existing.confined) return;
+		log.set(siteKey, op, { ...entry, confined });
+	};
 	try {
 		const result = await runWalk(op, options);
-		log.set(siteKey, op, answeredRecord(result));
+		record(answeredRecord(result));
 		return result;
 	} catch (error) {
-		log.set(siteKey, op, failedRecord(error));
+		record(failedRecord(error));
 		throw error;
 	}
+}
+
+/** How many attempts a log record or a cache entry keeps (the last ones); a batch of thousands of requests must not be stored whole. */
+export const KEPT_ATTEMPTS = 20;
+const lastAttempts = (attempts) => (attempts.length > KEPT_ATTEMPTS ? attempts.slice(-KEPT_ATTEMPTS) : [...attempts]);
+
+/** "lane" or "lane:family" for a confined walk, else null: the key a confined walk's cache entry and log record are kept under. */
+function confineKeyOf(confine) {
+	const parts = [confine?.lane, confine?.family].filter(Boolean);
+	return parts.length > 0 ? parts.join(":") : null;
 }
 
 /** The ids of the rows that were tried and did not answer (refused, or answered empty where that is inconclusive), in order, once each. */
@@ -123,7 +142,8 @@ function answeredRecord(result) {
 		row: result.row.id,
 		reason: result.row.reason,
 		after: afterOf(result.attempts, result.row.id),
-		attempts: result.attempts,
+		attempts: lastAttempts(result.attempts),
+		attemptCount: result.attempts.length,
 		skipped: result.skipped,
 		error: null,
 		at: new Date().toISOString()
@@ -141,12 +161,19 @@ function safeMessage(error) {
 
 /** The report record of a walk that did not answer. */
 function failedRecord(error) {
+	const attempts = Array.isArray(error?.attempts) ? error.attempts : [];
+	// A walk whose every attempt was refused (or empty where that is inconclusive) found nothing to serve the operation: it is
+	// unavailable, even when a lone row's own error is what the caller got. `error` is a terminal error stopping the walk.
+	const unserved =
+		error?.code === "CAPABILITY_UNAVAILABLE" ||
+		(attempts.length > 0 && attempts.every((a) => a.outcome === "refused" || a.outcome === "empty"));
 	return {
-		status: error?.code === "CAPABILITY_UNAVAILABLE" ? "unavailable" : "error",
+		status: unserved ? "unavailable" : "error",
 		row: null,
 		reason: null,
 		after: afterOf(error?.attempts, null),
-		attempts: Array.isArray(error?.attempts) ? error.attempts : [],
+		attempts: lastAttempts(attempts),
+		attemptCount: attempts.length,
 		skipped: Array.isArray(error?.skipped) ? error.skipped : [],
 		error: { code: error?.code ?? null, status: typeof error?.status === "number" ? error.status : null, message: safeMessage(error) },
 		at: new Date().toISOString()
@@ -171,6 +198,10 @@ async function runWalk(op, options = {}) {
 	} = options;
 	if (!dryRun && typeof send !== "function")
 		throw new ValidationError("VALIDATION_WALK_SEND", "walk needs a send function unless it is a dry run");
+	// A confined walk keeps its own cache entry: it sees fewer rows than the unconfined one, so its answer says nothing about where the
+	// unconfined order should start.
+	const confineKey = confineKeyOf(confine);
+	const cacheOp = confineKey ? `${op}#${confineKey}` : op;
 	const epochNow = () => (typeof epochOption === "function" ? epochOption() : epochOption);
 	const batchSize = Number.isInteger(options.batch?.size) && options.batch.size > 0 ? options.batch.size : null;
 
@@ -196,19 +227,22 @@ async function runWalk(op, options = {}) {
 		for (const r of remaining.filter((x) => x.id !== pin)) skipped.push(skippedEntry(r, "pinned"));
 		remaining = remaining.filter((r) => r.id === pin);
 	}
-	const ordered = orderRows(remaining, controller, { lanes: { official: true, legacy: true } });
+	const ordered = orderRows(remaining, controller, {
+		lanes: { official: true, legacy: true },
+		officialCovers: options.officialUsable === true
+	});
 	let walkRows = ordered.walk;
 	let firstReason = pin ? "pinned" : ordered.reason;
 
 	// --- the cached row, else family affinity ---
 	let cachedId = null;
 	if (walkRows.length > 0) {
-		const entry = cache.get(siteKey, op);
+		const entry = cache.get(siteKey, cacheOp);
 		if (entry) {
 			const known = byId.get(entry.rowId);
 			if (entry.epoch !== epochNow() || !known) {
 				// A stale epoch or a row the table no longer has: not trusted, and gone (a dry run writes nothing).
-				if (!dryRun) cache.delete(siteKey, op);
+				if (!dryRun) cache.delete(siteKey, cacheOp);
 			} else if (walkRows.some((r) => r.id === entry.rowId)) {
 				cachedId = entry.rowId;
 				walkRows = [known, ...walkRows.filter((r) => r !== known)];
@@ -223,7 +257,9 @@ async function runWalk(op, options = {}) {
 		if (cachedId === null && affine) {
 			const siblings = cache
 				.entries(siteKey)
-				.filter(([siblingOp, entry]) => siblingOp !== op && entry.epoch === epochNow() && byId.get(entry.rowId)?.lane === "legacy")
+				.filter(
+					([siblingOp, entry]) => siblingOp.split("#")[0] !== op && entry.epoch === epochNow() && byId.get(entry.rowId)?.lane === "legacy"
+				)
 				.sort(([, a], [, b]) => String(b.at).localeCompare(String(a.at)));
 			for (const [, entry] of siblings) {
 				const sibling = byId.get(entry.rowId);
@@ -311,8 +347,8 @@ async function runWalk(op, options = {}) {
 				throw annotate(error, { attempts, skipped, ...(isRead(row) ? {} : { writeState: c.writeState }) });
 			}
 			if (c.outcome === "answered") {
-				const entry = { rowId: row.id, epoch: epochNow(), reason, attempts: [...attempts], at: new Date().toISOString() };
-				cache.set(siteKey, op, entry);
+				const entry = { rowId: row.id, epoch: epochNow(), reason, attempts: lastAttempts(attempts), at: new Date().toISOString() };
+				cache.set(siteKey, cacheOp, entry);
 				const result = { row: { id: row.id, reason }, form, skipped, order };
 				if (!(row.batch && batchSize)) return { data: body, ...result, attempts };
 				// The first request answered: the row is pinned for the rest of the batch. A later failure never switches collection.
@@ -336,7 +372,7 @@ async function runWalk(op, options = {}) {
 			if (c.outcome === "empty") break;
 			// A refusal. The cached row refusing evicts it before the walk goes on.
 			if (cachedId === row.id) {
-				cache.delete(siteKey, op);
+				cache.delete(siteKey, cacheOp);
 				cachedId = null;
 			}
 			firstError ??= error;

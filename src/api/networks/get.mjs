@@ -38,15 +38,14 @@ export default async function get(id) {
 	// An id belongs to one lane (an official UUID, a legacy `_id`): the read stays in the lane of the list the id came from, and walks
 	// that lane's rows.
 	const caps = await self.capabilities();
+	const unavailable = () =>
+		noSurface(
+			"networks",
+			"no network detail surface: neither the official Integration API nor the legacy controller API answered the probe"
+		);
 	const lane = await laneOf("networks.list", caps.networks);
-	const { data } = await walkRead("networks.get", {
-		vars: { id },
-		confine: { lane },
-		unavailable: () =>
-			noSurface(
-				"networks",
-				"no network detail surface: neither the official Integration API nor the legacy controller API answered the probe"
-			)
-	});
+	// The probe found no lane for the collection and no list read has answered: refuse before any request, as the probe's verdict always did.
+	if (lane === null) throw unavailable();
+	const { data } = await walkRead("networks.get", { vars: { id }, confine: { lane }, unavailable });
 	return lane === "legacy" && Array.isArray(data) ? (data[0] ?? null) : data;
 }

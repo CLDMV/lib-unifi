@@ -72,7 +72,14 @@ export default async function update(id, patch = {}, options = {}) {
 	// A read-modify-write stays in the lane of the network read the id came from (the official body is built from the stored network,
 	// the legacy one from the patch alone): a refusal there never moves the write to the other lane, which would be another store.
 	const caps = await self.capabilities();
+	const unavailable = () =>
+		noSurface(
+			"networks",
+			"no networks write surface: neither the official Integration API nor the legacy controller API answered the probe"
+		);
 	const lane = await laneOf("networks.list", caps.networks);
+	// The probe found no lane for the collection and no list read has answered: nothing is sent, as the probe's verdict always decided.
+	if (lane === null) throw unavailable();
 	// The legacy body has four dhcpd_dns_N slots; a fifth server would be dropped
 	// silently. (The official body carries the whole array, so it is not capped.)
 	if (lane === "legacy" && Array.isArray(dns) && dns.length > 4) {
@@ -87,11 +94,7 @@ export default async function update(id, patch = {}, options = {}) {
 			vars: { id },
 			input: { dns, domain },
 			confine: { lane },
-			unavailable: () =>
-				noSurface(
-					"networks",
-					"no networks write surface: neither the official Integration API nor the legacy controller API answered the probe"
-				)
+			unavailable
 		},
 		{ dryRun }
 	);

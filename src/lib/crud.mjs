@@ -13,13 +13,14 @@
  *
  */
 
-import { self, context } from "@cldmv/slothlet/runtime";
+import { context } from "@cldmv/slothlet/runtime";
 import { transportsFor } from "#registry";
 import { CapabilityError, TransportError } from "./errors.mjs";
 import { envelopeData } from "./transport/request.mjs";
 import { ROWS } from "./rows/table.mjs";
 import { handlerFor } from "./rows/handlers.mjs";
-import { epochToken, rowCache } from "./session.mjs";
+import { epochToken, rowCache, walkLog } from "./session.mjs";
+import { lanesForOp } from "./lanes.mjs";
 import { currentEpochToken, loginEpoch } from "./epoch.mjs";
 import { walk } from "./walk.mjs";
 import { runProbe } from "./probe.mjs";
@@ -54,7 +55,9 @@ import { runProbe } from "./probe.mjs";
  * @returns {Promise<object>}
  */
 async function caps() {
-	return self.capabilities();
+	// The probed report itself, not the public `capabilities()` leaf: that one also builds the `operations` block (a dry walk of every
+	// operation) and every gated call would pay for it.
+	return runProbe();
 }
 
 /**
@@ -290,30 +293,33 @@ export async function legacyWrite(leafName, vars = {}, options = {}) {
 	return { ok: true, capability: "legacy", response };
 }
 
-/**
- * The lanes this instance can use, from the probed report: the official lane needs the official surface, the legacy lane a legacy login.
- * @param {object} report
- * @returns {{ official: boolean, legacy: boolean }}
- */
-function lanesOf(report) {
-	return { official: report?.official === true, legacy: report?.endpointVersion !== null && report?.endpointVersion !== undefined };
-}
-
 /** The row table by id, for the lane of a cached row. */
 const rowById = new Map(ROWS.map((row) => [row.id, row]));
 
 /**
- * The lane an id-bearing or read-modify-write operation stays in: the lane of the row that answered its list read (the cached row, when it
- * is current), else the lane the probe found for the capability. The walk then runs every family of that lane and never leaves it.
+ * The lane an id-bearing or read-modify-write operation stays in, which is the lane its ids came from: the row that answered the list read
+ * (the cached row while its session is current, else the last answered unconfined list walk, which a re-login does not erase), else the lane
+ * the probe found for the capability. The walk then runs every family of that lane and never leaves it.
+ *
+ * Returns null when nothing names a lane: the probe found the collection unusable on both lanes (`"none"`) and no list read has answered.
+ * The caller then refuses without sending a request, as the probe verdict has always made it do. `legacySession` is for the operations
+ * that only ever needed a legacy login, not a legacy verdict (`clients.get`, `devices.get`): there a `"none"` verdict still reads legacy
+ * when a legacy session exists.
  * @param {string} listOp the list operation the id came from, e.g. "networks.list"
  * @param {string} probed the report's value for the capability: "official", "legacy" or "none"
- * @returns {Promise<"official"|"legacy">}
+ * @param {{ legacySession?: boolean }} [options]
+ * @returns {Promise<"official"|"legacy"|null>}
  */
-export async function laneOf(listOp, probed) {
-	const entry = rowCache.get(context.unifi.site, listOp, await currentEpochToken());
-	const known = entry ? rowById.get(entry.rowId) : null;
-	if (known) return known.lane;
-	return probed === "official" ? "official" : "legacy";
+export async function laneOf(listOp, probed, options = {}) {
+	const site = context.unifi.site;
+	const entry = rowCache.get(site, listOp, await currentEpochToken());
+	const cached = entry ? rowById.get(entry.rowId) : null;
+	if (cached) return cached.lane;
+	const last = walkLog.get(site, listOp);
+	const remembered = last?.status === "answered" && !last.confined ? rowById.get(last.row) : null;
+	if (remembered) return remembered.lane;
+	if (probed === "official" || probed === "legacy") return probed;
+	return options.legacySession === true ? "legacy" : null;
 }
 
 /**
@@ -344,28 +350,45 @@ export function legacyOnly(capability, report) {
 	);
 }
 
-/** Maps a walk that had no usable row at all (nothing was sent) onto the leaf's own refusal; any other error passes through. */
-function mapUnavailable(error, unavailable, report) {
-	if (typeof unavailable !== "function") return error;
-	if (error?.code !== "CAPABILITY_UNAVAILABLE" || (Array.isArray(error.attempts) && error.attempts.length > 0)) return error;
-	const mapped = unavailable(report);
-	for (const key of ["attempts", "skipped", "writeState"]) {
-		if (key in error) mapped[key] = error[key];
+/** The collection an operation belongs to, the name the leaves' refusals have always carried: "networks" for "networks.list". */
+const collectionOf = (op) => op.split(".").slice(0, -1).join(".") || op;
+
+/**
+ * Maps a walk's `CAPABILITY_UNAVAILABLE` onto the leaf's identity. A walk that had no usable row at all (nothing was sent) becomes the leaf's
+ * own refusal; an exhausted walk keeps its attempts but names the collection in `capability` (as the leaves always did) and the operation in
+ * `operation`. Any other error passes through.
+ */
+function mapError(error, op, unavailable, report) {
+	if (error?.code !== "CAPABILITY_UNAVAILABLE" || error?.name !== "CapabilityError") return error;
+	const sent = Array.isArray(error.attempts) && error.attempts.length > 0;
+	if (!sent && typeof unavailable === "function") {
+		const mapped = unavailable(report);
+		for (const key of ["attempts", "skipped", "writeState"]) {
+			if (key in error) mapped[key] = error[key];
+		}
+		mapped.operation = op;
+		return mapped;
 	}
-	return mapped;
+	error.capability = collectionOf(op);
+	error.operation = op;
+	return error;
 }
 
 /** Everything a walk needs that comes from the instance: the probed report, the lanes, the controller block, the site and the epoch. */
-async function walkContext() {
+async function walkContext(op) {
 	// The probed report itself: the walk needs the lanes and the controller block, not the `operations` block `capabilities()` adds (which
 	// costs a dry walk of every operation, once per call, and a leaf like networks.list makes one walk per network).
 	const report = await runProbe();
 	let token = epochToken(await loginEpoch());
+	// The probe's verdict for this operation's collection decides which lanes it may use at all (see lanes.mjs).
+	const lanes = lanesForOp(report, op);
 	return {
 		report,
 		options: {
 			controller: report.controller ?? null,
-			lanes: lanesOf(report),
+			lanes,
+			// The official lane answered `/info`, so its rows cover whatever version was read: a list read stays official-first.
+			officialUsable: lanes.official,
 			siteKey: context.unifi.site,
 			// Read at every compare and every cache write; `send` refreshes it after each request, so an answer that arrived after a
 			// (re-)login is cached under the session that gave it.
@@ -397,7 +420,7 @@ const slotsOf = (vars) => ({ id: vars?.id, portIdx: vars?.portIdx });
  */
 export async function walkRead(op, options = {}) {
 	const { vars = {}, confine = null, paged = op.endsWith(".list"), idOf, unavailable } = options;
-	const base = await walkContext();
+	const base = await walkContext(op);
 	const slots = slotsOf(vars);
 	const send = async (row) => {
 		try {
@@ -414,7 +437,7 @@ export async function walkRead(op, options = {}) {
 	try {
 		result = await walk(op, { ...base.options, confine, send });
 	} catch (error) {
-		throw mapUnavailable(error, unavailable, base.report);
+		throw mapError(error, op, unavailable, base.report);
 	}
 	const row = rowById.get(result.row.id);
 	const unwrapped = row.lane === "legacy" ? envelopeData(result.data) : result.data;
@@ -447,7 +470,7 @@ export async function walkRead(op, options = {}) {
 export async function walkWrite(op, options = {}, flags = {}) {
 	const { vars = {}, input = {}, confine = null, unavailable } = options;
 	const dryRun = flags?.dryRun === true;
-	const base = await walkContext();
+	const base = await walkContext(op);
 	const slots = slotsOf(vars);
 	const payloads = new Map();
 	/** The row's body, built once per row (the official update reads the stored network first). */
@@ -470,7 +493,7 @@ export async function walkWrite(op, options = {}, flags = {}) {
 		try {
 			first = await walk(op, { ...base.options, confine, dryRun: true });
 		} catch (error) {
-			throw mapUnavailable(error, unavailable, base.report);
+			throw mapError(error, op, unavailable, base.report);
 		}
 		const row = rowById.get(first.row.id);
 		const plan = await transports().call(op, await argsFor(row, { dryRun: true }));
@@ -488,7 +511,7 @@ export async function walkWrite(op, options = {}, flags = {}) {
 	try {
 		result = await walk(op, { ...base.options, confine, send });
 	} catch (error) {
-		throw mapUnavailable(error, unavailable, base.report);
+		throw mapError(error, op, unavailable, base.report);
 	}
 	const lane = rowById.get(result.row.id).lane;
 	return { ok: true, capability: lane, response: result.data, row: result.row, attempts: result.attempts };

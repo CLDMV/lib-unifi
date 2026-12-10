@@ -42,9 +42,11 @@ export default async function get(id) {
 	// An id belongs to one lane (an official UUID, a legacy MAC or `_id`): the read stays in the lane of the list the id came from, and
 	// walks that lane's rows.
 	const caps = await self.capabilities();
-	const lane = await laneOf("devices.list", caps.devices);
 	const unavailable = () =>
 		noSurface("devices", "no device detail surface: neither the official Integration API nor the legacy controller API answered the probe");
+	const lane = await laneOf("devices.list", caps.devices, { legacySession: caps.endpointVersion !== null });
+	// No lane named and no legacy login: refuse before any request.
+	if (lane === null) throw unavailable();
 	let target = id;
 	if (lane === "legacy") {
 		// A MAC goes out lowercased; a list row's `_id` is resolved to its MAC; any other

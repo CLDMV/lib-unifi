@@ -29,9 +29,36 @@
 import { ROWS } from "./rows/table.mjs";
 import { walk } from "./walk.mjs";
 import { rowCache, walkLog } from "./session.mjs";
+import { lanesForOp } from "./lanes.mjs";
 
 /** Operations the closures run themselves (login, detection, Protect): rows for the record, never walked. */
 const CLOSURE_OWNED = /^(session|detect|protect)\./;
+
+/**
+ * The operations that go through the walk so far. The others still run on their own route (the report lists their rows and plan, but
+ * nothing records what a call did), so their status is `not-migrated`, never `untried`.
+ */
+export const MIGRATED = Object.freeze(
+	new Set([
+		"sites.list",
+		"networks.list",
+		"networks.get",
+		"networks.update",
+		"clients.list",
+		"clients.get",
+		"clients.records",
+		"devices.list",
+		"devices.get",
+		"devices.statistics.list",
+		"devices.config.update",
+		"switching.ports.list"
+	])
+);
+
+/** The legacy-only operations: their leaves always walk confined to the legacy lane, so the plan is computed the same way. */
+const LEGACY_CONFINED = Object.freeze(
+	new Set(["clients.records", "devices.statistics.list", "devices.config.update", "switching.ports.list"])
+);
 
 /**
  * The operation names the report lists, in table order.
@@ -51,20 +78,30 @@ export function operationNames(table = ROWS) {
  * @param {string} [options.epoch] the session epoch token the row cache is keyed to
  * @param {{ get(site: string, op: string, token?: string): object|null }} [options.cache]
  * @param {{ get(site: string, op: string): object|null }} [options.log] the walk log
+ * @param {ReadonlySet<string>} [options.migrated] the operations that go through the walk (default: `MIGRATED`)
+ * @param {(op: string) => { lane: string }|null} [options.confine] the lane an id-bearing operation is confined to right now (the lane its
+ *   ids came from), so the plan matches what the call would do
  * @returns {Promise<Record<string, object>>}
  */
 export async function buildOperations(report, options = {}) {
-	const { table = ROWS, siteKey = "default", epoch, cache = rowCache, log = walkLog } = options;
-	const lanes = {
-		official: report?.official === true,
-		legacy: report?.endpointVersion !== null && report?.endpointVersion !== undefined
-	};
+	const { table = ROWS, siteKey = "default", epoch, cache = rowCache, log = walkLog, migrated = MIGRATED, confine = () => null } = options;
 	const operations = {};
 	for (const op of operationNames(table)) {
 		let planned;
 		let plannedSkipped;
+		const lanes = lanesForOp(report, op);
 		try {
-			const plan = await walk(op, { table, controller: report?.controller ?? null, lanes, siteKey, epoch, cache, dryRun: true });
+			const plan = await walk(op, {
+				table,
+				controller: report?.controller ?? null,
+				lanes,
+				officialUsable: lanes.official,
+				confine: confine(op) ?? (LEGACY_CONFINED.has(op) ? { lane: "legacy" } : null),
+				siteKey,
+				epoch,
+				cache,
+				dryRun: true
+			});
 			planned = { first: plan.row.id, reason: plan.row.reason, order: plan.order };
 			plannedSkipped = plan.skipped;
 		} catch (error) {
@@ -81,11 +118,23 @@ export async function buildOperations(report, options = {}) {
 					after: [...last.after],
 					planned,
 					attempts: last.attempts.map((attempt) => ({ ...attempt })),
+					attemptCount: last.attemptCount ?? last.attempts.length,
 					skipped: last.skipped.map((entry) => ({ ...entry })),
 					error: last.error ? { ...last.error } : null,
 					at: last.at
 				}
-			: { status: "untried", row: null, reason: null, after: [], planned, attempts: [], skipped: plannedSkipped, error: null, at: null };
+			: {
+					status: migrated.has(op) ? "untried" : "not-migrated",
+					row: null,
+					reason: null,
+					after: [],
+					planned,
+					attempts: [],
+					attemptCount: 0,
+					skipped: plannedSkipped,
+					error: null,
+					at: null
+				};
 	}
 	return operations;
 }

@@ -37,8 +37,11 @@ import { compareVersions, inRange } from "./version.mjs";
  * @param {Controller|null|undefined} controller
  * @returns {boolean}
  */
-export function covers(row, controller) {
+export function covers(row, controller, officialCovers = false) {
 	const surface = controller?.surface ?? null;
+	// An official lane that answered `/info` serves the Integration API, which is 9.0 and later: its rows cover whatever the version
+	// fields say (a missing or older reading is a gap in what the probe read, not a reason to try the legacy row first).
+	if (officialCovers && row.lane === "official" && row.network !== null && (row.surface === "any" || row.surface === surface)) return true;
 	if (row.surface !== "any" && row.surface !== surface) return false;
 	if (row.network === null) return false;
 	if (!inRange(controller?.network?.version ?? null, row.network)) return false;
@@ -77,7 +80,8 @@ function moreSpecific(a, b) {
  *
  * @param {ReadonlyArray<import("./rows/table.mjs").Row>} rows one operation's rows in table order
  * @param {Controller|null|undefined} controller
- * @param {{ lanes?: { official?: boolean, legacy?: boolean }, confine?: { lane?: string, family?: string }|null }} [options]
+ * @param {{ lanes?: { official?: boolean, legacy?: boolean }, confine?: { lane?: string, family?: string }|null, officialCovers?: boolean }} [options]
+ *   `officialCovers`: the official lane is known to be usable, so its rows cover whatever version was read (see `covers`)
  * @returns {{ walk: import("./rows/table.mjs").Row[], first: import("./rows/table.mjs").Row|null, reason: "range-match"|"newest"|"none", skipped: { id: string, reason: "not-ready"|"lane-unavailable"|"lane-confined" }[] }}
  */
 export function orderRows(rows, controller, options = {}) {
@@ -97,7 +101,7 @@ export function orderRows(rows, controller, options = {}) {
 
 	let first = null;
 	for (const row of candidates) {
-		if (!covers(row, controller)) continue;
+		if (!covers(row, controller, options.officialCovers === true)) continue;
 		if (first === null || moreSpecific(row, first)) first = row;
 	}
 	const reason = first === null ? "newest" : "range-match";

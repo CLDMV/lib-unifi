@@ -17,6 +17,7 @@ import { context } from "@cldmv/slothlet/runtime";
 import { runProbe } from "../lib/probe.mjs";
 import { buildOperations } from "../lib/operations.mjs";
 import { currentEpochToken } from "../lib/epoch.mjs";
+import { laneOf } from "../lib/crud.mjs";
 
 /**
  * @fileoverview The capability probe as a leaf: which of the two API paths
@@ -43,9 +44,9 @@ import { currentEpochToken } from "../lib/epoch.mjs";
  *
  * `operations` has one entry per operation the library walks (the route table's rows tried newest first, a refusal moving to the next
  * row). Each entry says what the last call did: `status` is "answered", "unavailable" (every row refused, or none could be tried),
- * "error" (a terminal error stopped the walk) or "untried"; `row` is the row id that answered and `reason` why it was tried when it
- * was ("cached", "family-affinity", "range-match", "newest", "fallback"); `after` lists the rows that did not answer before it;
- * `attempts` is every request sent (row, method, path template, status, controller code, timing), never a host, a body or an id;
+ * "error" (a terminal error stopped the walk), "untried" or "not-migrated" (the operation does not go through the walk yet); `row` is the row id that answered and `reason` why it was tried when it
+ * was ("cached", "family-affinity", "range-match", "newest", "fallback", "pinned"); `after` lists the rows that did not answer before it;
+ * `attempts` is the last 20 requests sent (row, method, path template, status, controller code, timing; `attemptCount` is the total), never a host, a body or an id;
  * `skipped` lists the rows that were not tried and why ("not-ready", "lane-unavailable", "lane-confined", "derived", "pinned");
  * `planned` is the row the next call would try first and the order it would walk the rest, computed without sending anything.
  *
@@ -54,6 +55,23 @@ import { currentEpochToken } from "../lib/epoch.mjs";
  */
 export async function capabilities(options = {}) {
 	const report = await runProbe(options);
-	const operations = await buildOperations(report, { siteKey: context.unifi.site, epoch: await currentEpochToken() });
-	return { ...report, operations };
+	// An id-bearing operation is confined to the lane its ids came from; the plan says what the call would do, so it follows the same lane.
+	const session = report.endpointVersion !== null && report.endpointVersion !== undefined;
+	const idOps = {
+		"networks.get": ["networks.list", report.networks, false],
+		"networks.update": ["networks.list", report.networks, false],
+		"clients.get": ["clients.list", report.clients, session],
+		"devices.get": ["devices.list", report.devices, session]
+	};
+	const confined = {};
+	for (const [op, [listOp, verdict, legacySession]] of Object.entries(idOps)) {
+		confined[op] = { lane: (await laneOf(listOp, verdict, { legacySession })) ?? "none" };
+	}
+	const operations = await buildOperations(report, {
+		siteKey: context.unifi.site,
+		epoch: await currentEpochToken(),
+		confine: (op) => confined[op] ?? null
+	});
+	// A copy all the way down: what a caller does to the report never reaches the cached probe the routing reads.
+	return structuredClone({ ...report, operations });
 }

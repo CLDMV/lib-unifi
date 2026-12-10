@@ -44,16 +44,16 @@ export default async function get(id) {
 	// An id belongs to one lane (an official UUID, a legacy MAC): the read stays in the lane of the list the id came from, and walks that
 	// lane's rows.
 	const caps = await self.capabilities();
-	const lane = await laneOf("clients.list", caps.clients);
+	const unavailable = () =>
+		noSurface("clients", "no client detail surface: neither the official Integration API nor the legacy controller API answered the probe");
+	const lane = await laneOf("clients.list", caps.clients, { legacySession: caps.endpointVersion !== null });
+	// No lane named and no legacy login: refuse before any request.
+	if (lane === null) throw unavailable();
 	const { data } = await walkRead("clients.get", {
 		// The legacy detail is addressed by the client's MAC.
 		vars: { id: lane === "legacy" ? (normalizeMac(id) ?? id.trim()) : id },
 		confine: { lane },
-		unavailable: () =>
-			noSurface(
-				"clients",
-				"no client detail surface: neither the official Integration API nor the legacy controller API answered the probe"
-			)
+		unavailable
 	});
 	// The legacy detail answers the { meta, data } envelope — the leaf returns the row.
 	return lane === "legacy" && Array.isArray(data) ? (data[0] ?? null) : data;
