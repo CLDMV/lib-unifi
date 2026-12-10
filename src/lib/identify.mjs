@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T21:19:52-08:00 (1796879992)
+ *	@Last modified time: 2026-12-09T21:24:18-08:00 (1796880258)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,7 +21,7 @@
  *
  * Every request is a bare `GET` with `redirect: "manual"`, a timeout and no credential: no cookie,
  * no `X-API-KEY`, no `Authorization`, no CSRF token. Response bodies are read through a size limit,
- * and the wait for the response and each body read are tied to the timeout. The fetch is injected; the library opens no sockets itself.
+ * and the wait for the response and each body read are tied to the timeout. The fetch is injected (or, with `tls.spkiPins`, built here on `node:https` and closed when the check ends).
  *
  * Request order, fewest requests first:
  *
@@ -52,7 +52,8 @@
  * "not-unifi" (the address answered over HTTP and nothing looked like UniFi), "unknown" (the answer
  * was inconclusive: a network failure or timeout, a server error, a 401/403 on the proxy paths, a
  * redirect to /manage that /status did not confirm, a fetch that followed a redirect anyway). A network failure is `kind: "unknown"`, never
- * a throw; the only throws are typed configuration errors for bad input, before anything is sent.
+ * a throw; the only throws are typed configuration errors for bad input, before anything is sent, and, with `tls.spkiPins`, a `TlsPinError`
+ * when the address's key matches none of the pins (a different host answering is not an answer about the address).
  * "not-unifi" is a judgement from absence: a console that is mid-restart answers 5xx and lands on
  * "unknown", not "not-unifi", but a console that hides these paths would read as not-unifi.
  */
@@ -272,12 +273,13 @@ function isStatusShape(parsed) {
  *
  * @param {{
  *   baseUrl: string,
- *   fetch: typeof fetch,
+ *   fetch?: typeof fetch,
+ *   tls?: { spkiPins?: string[] },
  *   timeoutMs?: number,
  * }} options
  *   `baseUrl` — the address to check, validated like `createUnifi`'s (an https origin, no path, query
- *   or userinfo; a bare host gets https). `fetch` — the injected fetch, used for every request; a caller
- *   that pins the controller's SPKI hands in its pinning fetch here too. `timeoutMs` — per request: an integer from 1 to 2147483647 (milliseconds), default 10000; a non-number or a value <= 0 falls back to the default.
+ *   or userinfo; a bare host gets https). `fetch` — the injected fetch, used for every request; or, instead of it, `tls.spkiPins`
+ *   (as for `createUnifi`, never both): the check then runs on a fetch pinned to those keys, built here and closed when it ends. `timeoutMs` — per request: an integer from 1 to 2147483647 (milliseconds), default 10000; a non-number or a value <= 0 falls back to the default.
  *   Any other key (a `credentials` object a caller copied from its `createUnifi` config, say) is ignored and never sent.
  * @returns {Promise<{
  *   kind: "unifi-os" | "standalone" | "not-unifi" | "unknown",
@@ -289,14 +291,16 @@ function isStatusShape(parsed) {
  *   not: a result that rests on one is only as good as unifi-cli's behaviour. No body or header value is returned.
  * @throws {ConfigError} CONFIG_BASE_URL_REQUIRED, CONFIG_FETCH_REQUIRED, CONFIG_BASE_URL_INVALID,
  *   CONFIG_BASE_URL_USERINFO, CONFIG_BASE_URL_QUERY, CONFIG_BASE_URL_FRAGMENT, CONFIG_BASE_URL_SCHEME,
- *   CONFIG_BASE_URL_PATH, CONFIG_TIMEOUT_INVALID (a non-integer `timeoutMs`, or one above 2147483647); thrown before any request is sent
+ *   CONFIG_BASE_URL_PATH, CONFIG_TIMEOUT_INVALID (a non-integer `timeoutMs`, or one above 2147483647), CONFIG_TLS_INVALID, CONFIG_TLS_PINS_INVALID,
+ *   CONFIG_TLS_PIN_INVALID, CONFIG_TLS_PINS_WITH_FETCH; thrown before any request is sent
+ * @throws {TlsPinError} TLS_PIN_MISMATCH when the address's key matches none of the pins, after the connection and before any request byte; any other failure is `kind: "unknown"`
  *
  * @example
  * // Confirm a guess before any credential goes to it.
  * const { baseUrl } = await detectController();
- * const found = await identifyController({ baseUrl, fetch: pinnedFetch });
+ * const found = await identifyController({ baseUrl, tls: { spkiPins } });
  * if (found.kind === "unifi-os" || found.kind === "standalone") {
- *   const unifi = await createUnifi({ baseUrl, fetch: pinnedFetch, credentials });
+ *   const unifi = await createUnifi({ baseUrl, tls: { spkiPins }, credentials });
  * }
  */
 export async function identifyController(options = {}) {

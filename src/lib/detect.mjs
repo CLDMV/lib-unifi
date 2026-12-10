@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T13:31:15-08:00 (1796851875)
+ *	@Last modified time: 2026-12-09T21:24:18-08:00 (1796880258)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -199,10 +199,10 @@ function firstInterfaceGateway(table) {
  * @example
  * // The answer is a guess. Show it to the user and get a yes before any credential goes to it
  * // (`capabilities()` and every other leaf send the API key or the login), or hand createUnifi a
- * // `fetch` that pins the controller's SPKI so a wrong host is refused.
+ * // `tls.spkiPins` that pins the controller's SPKI so a wrong host is refused.
  * const { baseUrl } = await detectController({ source: "gateway", port: 443 });
  * if (await userConfirms(baseUrl)) {
- *   const unifi = await createUnifi({ baseUrl, fetch: pinnedFetch, credentials });
+ *   const unifi = await createUnifi({ baseUrl, tls: { spkiPins }, credentials });
  * }
  */
 export async function detectController(options = {}) {

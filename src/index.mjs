@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T21:19:52-08:00 (1796879992)
+ *	@Last modified time: 2026-12-09T21:24:18-08:00 (1796880258)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -85,7 +85,7 @@ export { readSpkiPin } from "./lib/tls/read-pin.mjs";
  *
  * @param {{
  *   baseUrl: string,
- *   fetch: typeof fetch,
+ *   fetch?: typeof fetch,
  *   site?: string,
  *   credentials?: {
  *     apiKey?: string,
@@ -99,11 +99,18 @@ export { readSpkiPin } from "./lib/tls/read-pin.mjs";
  *   loginTimeoutMs?: number,
  * }} config
  *   `baseUrl` — the controller, e.g. "https://192.0.2.1" (https is assumed
- *   without a scheme). `fetch` — the fetch the library uses for every request;
- *   the library never opens sockets itself, so a caller that needs TLS pinning
- *   or a LAN-bound route hands in a fetch that does it (`tls.spkiPins` is
- *   counted for the capabilities report only — the pin values are never
- *   stored; pinning itself lives in the caller's fetch). `credentials.apiKey` — the official UniFi
+ *   without a scheme). Exactly one of `fetch` and `tls.spkiPins` is given.
+ *   `fetch` — the fetch the library uses for every request; the library never
+ *   opens sockets itself for it, so a caller that needs a LAN-bound route
+ *   hands in a fetch that does it. `tls.spkiPins` — one to 32 SPKI pins
+ *   (`sha256/<base64>`, `sha256//<base64>`, bare base64 or 64 hex digits; any
+ *   match accepts) for a self-signed controller: the library then builds a
+ *   fetch pinned to them, on `node:https` with a per-instance agent, and
+ *   closes it at shutdown. The key is checked when the handshake completes
+ *   and before one byte of a request is written; a mismatch rejects with a
+ *   `TlsPinError` and is never retried (see `readSpkiPin` for reading a
+ *   controller's pin). The pin values are never stored on the context or
+ *   reported. `credentials.apiKey` — the official UniFi
  *   Integration API key; `credentials.legacy` — the local account for the
  *   legacy controller API fallback. Neither is required at compose time (a
  *   dry-run-only caller may compose first); reads and sends fail with typed
@@ -111,7 +118,7 @@ export { readSpkiPin } from "./lib/tls/read-pin.mjs";
  * @returns {Promise<object>} the composed slothlet api — the library's leaves:
  *   `capabilities()`, `networks.list()/.update()`, `clients.list()/
  *   clients.fixed.ip.set()`, `dns.records.list()`, `dns.forward.list()/.set()`.
- * @throws {ConfigError} (before `credentials` is resolved: a getter is never called for a refused config) on a missing baseUrl or a non-function fetch, or CONFIG_TIMEOUT_INVALID for a non-integer or above-2147483647 `timeoutMs` / `loginTimeoutMs`
+ * @throws {ConfigError} (before `credentials` is resolved: a getter is never called for a refused config) on a missing baseUrl, a missing or non-function fetch with no `tls.spkiPins` (CONFIG_FETCH_REQUIRED), both a fetch and pins (CONFIG_TLS_PINS_WITH_FETCH), a bad `tls` or pin (CONFIG_TLS_INVALID, CONFIG_TLS_PINS_INVALID, CONFIG_TLS_PIN_INVALID), or CONFIG_TIMEOUT_INVALID for a non-integer or above-2147483647 `timeoutMs` / `loginTimeoutMs`
  *
  * @example
  * import { createUnifi } from "@cldmv/lib-unifi";
