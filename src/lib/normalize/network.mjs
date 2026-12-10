@@ -17,7 +17,7 @@
  * @fileoverview Network normalizers for the two API paths. Both map onto the
  * one shape the plan's driver contract uses:
  *
- *   `network { id, name, vlan, cidr, gateway, dhcp { range, mode, leaseSec }, dns { servers[], domain }, kind }`
+ *   `network { id, name, vlan, cidr, gateway, dhcp { range, leaseSec } (plus `mode` on the official lane only: a legacy row has no `mode` key), dns { servers[], domain }, kind }`
  *
  * The legacy mapper reads `rest/networkconf` rows (fields as documented for
  * the legacy controller API and as read by unifi-cli's `network_config` call);

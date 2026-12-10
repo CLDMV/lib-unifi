@@ -51,7 +51,7 @@ import { enrichEnabled, fillClientMacs } from "../../lib/enrich/index.mjs";
  *
  * Enrichment (on unless `enrich: false` here or on createUnifi) fills the MAC the official clients overview lacks: for each official client row the
  * build read itself, the client's detail is read (at most 4 at a time, shared with `clients.list`'s per-instance cache) and a copy of the row
- * gets its `macAddress`. A detail that fails leaves the row without one, so that client is listed in `unattachedClients` as before. Rows you
+ * gets its `macAddress`. A detail that fails leaves the row without one, so that client is skipped and counted in `summary.skippedRows`, as before. Rows you
  * pass in `options.rows` are input and are never read for. With `isWired` or `networkId` on a client row (lib-unifi's own enriched client
  * fields, which `clients.list()` answers), the build reads them as it reads the controller's `is_wired`.
  *
