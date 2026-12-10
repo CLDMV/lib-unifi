@@ -120,3 +120,43 @@ describe("scripts/record.sh", () => {
 		expect(missing.stderr).toContain("absent.env");
 	});
 });
+
+describe("scripts/record.sh: the env file is the only source (review M-2) and INIT_CWD (review S-1)", () => {
+	test("exported BASE_URL, UNIFI_USERNAME, PASSWORD, API_KEY, SITE and OUT_DIR from the shell never reach node", () => {
+		const envFile = join(scratch, "recorder.env");
+		writeFileSync(envFile, "X=1\n");
+		// A stub that dumps its environment instead of the arguments.
+		writeFileSync(join(binDir, "node"), '#!/bin/sh\nprintf "STUB-ENV\\n"\nenv\n');
+		chmodSync(join(binDir, "node"), 0o755);
+		const decoys = {
+			BASE_URL: "https://203.0.113.9",
+			UNIFI_USERNAME: "decoy-user",
+			PASSWORD: "decoy-password",
+			API_KEY: "decoy-key",
+			SITE: "decoy-site",
+			OUT_DIR: "decoy-out"
+		};
+		const result = runWrapper({ LIB_UNIFI_RECORDER_ENV: envFile, ...decoys });
+		expect(result.status).toBe(0);
+		expect(result.stdout).toContain("STUB-ENV");
+		for (const [name, value] of Object.entries(decoys)) {
+			expect(result.stdout.includes(`${name}=`), name).toBe(false);
+			expect(result.stdout.includes(value), value).toBe(false);
+		}
+		// What node is handed is still the env file's path and the repo's own variables.
+		expect(result.stdout).toContain(`LIB_UNIFI_RECORDER_ENV=${envFile}`);
+	});
+
+	test("a relative LIB_UNIFI_RECORDER_ENV is resolved against INIT_CWD (npm runs scripts from the repo root)", () => {
+		const dir = join(scratch, "where-npm-was-run");
+		mkdirSync(dir);
+		writeFileSync(join(dir, "mine.env"), "X=1\n");
+		// cwd is the repo root, as under `npm run`; INIT_CWD names where the command was typed.
+		const result = runWrapper({ LIB_UNIFI_RECORDER_ENV: "mine.env", INIT_CWD: dir });
+		expect(result.status).toBe(0);
+		expect(result.stdout.trim()).toBe(`STUB-NODE [--env-file=${join(dir, "mine.env")}] [tests/recorder.mjs] [--site] [default]`);
+		const missing = runWrapper({ LIB_UNIFI_RECORDER_ENV: "absent.env", INIT_CWD: dir });
+		expect(missing.status).toBe(1);
+		expect(missing.stderr).toContain(join(dir, "absent.env"));
+	});
+});

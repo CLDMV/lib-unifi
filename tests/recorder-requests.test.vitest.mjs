@@ -800,3 +800,179 @@ describe("what the maintainer's run showed", () => {
 		}
 	});
 });
+
+describe("review round 2: scrubber", () => {
+	const ipLike = /^(?:(?:192\.0\.2|198\.51\.100|203\.0\.113)\.\d{1,3}|2001:db8:[0-9a-f:]+)$/;
+
+	test("(M-1) static-dns value: only a bare IPv4/IPv6 survives (as a documentation address); TXT text and single-word targets are replaced", () => {
+		const rows = [
+			{ record_type: "A", key: P.host, value: P.ip },
+			{ record_type: "AAAA", key: P.host, value: P.ipv6 },
+			{ record_type: "forward", key: P.host, value: P.ip2 },
+			{ record_type: "TXT", key: P.host, value: "planted-verification=Planted Person Name owner" },
+			{ record_type: "CNAME", key: P.host, value: "plantedhost" },
+			{ record_type: "MX", key: P.host, value: "mailhost" },
+			{ record_type: "NS", key: P.host, value: "ns.planted.home.arpa" },
+			{ record_type: "SRV", key: P.host, value: "10 5 5060 sipplanted" }
+		];
+		for (const endpoint of ["legacy-static-dns", "legacy-static-dns-v1"]) {
+			const out = scrub({ data: rows.map((row) => ({ ...row })) }, createScrubber(), endpoint);
+			for (const kept of out.data.slice(0, 3)) expect(kept.value, `${endpoint} ${kept.record_type}`).toMatch(ipLike);
+			for (const replaced of out.data.slice(3))
+				expect(replaced.value, `${endpoint} ${replaced.record_type}`).toMatch(/^value-example(-\d+)?$/);
+			for (const planted of ["verification", "Planted Person", "plantedhost", "mailhost", "planted.home.arpa", "sipplanted"]) {
+				expect(JSON.stringify(out).includes(planted), `${endpoint} kept ${planted}`).toBe(false);
+			}
+		}
+		// A numeric value is not an address either.
+		expect(scrub({ data: [{ value: 5551234 }] }, createScrubber(), "legacy-static-dns").data[0].value).not.toBe(5551234);
+	});
+
+	test("(M-1) through record(): a TXT row and a single-word CNAME target never reach the files, v2 and v1", async () => {
+		const rows = [
+			{ _id: P.hex24, enabled: true, key: P.host, record_type: "TXT", value: "planted-verification=Planted Person Name owner" },
+			{ _id: P.uuid, enabled: true, key: P.target, record_type: "CNAME", value: "plantedhost" }
+		];
+		const { outDir } = await run({
+			overrides: { "v2/api/site/example-site/static-dns": rows, "api/s/example-site/rest/static-dns": { meta: { rc: "ok" }, data: rows } }
+		});
+		for (const name of ["legacy-static-dns", "legacy-static-dns-v1"]) {
+			const text = readFileSync(join(outDir, `${name}.json`), "utf8");
+			for (const planted of ["verification", "Planted Person", "plantedhost"])
+				expect(text.includes(planted), `${name} ${planted}`).toBe(false);
+		}
+	});
+
+	test("(S-2) a non-IP value under dnssuffix, dhcpd_ntp_*, local_dns_record and dhcpd_*_server is replaced; an IP keeps its shape", () => {
+		const net = scrub(
+			{
+				data: [
+					{
+						dhcpd_ntp_1: "plantedntp",
+						dhcpd_ntp_2: P.ip,
+						dhcpd_boot_server: "plantedboot",
+						dhcpd_tftp_server: P.ip2,
+						dhcpd_unifi_controller: "plantedctl"
+					}
+				]
+			},
+			createScrubber(),
+			"legacy-networkconf"
+		);
+		expect(net.data[0].dhcpd_ntp_1).toMatch(/^dhcpd-ntp-1-example/);
+		expect(net.data[0].dhcpd_ntp_2).toMatch(/^(192\.0\.2|198\.51\.100|203\.0\.113)\./);
+		const dev = scrub(
+			{ data: [{ config_network: { type: "static", dnssuffix: "plantedsuffix" }, mac: P.mac }] },
+			createScrubber(),
+			"legacy-devices"
+		);
+		expect(dev.data[0].config_network.dnssuffix).toMatch(/^dnssuffix-example/);
+		const rec = scrub({ data: [{ _id: P.hex24, local_dns_record: "planted-laptop" }] }, createScrubber(), "legacy-user-records");
+		expect(rec.data[0].local_dns_record).toMatch(/^local-dns-record-example/);
+		expect(JSON.stringify([net, dev, rec])).not.toMatch(/planted(ntp|boot|ctl|suffix|-laptop)/);
+	});
+
+	test("(N-1) a number under a name-like key, network or text gets the number stand-in; counts such as num_user are kept", () => {
+		const out = scrub(
+			{ data: [{ name: 5551234, hostname: 98765, network: 4455, last_connection_network_name: 123456 }] },
+			createScrubber(),
+			"legacy-user-records"
+		);
+		for (const value of [5551234, 98765, 4455, 123456]) expect(JSON.stringify(out).includes(String(value)), String(value)).toBe(false);
+		const dns = scrub({ data: [{ id: P.uuid, text: 12345 }] }, createScrubber(), "official-dns-policies");
+		expect(JSON.stringify(dns)).not.toContain("12345");
+		const site = scrub({ data: [{ _id: P.hex24, health: [{ subsystem: "wlan", num_user: 7 }] }] }, createScrubber(), "legacy-sites");
+		expect(site.data[0].health[0].num_user).toBe(7);
+	});
+
+	test('(N-2) attr_hidden_id is kept only when it is "default"', () => {
+		const out = scrub({ data: [{ attr_hidden_id: "default" }, { attr_hidden_id: "plantedsitehidden" }] }, createScrubber(), "legacy-sites");
+		expect(out.data[0].attr_hidden_id).toBe("default");
+		expect(out.data[1].attr_hidden_id).not.toBe("plantedsitehidden");
+	});
+
+	test("(N-3) meta.msg is kept only as an api.err.* code", () => {
+		const keep = scrub({ meta: { rc: "error", msg: "api.err.NoPermission" }, data: [] }, createScrubber(), "legacy-admins");
+		expect(keep.meta.msg).toBe("api.err.NoPermission");
+		const replaced = scrub(
+			{ meta: { rc: "error", msg: "api.err.Planted Person Name plantedhost" }, data: [] },
+			createScrubber(),
+			"legacy-admins"
+		);
+		expect(JSON.stringify(replaced)).not.toMatch(/Planted|plantedhost/);
+		const free = scrub({ meta: { rc: "error", msg: "Planted free text" }, data: [] }, createScrubber(), "legacy-admins");
+		expect(JSON.stringify(free)).not.toContain("Planted");
+	});
+
+	test("(N-4) an ISO timestamp with an offset is rewritten to Z with the time shifted", () => {
+		const out = scrub(
+			{
+				data: [
+					{ id: P.uuid, connectedAt: "2026-11-28T00:30:00-08:00" },
+					{ id: P.uuid2, connectedAt: "2026-11-28T10:15:30.250+05:30" },
+					{ id: P.uuid, connectedAt: "2026-11-28T00:00:00Z" }
+				]
+			},
+			createScrubber(),
+			"official-clients"
+		);
+		expect(out.data.map((row) => row.connectedAt)).toEqual(["2026-11-28T08:30:00Z", "2026-11-28T04:45:30.250Z", "2026-11-28T00:00:00Z"]);
+	});
+
+	test("(N-5) nameservers keep their IP shape (documentation addresses), not the name stand-in", () => {
+		const out = scrub(
+			{ data: [{ mac: P.mac, uplink: { nameservers: [P.ip, P.ip2, "plantedresolver"] } }] },
+			createScrubber(),
+			"legacy-devices"
+		);
+		const servers = out.data[0].uplink.nameservers;
+		expect(servers[0]).toMatch(ipLike);
+		expect(servers[1]).toMatch(ipLike);
+		expect(servers[2]).not.toBe("plantedresolver");
+		expect(JSON.stringify(out)).not.toContain(P.ip);
+	});
+});
+
+describe("review round 2: recorder", () => {
+	test("(N-6) a malformed BASE_URL gives one fixed line that does not echo it, and nothing is sent", async () => {
+		const { fetch, calls } = mockFetch();
+		for (const baseUrl of ["not a url planted-secret", "ftp://planted-secret.example.com", "planted-secret"]) {
+			let message = "";
+			try {
+				await recorder.record({ fetch, baseUrl, site: SITE, credentials: { ...CREDENTIALS }, outDir: join(scratch, "out"), log: () => {} });
+			} catch (err) {
+				message = err.message;
+			}
+			expect(message, baseUrl).toMatch(/^BASE_URL is not a valid http\(s\) URL/);
+			expect(message.split("\n")).toHaveLength(1);
+			expect(message.includes("planted-secret")).toBe(false);
+		}
+		expect(calls).toHaveLength(0);
+	});
+
+	test("(N-7) when --site matches no official site the first one is used, with one log line that does not name the site", async () => {
+		const logs = [];
+		const { fetch } = mockFetch();
+		await recorder.record({
+			fetch,
+			baseUrl: BASE,
+			site: "no-such-site-planted",
+			credentials: { ...CREDENTIALS },
+			outDir: join(scratch, "out"),
+			log: (line) => logs.push(line)
+		});
+		const fallback = logs.filter((line) => line.includes("no official site matches"));
+		expect(fallback).toHaveLength(1);
+		expect(fallback[0].includes("no-such-site-planted")).toBe(false);
+		const matched = [];
+		await recorder.record({
+			fetch: mockFetch().fetch,
+			baseUrl: BASE,
+			site: SITE,
+			credentials: { ...CREDENTIALS },
+			outDir: join(scratch, "out2"),
+			log: (line) => matched.push(line)
+		});
+		expect(matched.some((line) => line.includes("no official site matches"))).toBe(false);
+	});
+});
