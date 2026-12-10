@@ -349,7 +349,8 @@ async function runWalk(op, options = {}) {
 				const entry = { rowId: row.id, epoch: epochNow(), reason, attempts: lastAttempts(attempts), at: new Date().toISOString() };
 				// A write that got here past a 400 or an error envelope was refused for something about that request, not because the route is
 				// absent, so the row that took it is not remembered for the next write. (A 404 or 405 says the route is not there.)
-				const pastSoftRefusal = !isRead(row) && attempts.some((a) => a.outcome === "refused" && a.status !== 404 && a.status !== 405);
+				const pastSoftRefusal =
+					!isRead(row) && attempts.some((a) => a.row !== row.id && a.outcome === "refused" && a.status !== 404 && a.status !== 405);
 				if (!pastSoftRefusal) cache.set(siteKey, cacheOp, entry);
 				const result = { row: { id: row.id, reason }, form, skipped, order };
 				if (!(row.batch && batchSize)) return { data: body, ...result, attempts };
