@@ -126,7 +126,7 @@ export function readOnline(row) {
 }
 
 /**
- * Whether a device is online: its `state` when it has one, else a numeric `last_seen` (epoch seconds) within the last 600 seconds, the
+ * Whether a device is online: its `state` when it has one, else a finite numeric `last_seen` (epoch seconds) within the last 600 seconds, the
  * rule unifi-cli used. The fallback depends on the clock, so the clock is an argument.
  * @param {object} row the device row
  * @param {number} nowMs the current time in milliseconds
@@ -135,6 +135,6 @@ export function readOnline(row) {
 export function onlineOf(row, nowMs) {
 	const fromState = readOnline(row);
 	if (fromState !== null) return fromState;
-	if (typeof row.last_seen === "number") return Math.floor(nowMs / 1000) - row.last_seen < LAST_SEEN_WINDOW_SEC;
+	if (Number.isFinite(row.last_seen)) return Math.floor(nowMs / 1000) - row.last_seen < LAST_SEEN_WINDOW_SEC;
 	return undefined;
 }

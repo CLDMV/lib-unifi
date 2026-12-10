@@ -16,12 +16,12 @@
 import { noSurface, walkRead } from "../../lib/crud.mjs";
 import { officialNetworkFromDetail } from "../../lib/normalize/network.mjs";
 import { enrichEnabled, enrichNetworks } from "../../lib/enrich/index.mjs";
-import { rememberNetworks } from "../../lib/enrich/sources.mjs";
+import { networksGeneration, rememberNetworks } from "../../lib/enrich/sources.mjs";
 
 /**
  * @fileoverview `networks.list()` — every network/VLAN the controller serves,
  * normalized onto
- * `network { id, name, vlan, cidr, gateway, dhcp { range, mode, leaseSec }, dns { servers[], domain }, kind }`.
+ * `network { id, name, vlan, cidr, gateway, dhcp { range, leaseSec }, dns { servers[], domain }, kind }`.
  *
  * The official Integration API row is tried first; the legacy `rest/networkconf` row
  * answers when it refuses. When the official row answers, the leaf reads the networks
@@ -29,7 +29,7 @@ import { rememberNetworks } from "../../lib/enrich/sources.mjs";
  * details), so a small network's handful of networks cost one request each beyond the
  * list; the detail reads stay in the official lane.
  *
- * `dhcp.mode` is the official network's own `dhcpConfiguration.mode` (`SERVER`, `RELAY`, ...; null on a legacy row or one that has none).
+ * `dhcp.mode` is the official network's own `dhcpConfiguration.mode` (`SERVER`, `RELAY`, ...; null on an official row that has none). It is official-lane only: a legacy row has no `mode` key.
  * Enrichment (on unless `enrich: false` here or on createUnifi) adds `dhcp.enabled`: the legacy `dhcpd_enabled` flag, or on the official
  * lane `true` for mode `SERVER` and `false` for `RELAY` (the `RELAY` mapping is unverified). Any other mode, or a flag that is not a
  * boolean, leaves `enabled` out. The networks read here are also what a `clients.list` right after places clients on, so it needs no
@@ -42,6 +42,8 @@ import { rememberNetworks } from "../../lib/enrich/sources.mjs";
  */
 export default async function list(options = {}) {
 	const enrich = enrichEnabled(options);
+	// Taken before the read: a network write that lands while it is out must not be overwritten by what it stores.
+	const generation = networksGeneration();
 	const unavailable = () =>
 		noSurface("networks", "no networks surface: neither the official Integration API nor the legacy controller API answered the probe");
 	const overview = await walkRead("networks.list", { unavailable });
@@ -55,6 +57,6 @@ export default async function list(options = {}) {
 			if (normalized) networks.push(normalized);
 		}
 	}
-	await rememberNetworks(lane, networks);
+	await rememberNetworks(lane, networks, generation);
 	return enrich ? enrichNetworks(networks, { lane }) : networks;
 }

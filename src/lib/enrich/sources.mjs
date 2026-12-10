@@ -39,6 +39,10 @@ export const DETAIL_CONCURRENCY = 4;
 export const NETWORKS_MAX_AGE_MS = 5 * 60 * 1000;
 /** The most client MACs remembered; the oldest are dropped first. */
 export const MAC_CACHE_CAP = 5000;
+/** How long a detail read that failed for a reason that may pass (a 5xx, a timeout, a transport error) is not asked again. */
+export const MAC_RETRY_MS = 60 * 1000;
+/** Consecutive failures that are not 404s after which a call stops starting detail reads. */
+export const MAC_BREAKER = 4;
 
 /** @type {Map<string, { networks: object[], epoch: string, at: number }>} */
 const networkEntries = new Map();
@@ -48,6 +52,12 @@ const networkReads = new Map();
 const networkStatus = new Map();
 /** @type {Map<string, { mac: string, epoch: string }>} */
 const clientMacs = new Map();
+/** Detail reads that learned nothing: `until` is the time (ms) the read may be tried again, Infinity for the rest of the epoch. */
+/** @type {Map<string, { epoch: string, until: number }>} */
+const macMisses = new Map();
+/** Detail reads in flight, shared by concurrent calls. */
+/** @type {Map<string, { promise: Promise<{ mac: string|null }>, epoch: string }>} */
+const macReads = new Map();
 let macReport = { lastRead: null, lastError: null };
 /** Bumped by every network write: a read that started before one does not store its answer. */
 let generation = 0;
@@ -67,13 +77,24 @@ function statusOf(lane) {
 }
 
 /**
+ * The network-write count now: take it before a read and hand it to `rememberNetworks`.
+ * @returns {number}
+ */
+export function networksGeneration() {
+	return generation;
+}
+
+/**
  * Stores the networks a lane just answered, so a `clients.list` right after needs no network read.
  * @param {"official"|"legacy"} lane
  * @param {object[]} networks the normalised networks
+ * @param {number} [startedAt] `networksGeneration()` from before the read; the store is skipped when a network write moved it since
  * @returns {Promise<void>}
  */
-export async function rememberNetworks(lane, networks) {
+export async function rememberNetworks(lane, networks, startedAt = generation) {
 	const epoch = await currentEpochToken();
+	// A network write that landed while the read was out makes what it read stale.
+	if (startedAt !== generation) return;
 	networkEntries.set(laneKey(lane), { networks: prepareNetworks(networks), epoch, at: Date.now() });
 	networkStatus.set(lane, { status: "read", at: stamp(), count: networks.length, error: null });
 }
@@ -134,47 +155,102 @@ export function dropNetworks() {
 	networkReads.clear();
 }
 
+/** Whether a failed read is a plain "not found" (404): the walk may report it as the error itself or as the one answer of an exhausted walk. */
+function isNotFound(error) {
+	if (error?.status === 404) return true;
+	const attempts = Array.isArray(error?.attempts) ? error.attempts : [];
+	return attempts.length > 0 && attempts.every((attempt) => attempt?.status === 404);
+}
+
+/** Reads one client's detail. Never throws: the outcome says what was learned. */
+async function readMac(id) {
+	try {
+		const { data } = await walkRead("clients.get", { vars: { id }, confine: { lane: "official" } });
+		const mac = data && data.id === id ? normalizeMac(data.macAddress) : null;
+		return mac === null ? { mac: null, permanent: true } : { mac };
+	} catch (error) {
+		return { mac: null, permanent: isNotFound(error), notFound: isNotFound(error), error: failureOf(error) };
+	}
+}
+
 /**
  * The MACs of official clients, from each client's detail (the overview rows carry none): cached ones first, the rest read
- * `DETAIL_CONCURRENCY` at a time. A detail that fails, has no valid MAC or answers for another id leaves that client out.
+ * `DETAIL_CONCURRENCY` at a time, concurrent calls sharing one read per client.
+ *
+ * What a read learns is remembered, per epoch: a MAC, or that there is none (an answer without one, for another id, or a 404). A failure
+ * that may pass (a 5xx, a timeout, a transport error) is remembered for `MAC_RETRY_MS`. After `MAC_BREAKER` failures in a row that are not
+ * 404s, the call starts no more reads: the clients left are `skipped` in the report and nothing is remembered about them.
  * @param {string[]} ids official client ids
  * @returns {Promise<Map<string, string>>} id to normalised MAC
  */
 export async function macsFor(ids) {
 	const epoch = await currentEpochToken();
+	const now = Date.now();
 	const found = new Map();
-	const todo = [];
+	const waits = [];
+	const mine = [];
+	// Classified and registered without an await in between, so a concurrent call sees these reads as in flight.
 	for (const id of new Set(ids)) {
-		const hit = clientMacs.get(macKey(id));
-		if (hit && hit.epoch === epoch) found.set(id, hit.mac);
-		else todo.push(id);
+		const key = macKey(id);
+		const hit = clientMacs.get(key);
+		if (hit && hit.epoch === epoch) {
+			found.set(id, hit.mac);
+			continue;
+		}
+		const miss = macMisses.get(key);
+		if (miss && miss.epoch === epoch && now < miss.until) continue;
+		const running = macReads.get(key);
+		if (running && running.epoch === epoch) {
+			waits.push([id, running.promise]);
+			continue;
+		}
+		let settle;
+		const promise = new Promise((resolve) => (settle = resolve));
+		macReads.set(key, { promise, epoch });
+		mine.push({ id, key, settle });
 	}
-	if (todo.length === 0) return found;
 	let failed = 0;
+	let skipped = 0;
+	let streak = 0;
 	let lastError = null;
 	let next = 0;
+	const done = (entry, outcome) => {
+		if (macReads.get(entry.key)?.epoch === epoch) macReads.delete(entry.key);
+		entry.settle(outcome);
+	};
 	const worker = async () => {
-		while (next < todo.length) {
-			const id = todo[next++];
-			try {
-				const { data } = await walkRead("clients.get", { vars: { id }, confine: { lane: "official" } });
-				const mac = data && data.id === id ? normalizeMac(data.macAddress) : null;
-				if (mac === null) {
-					failed += 1;
-					continue;
-				}
-				found.set(id, mac);
-				clientMacs.delete(macKey(id));
-				clientMacs.set(macKey(id), { mac, epoch });
-				if (clientMacs.size > MAC_CACHE_CAP) clientMacs.delete(clientMacs.keys().next().value);
-			} catch (error) {
-				failed += 1;
-				lastError = failureOf(error);
+		while (next < mine.length) {
+			const entry = mine[next++];
+			if (streak >= MAC_BREAKER) {
+				skipped += 1;
+				done(entry, { mac: null });
+				continue;
 			}
+			const outcome = await readMac(entry.id);
+			if (outcome.mac !== null) {
+				streak = 0;
+				found.set(entry.id, outcome.mac);
+				clientMacs.delete(entry.key);
+				clientMacs.set(entry.key, { mac: outcome.mac, epoch });
+				if (clientMacs.size > MAC_CACHE_CAP) clientMacs.delete(clientMacs.keys().next().value);
+			} else {
+				failed += 1;
+				macMisses.set(entry.key, { epoch, until: outcome.permanent ? Infinity : Date.now() + MAC_RETRY_MS });
+				if (macMisses.size > MAC_CACHE_CAP) macMisses.delete(macMisses.keys().next().value);
+				if (outcome.error) {
+					lastError = outcome.error;
+					if (!outcome.notFound) streak += 1;
+				}
+			}
+			done(entry, outcome);
 		}
 	};
-	await Promise.all(Array.from({ length: Math.min(DETAIL_CONCURRENCY, todo.length) }, worker));
-	macReport = { lastRead: { requested: todo.length, failed, at: stamp() }, lastError };
+	await Promise.all(Array.from({ length: Math.min(DETAIL_CONCURRENCY, mine.length) }, worker));
+	for (const [id, promise] of waits) {
+		const outcome = await promise;
+		if (outcome.mac) found.set(id, outcome.mac);
+	}
+	if (mine.length > 0) macReport = { lastRead: { requested: mine.length, failed, skipped, at: stamp() }, lastError };
 	return found;
 }
 

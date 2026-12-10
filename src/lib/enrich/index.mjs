@@ -29,7 +29,7 @@
 
 import { context } from "@cldmv/slothlet/runtime";
 import { ValidationError } from "../errors.mjs";
-import { normalizeMac } from "../normalize/client.mjs";
+import { isIpv4, normalizeMac } from "../normalize/client.mjs";
 import { rawOf } from "./raw.mjs";
 import { dhcpEnabledOf, hostnameOf, isWiredOf, legacyTypeOf, onlineOf, placeOnNetwork } from "./rules.mjs";
 import { macsFor, networksFor, snapshot } from "./sources.mjs";
@@ -76,7 +76,7 @@ export function enrichEnabled(options) {
 export async function enrichClients(rows, { lane }) {
 	const needMac = lane === "official" ? rows.filter((row) => row.mac === null && typeof row.id === "string" && row.id !== "") : [];
 	const macs = needMac.length > 0 ? await macsFor(needMac.map((row) => row.id)) : new Map();
-	const needPlace = rows.some((row) => row.networkId == null && row.network == null && typeof row.ip === "string");
+	const needPlace = rows.some((row) => row.networkId == null && row.network == null && isIpv4(row.ip));
 	const networks = needPlace ? await networksFor(lane) : null;
 	return rows.map((row) => {
 		const raw = rawOf(row);
