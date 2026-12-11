@@ -228,8 +228,9 @@ export default async function apply(plan, options = {}) {
 		let reservations;
 		try {
 			records = await readRecords();
-			// After a write, a 2xx answer that is not a list is a failed read, reported as such. Before any write it still reaches
-			// `reservationIndex` and throws as it always has, so nothing is written on a bad body.
+			// After a write, a 2xx answer that is not a list is a failed read, reported as such. Before any write the body goes to
+			// `reservationIndex` as it always has: a body that cannot be iterated throws there, so nothing is written on it. Known gap: a
+			// string body iterates as characters and reads as no reservations on that first read (tracked in a follow-up issue).
 			if (written && !Array.isArray(records))
 				throw new TransportError("TRANSPORT_BODY_UNPARSEABLE", "the records re-read answered with something that is not a list");
 			reservations = reservationIndex(records);

@@ -54,7 +54,7 @@ const userReads = (fetch) => fetch.calls.filter((call) => call.method === "GET" 
  * A legacy controller. `users` is the `rest/user` route: a test swaps its `body` to change what the next read answers.
  * `onPut` runs when a reservation write arrives, before it is answered.
  */
-async function open({ devices, records, onPut = () => {} }) {
+async function open({ devices, records, onPut = () => {}, putPath = /\/rest\/user\/[^/]+$/ }) {
 	const users = { path: /\/rest\/user$/, body: { meta: { rc: "ok" }, data: records } };
 	const fetch = mockFetch([
 		{ path: /\/stat\/device$/, body: { meta: { rc: "ok" }, data: devices } },
@@ -62,7 +62,7 @@ async function open({ devices, records, onPut = () => {} }) {
 		{ path: /\/stat\/sta$/, body: ok },
 		{
 			method: "PUT",
-			path: /\/rest\/user\/[^/]+$/,
+			path: putPath,
 			body: ok,
 			match: () => {
 				onPut();
@@ -109,6 +109,36 @@ describe("devices.ip.apply: rest/user answers a body that is not a list", () => 
 		await expect(unifi.devices.ip.apply(plan)).rejects.toBeInstanceOf(TypeError);
 		expect(userReads(fetch)).toHaveLength(reads + 1);
 		expect(putCalls(fetch)).toHaveLength(0);
+		await unifi.slothlet.shutdown();
+	});
+});
+
+describe('devices.ip.apply { write: "device-config" }: rest/user answers a body that is not a list', () => {
+	const NETWORK = { type: "static", netmask: "255.255.255.0", gateway: T(1), dns1: T(2) };
+	// Static devices; 145 holds the address 144 is planned onto, so 145 moves first and 144 waits for it (two reads of rest/user).
+	const staticDevice = (n, name, ip) => device(n, name, { ip, config_network: { ...NETWORK, ip } });
+
+	test("a string body on the re-read before step 2, after step 1 wrote: one PUT, the read failure is reported", async () => {
+		let users;
+		const {
+			unifi,
+			fetch,
+			users: route
+		} = await open({
+			devices: [staticDevice(144, "R05 a", "192.0.2.144"), staticDevice(145, "R06 b", T(45))],
+			records: [record(144), record(145)],
+			putPath: /\/rest\/device\/[^/]+$/,
+			// A JSON string: it iterates as characters, so without the check it reads as "no reservations" and step 2 writes.
+			onPut: () => (users.body = '"not a list"')
+		});
+		users = route;
+		const plan = await unifi.devices.ip.plan(RULES);
+		expect(plan.entries.find((entry) => entry.mac === mac(144))).toMatchObject({ target: T(45), after: [mac(145)] });
+		const result = await unifi.devices.ip.apply(plan, { write: "device-config" });
+		expect(putCalls(fetch)).toHaveLength(1);
+		expect(result).toMatchObject({ ok: false, applied: 1, notAttempted: 1, batches: 1 });
+		expect(result.readError).toMatchObject({ name: "TransportError", code: "TRANSPORT_BODY_UNPARSEABLE" });
+		expect(result.results.find((r) => r.mac === mac(144))).toMatchObject({ status: "not-attempted", reason: "records-read-failed" });
 		await unifi.slothlet.shutdown();
 	});
 });
