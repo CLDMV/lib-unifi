@@ -481,7 +481,10 @@ const slotsOf = (vars) => ({ id: vars?.id, portIdx: vars?.portIdx });
  *   it included) is still asked for, and the answer, a refusal as well, is the build's own. Every other caller keeps the verdict gate
  * @param {boolean} [options.raw] answer the rows as the controller sent them, skipping the row's `normalise` (a leaf that works on the raw
  *   `stat/sta` or `rest/user` fields, like the fixed-IP write's id resolution)
- * @returns {Promise<{ data: any, lane: "official"|"legacy", row: { id: string, reason: string }, attempts: object[], skipped: object[], order: string[] }>}
+ * @param {boolean} [options.keepBody] also answer `body`, the parsed body as the transport returned it, before the legacy envelope is unwrapped
+ *   (`envelopeData` turns a `null` body into `[]`, so a caller that must tell a real empty list from no list reads `body`). Only
+ *   `devices.ip.apply` passes it; without it the answer has no `body` key
+ * @returns {Promise<{ data: any, body?: any, lane: "official"|"legacy", row: { id: string, reason: string }, attempts: object[], skipped: object[], order: string[] }>}
  *   `data` is the answer after the row's handler (a legacy envelope unwrapped to its data array, official pages joined); a row with no
  *   handler, or a `raw` read, gives it as it came
  */
@@ -495,6 +498,7 @@ export async function walkRead(op, options = {}) {
 		pin = null,
 		derive = null,
 		raw = false,
+		keepBody = false,
 		ignoreVerdict = false
 	} = options;
 	const base = await walkContext(op, { ignoreVerdict });
@@ -528,6 +532,7 @@ export async function walkRead(op, options = {}) {
 	const normalise = raw ? null : handlerFor(row.id)?.normalise;
 	return {
 		data: normalise ? normalise(unwrapped) : unwrapped,
+		...(keepBody ? { body: result.data } : {}),
 		lane: row.lane,
 		row: result.row,
 		attempts: result.attempts,
@@ -550,6 +555,7 @@ export function walkLegacyRows(op, options = {}) {
 		paged: false,
 		raw: true,
 		pin: options.pin ?? null,
+		keepBody: options.keepBody === true,
 		ignoreVerdict: options.ignoreVerdict === true,
 		unavailable: (report) => legacyUnavailable(collectionOf(op), report)
 	});

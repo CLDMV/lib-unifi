@@ -48,7 +48,9 @@ import { describeError, readApplyOptions, reservationIndex, validatePlan } from 
  * `set` entry listed in `after`, no cycles in `after`); a plan with conflicts is refused. Each property is read once
  * and the entries are copied before they are used. The official-only lane has no fixed-IP write, so apply refuses
  * it up front with `CAPABILITY_UNAVAILABLE`. An empty plan sends and reads nothing.
- * Reads: one `stat/sta` read per apply, and one `rest/user` read before each step (see below), however many entries.
+ * Reads: one `stat/sta` read per apply, and one `rest/user` read before each step (see below), however many entries. A `rest/user` answer that is
+ * not a list (a string, a number, `{}`, `null`, an envelope whose `data` is missing or not an array) is refused with `TRANSPORT_BODY_UNPARSEABLE`: before
+ * any write the call throws and sends nothing (a dry run too), after a write it is the `readError` below. A real empty list is "no reservations".
  * Order: entries are written dependency-first, in steps (an entry's step is one after the latest step of the entries in its `after`). Before
  * each step the reservations are read again, and an entry is dropped as `stale` (reason `target-reserved`: another MAC
  * now reserves its target; `current-changed`: its reservation is no longer what the plan saw) instead of being written.
@@ -124,15 +126,25 @@ export default async function apply(plan, options = {}) {
 	// reads another collection than the one the entries before it were resolved from (a second ready `clients.records` row must not
 	// answer for step 2 what `rest/user` answered for step 1).
 	let recordsRow = null;
+	let written = false;
+	// A 2xx answer is a list only when the body is an array or an envelope whose `data` is an array. The walk unwraps a `null` body to `[]`,
+	// so the body as it came (`keepBody`) is what is checked, on every read: a string, a number, `{}`, a missing or non-array `data` and a
+	// `null` body all refuse before anything is written (nothing here can say what is reserved), and after a write they are a read failure.
+	const isList = (body) => Array.isArray(body) || (body !== null && typeof body === "object" && Array.isArray(body.data));
 	const readRecords = async () => {
+		let read;
 		try {
-			const read = await walkLegacyRows("clients.records", { pin: recordsRow });
-			recordsRow ??= read.row.id;
-			return read.data;
+			read = await walkLegacyRows("clients.records", { pin: recordsRow, keepBody: true });
 		} catch (err) {
 			if (err?.status !== 404) throw err;
 			return [];
 		}
+		recordsRow ??= read.row.id;
+		if (!isList(read.body)) {
+			const which = written ? "re-read" : "read";
+			throw new TransportError("TRANSPORT_BODY_UNPARSEABLE", `the records ${which} answered with something that is not a list`);
+		}
+		return read.data;
 	};
 	const write = async (entry, records, dry) => {
 		if (writeKind === "device-config") {
@@ -198,7 +210,6 @@ export default async function apply(plan, options = {}) {
 	let halted = false;
 	// An entry the chosen write cannot serve is refused before anything is sent for it: it fails, but it does not halt the run.
 	const refused = new Set();
-	let written = false;
 	let readError = null;
 
 	// device-config only: the plan's view of the device and of its target against the fresh rows. A device whose live or static address is no
@@ -227,12 +238,8 @@ export default async function apply(plan, options = {}) {
 		let records;
 		let reservations;
 		try {
+			// `readRecords` refuses a 2xx answer that is not a list. Before any write that fails the call; after a write it is a read failure.
 			records = await readRecords();
-			// After a write, a 2xx answer that is not a list is a failed read, reported as such. Before any write the body goes to
-			// `reservationIndex` as it always has: a body that cannot be iterated throws there, so nothing is written on it. Known gap: a
-			// string body iterates as characters and reads as no reservations on that first read (tracked in a follow-up issue).
-			if (written && !Array.isArray(records))
-				throw new TransportError("TRANSPORT_BODY_UNPARSEABLE", "the records re-read answered with something that is not a list");
 			reservations = reservationIndex(records);
 		} catch (error) {
 			// Nothing was written yet: fail the call. Otherwise report what was and was not done.
