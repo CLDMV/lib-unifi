@@ -1,0 +1,619 @@
+{
+	"_source": "Output of legacyNetworkFromRow on origin/dev 69c9843 for the characterization inputs, in order. Generated from the code, not a controller capture.",
+	"outputs": [
+		{
+			"id": "11111111222243338444555555555555",
+			"name": "Default",
+			"vlan": null,
+			"cidr": "192.0.2.0/24",
+			"gateway": "192.0.2.1",
+			"dhcp": {
+				"range": ["192.0.2.100", "192.0.2.199"],
+				"leaseSec": 86400
+			},
+			"dns": {
+				"servers": ["192.0.2.166", "192.0.2.1"],
+				"domain": "lan.example.com"
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "66666666777748888899000000000000",
+			"name": "IoT",
+			"vlan": 20,
+			"cidr": "198.51.100.0/24",
+			"gateway": "198.51.100.1",
+			"dhcp": {
+				"range": ["198.51.100.100", "198.51.100.199"],
+				"leaseSec": 3600
+			},
+			"dns": {
+				"servers": [],
+				"domain": "iot.example.com"
+			},
+			"kind": "corporate"
+		},
+		null,
+		{
+			"id": "aaaa00000000400080000000000000a1",
+			"name": "Corporate",
+			"vlan": null,
+			"cidr": "192.0.2.0/24",
+			"gateway": "192.0.2.1",
+			"dhcp": {
+				"range": ["192.0.2.100", "192.0.2.199"],
+				"leaseSec": 86400
+			},
+			"dns": {
+				"servers": [],
+				"domain": "lan.example.com"
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "aaaa00000000400080000000000000a2",
+			"name": "Guest",
+			"vlan": 30,
+			"cidr": "198.51.100.128/25",
+			"gateway": "198.51.100.129",
+			"dhcp": {
+				"range": ["198.51.100.140", "198.51.100.250"],
+				"leaseSec": 3600
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "guest"
+		},
+		{
+			"id": "aaaa00000000400080000000000000a3",
+			"name": "Remote Users",
+			"vlan": null,
+			"cidr": "203.0.113.0/28",
+			"gateway": "203.0.113.1",
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "remote-user-vpn"
+		},
+		null,
+		null,
+		null,
+		null,
+		{
+			"id": null,
+			"name": null,
+			"vlan": null,
+			"cidr": null,
+			"gateway": null,
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": null
+		},
+		{
+			"id": null,
+			"name": null,
+			"vlan": null,
+			"cidr": null,
+			"gateway": null,
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": null
+		},
+		null,
+		{
+			"id": "n-new",
+			"name": "New",
+			"vlan": null,
+			"cidr": "192.0.2.0/24",
+			"gateway": "192.0.2.1",
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "n-new-host-bits",
+			"name": null,
+			"vlan": null,
+			"cidr": "198.51.100.128/25",
+			"gateway": "198.51.100.129",
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "n-new-32",
+			"name": null,
+			"vlan": null,
+			"cidr": "192.0.2.5/32",
+			"gateway": "192.0.2.5",
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "n-new-0",
+			"name": null,
+			"vlan": null,
+			"cidr": "0.0.0.0/0",
+			"gateway": "192.0.2.5",
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "n-new-leading-zero",
+			"name": null,
+			"vlan": null,
+			"cidr": "192.0.2.0/24",
+			"gateway": "192.0.2.10",
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "n-old",
+			"name": null,
+			"vlan": null,
+			"cidr": "192.0.2.0/24",
+			"gateway": "192.0.2.1",
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "n-old-25",
+			"name": null,
+			"vlan": null,
+			"cidr": "198.51.100.128/25",
+			"gateway": "198.51.100.129",
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "n-old-leading-zero",
+			"name": null,
+			"vlan": null,
+			"cidr": "192.0.2.0/24",
+			"gateway": "192.000.002.010",
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "n-both",
+			"name": null,
+			"vlan": null,
+			"cidr": "192.0.2.0/24",
+			"gateway": "192.0.2.1",
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "n-neither",
+			"name": null,
+			"vlan": null,
+			"cidr": null,
+			"gateway": null,
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "n-neither-vlan",
+			"name": null,
+			"vlan": 20,
+			"cidr": null,
+			"gateway": null,
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "vlan-only"
+		},
+		{
+			"id": "n-bad-new-no-prefix",
+			"name": null,
+			"vlan": null,
+			"cidr": null,
+			"gateway": null,
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "n-bad-new-prefix-33",
+			"name": null,
+			"vlan": null,
+			"cidr": null,
+			"gateway": null,
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "n-bad-new-octet",
+			"name": null,
+			"vlan": null,
+			"cidr": null,
+			"gateway": null,
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "n-bad-new-text",
+			"name": null,
+			"vlan": null,
+			"cidr": null,
+			"gateway": null,
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "n-bad-new-type",
+			"name": null,
+			"vlan": null,
+			"cidr": null,
+			"gateway": null,
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "n-bad-new-empty",
+			"name": null,
+			"vlan": null,
+			"cidr": null,
+			"gateway": null,
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "n-bad-new-fallback",
+			"name": null,
+			"vlan": null,
+			"cidr": "198.51.100.0/24",
+			"gateway": "198.51.100.1",
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "n-bad-new-null",
+			"name": null,
+			"vlan": null,
+			"cidr": "198.51.100.0/24",
+			"gateway": "198.51.100.1",
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "n-bad-mask",
+			"name": null,
+			"vlan": null,
+			"cidr": null,
+			"gateway": "192.0.2.1",
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "n-bad-mask-text",
+			"name": null,
+			"vlan": null,
+			"cidr": null,
+			"gateway": "192.0.2.1",
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "n-bad-mask-type",
+			"name": null,
+			"vlan": null,
+			"cidr": null,
+			"gateway": "192.0.2.1",
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "n-bad-ipaddr",
+			"name": null,
+			"vlan": null,
+			"cidr": null,
+			"gateway": "not-an-address",
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "n-bad-ipaddr-octet",
+			"name": null,
+			"vlan": null,
+			"cidr": null,
+			"gateway": "192.0.2.300",
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "n-ipaddr-only",
+			"name": null,
+			"vlan": null,
+			"cidr": null,
+			"gateway": "192.0.2.1",
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "n-ipaddr-empty",
+			"name": null,
+			"vlan": null,
+			"cidr": null,
+			"gateway": "",
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "n-ipaddr-number",
+			"name": null,
+			"vlan": null,
+			"cidr": null,
+			"gateway": 5,
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "n-mask-only",
+			"name": null,
+			"vlan": null,
+			"cidr": null,
+			"gateway": null,
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "n-dhcp",
+			"name": "Dhcp",
+			"vlan": 30,
+			"cidr": "192.0.2.0/24",
+			"gateway": "192.0.2.1",
+			"dhcp": {
+				"range": ["192.0.2.100", "192.0.2.199"],
+				"leaseSec": 3600
+			},
+			"dns": {
+				"servers": ["192.0.2.53", "198.51.100.53"],
+				"domain": "lan.example.com"
+			},
+			"kind": "corporate"
+		},
+		{
+			"id": "n-dhcp-bad",
+			"name": null,
+			"vlan": null,
+			"cidr": null,
+			"gateway": null,
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "guest"
+		},
+		{
+			"id": "n-vlan-off",
+			"name": null,
+			"vlan": null,
+			"cidr": null,
+			"gateway": null,
+			"dhcp": {
+				"range": null,
+				"leaseSec": null
+			},
+			"dns": {
+				"servers": [],
+				"domain": ""
+			},
+			"kind": "corporate"
+		}
+	]
+}
