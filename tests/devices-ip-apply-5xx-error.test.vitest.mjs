@@ -1,7 +1,7 @@
 /**
  *
  *	@Project: @cldmv/lib-unifi
- *	@Filename: tests/devices-ip-apply-5xx-unknown.test.vitest.mjs
+ *	@Filename: tests/devices-ip-apply-5xx-error.test.vitest.mjs
  *	@Date: 2026-12-10T09:00:00-08:00 (1796922000)
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
@@ -14,9 +14,9 @@
  */
 
 /**
- * @fileoverview `devices.ip.apply` reports a write that answers 5xx as `unknown`, not `failed` (CLDMV/lib-unifi#41, follow-up to #34): a 5xx does not say
+ * @fileoverview `devices.ip.apply` reports a write that answers 5xx as `error`, not `failed` or `unknown` (CLDMV/lib-unifi#41, follow-up to #34): a 5xx does not say
  * whether the controller saved the change. It holds on the first request and on the fallback after a 400, in both write modes, and a 4xx stays `failed`.
- * The run halts on an `unknown` entry unless `continueOnError` is true, like a `failed` one. Hand-written rows, documentation MACs (RFC 7042) and
+ * The run halts on an `error` entry unless `continueOnError` is true, like a `failed` one. Hand-written rows, documentation MACs (RFC 7042) and
  * documentation addresses (RFC 5737) only.
  */
 
@@ -55,6 +55,9 @@ const putCalls = (fetch) => fetch.calls.filter((call) => call.method === "PUT");
 const bodyOf = (call) => JSON.parse(call.body);
 const resultOf = (result, n) => result.results.find((entry) => entry.mac === mac(n));
 
+/** Every 5xx that arrives with a numeric HTTP status. */
+const CODES = [500, 501, 502, 503, 504, 599];
+
 const MODES = {
 	"client-reservation": { options: {}, path: /\/rest\/user\/[^/]+$/ },
 	"device-config": { options: { write: "device-config" }, path: /\/rest\/device\/[^/]+$/ }
@@ -83,34 +86,34 @@ async function open({ put, records = [record(1), record(2)], wrap = (fetch) => f
 	return { unifi, fetch };
 }
 
-describe.each(Object.keys(MODES))("devices.ip.apply (%s): a 5xx on the write is unknown", (mode) => {
+describe.each(Object.keys(MODES))("devices.ip.apply (%s): a 5xx on the write is an error", (mode) => {
 	const apply = (unifi, extra = {}) =>
 		unifi.devices.ip.plan(RULES).then((plan) => unifi.devices.ip.apply(plan, { ...MODES[mode].options, batchSize: 1, ...extra }));
 
-	test.each([500, 501])(
-		"a %i on the first entry: unknown with the error, and the run halts (the second entry is not attempted)",
+	test.each(CODES)(
+		"a %i on the first entry: error with the error, and the run halts (the second entry is not attempted)",
 		async (status) => {
 			const { unifi, fetch } = await open({ put: [putFor(mode, 1, status), OK_PUT(mode)] });
 			const result = await apply(unifi);
-			expect(result).toMatchObject({ ok: false, applied: 0, failed: 0, unknown: 1, notAttempted: 1 });
-			expect(resultOf(result, 1)).toMatchObject({ status: "unknown", error: { code: "API_ERROR", status } });
+			expect(result).toMatchObject({ ok: false, applied: 0, failed: 0, unknown: 0, error: 1, notAttempted: 1 });
+			expect(resultOf(result, 1)).toMatchObject({ status: "error", error: { code: "API_ERROR", status } });
 			expect(resultOf(result, 2)).toMatchObject({ status: "not-attempted", reason: "halted" });
 			expect(putCalls(fetch)).toHaveLength(1);
 			await unifi.slothlet.shutdown();
 		}
 	);
 
-	test.each([500, 501])("a %i with continueOnError: the entry is unknown and the next one is still written", async (status) => {
+	test.each(CODES)("a %i with continueOnError: the entry is an error and the next one is still written", async (status) => {
 		const { unifi, fetch } = await open({ put: [putFor(mode, 1, status), OK_PUT(mode)] });
 		const result = await apply(unifi, { continueOnError: true });
-		expect(result).toMatchObject({ ok: false, applied: 1, failed: 0, unknown: 1, notAttempted: 0 });
-		expect(resultOf(result, 1)).toMatchObject({ status: "unknown", error: { status } });
+		expect(result).toMatchObject({ ok: false, applied: 1, failed: 0, unknown: 0, error: 1, notAttempted: 0 });
+		expect(resultOf(result, 1)).toMatchObject({ status: "error", error: { status } });
 		expect(resultOf(result, 2)).toMatchObject({ status: "applied" });
 		expect(putCalls(fetch)).toHaveLength(2);
 		await unifi.slothlet.shutdown();
 	});
 
-	test("the unknown entry is never retried and the request is the one dev sent", async () => {
+	test("the 5xx entry is never retried and the request is the one dev sent", async () => {
 		const { unifi, fetch } = await open({ put: [putFor(mode, 1, 500), OK_PUT(mode)] });
 		await apply(unifi, { continueOnError: true });
 		const puts = putCalls(fetch).filter((call) => call.pathname.endsWith(idOf(1)));
@@ -124,7 +127,7 @@ describe.each(Object.keys(MODES))("devices.ip.apply (%s): a 5xx on the write is 
 	test.each([403, 422])("a %i stays failed, and the run halts", async (status) => {
 		const { unifi } = await open({ put: [putFor(mode, 1, status), OK_PUT(mode)] });
 		const result = await apply(unifi);
-		expect(result).toMatchObject({ ok: false, applied: 0, failed: 1, unknown: 0, notAttempted: 1 });
+		expect(result).toMatchObject({ ok: false, applied: 0, failed: 1, unknown: 0, error: 0, notAttempted: 1 });
 		expect(resultOf(result, 1)).toMatchObject({ status: "failed", error: { code: "API_ERROR", status } });
 		await unifi.slothlet.shutdown();
 	});
@@ -132,7 +135,7 @@ describe.each(Object.keys(MODES))("devices.ip.apply (%s): a 5xx on the write is 
 	test("a 4xx with continueOnError stays failed and the next entry is written", async () => {
 		const { unifi } = await open({ put: [putFor(mode, 1, 422), OK_PUT(mode)] });
 		const result = await apply(unifi, { continueOnError: true });
-		expect(result).toMatchObject({ applied: 1, failed: 1, unknown: 0 });
+		expect(result).toMatchObject({ applied: 1, failed: 1, unknown: 0, error: 0 });
 		await unifi.slothlet.shutdown();
 	});
 
@@ -148,6 +151,7 @@ describe.each(Object.keys(MODES))("devices.ip.apply (%s): a 5xx on the write is 
 			};
 		const { unifi } = await open({ put: [OK_PUT(mode)], wrap: failPut });
 		const result = await apply(unifi, { continueOnError: true });
+		expect(result).toMatchObject({ applied: 1, failed: 0, unknown: 1, error: 0 });
 		expect(resultOf(result, 1)).toMatchObject({ status: "unknown", error: { code: "TRANSPORT_REQUEST_FAILED" } });
 		expect(resultOf(result, 2)).toMatchObject({ status: "applied" });
 		await unifi.slothlet.shutdown();
@@ -162,21 +166,21 @@ describe.each(Object.keys(MODES))("devices.ip.apply (%s): a 5xx on the write is 
 	});
 });
 
-describe("devices.ip.apply (client-reservation): a 5xx on the fallback after a 400 is unknown", () => {
+describe("devices.ip.apply (client-reservation): a 5xx on the fallback after a 400 is an error", () => {
 	const withNetwork = [record(1, { network_id: NETWORK_ID }), record(2)];
 	const apply = (unifi, extra = {}) =>
 		unifi.devices.ip.plan(RULES).then((plan) => unifi.devices.ip.apply(plan, { batchSize: 1, ...extra }));
 	const refuse = { ...putFor("client-reservation", 1, 400, true) };
 
-	test.each([500, 501])("a 400, then a %i on the plain form: unknown, both attempts named, two PUTs, and the run halts", async (status) => {
+	test.each(CODES)("a 400, then a %i on the plain form: error, both attempts named, two PUTs, and the run halts", async (status) => {
 		const { unifi, fetch } = await open({
 			records: withNetwork,
 			put: [refuse, putFor("client-reservation", 1, status, false), OK_PUT("client-reservation")]
 		});
 		const result = await apply(unifi);
-		expect(result).toMatchObject({ ok: false, applied: 0, failed: 0, unknown: 1, notAttempted: 1 });
+		expect(result).toMatchObject({ ok: false, applied: 0, failed: 0, unknown: 0, error: 1, notAttempted: 1 });
 		const entry = resultOf(result, 1);
-		expect(entry).toMatchObject({ status: "unknown", error: { code: "FIXED_IP_WRITE_FAILED" } });
+		expect(entry).toMatchObject({ status: "error", error: { code: "FIXED_IP_WRITE_FAILED" } });
 		expect(entry.error.attempts.map((attempt) => attempt.status)).toEqual([400, status]);
 		expect(resultOf(result, 2)).toMatchObject({ status: "not-attempted", reason: "halted" });
 		const puts = putCalls(fetch);
@@ -186,14 +190,14 @@ describe("devices.ip.apply (client-reservation): a 5xx on the fallback after a 4
 		await unifi.slothlet.shutdown();
 	});
 
-	test("a 400, then a 500 on the plain form, with continueOnError: unknown, and the next entry is written", async () => {
+	test("a 400, then a 500 on the plain form, with continueOnError: error, and the next entry is written", async () => {
 		const { unifi } = await open({
 			records: withNetwork,
 			put: [refuse, putFor("client-reservation", 1, 500, false), OK_PUT("client-reservation")]
 		});
 		const result = await apply(unifi, { continueOnError: true });
-		expect(result).toMatchObject({ applied: 1, failed: 0, unknown: 1, notAttempted: 0 });
-		expect(resultOf(result, 1)).toMatchObject({ status: "unknown", error: { code: "FIXED_IP_WRITE_FAILED" } });
+		expect(result).toMatchObject({ applied: 1, failed: 0, unknown: 0, error: 1, notAttempted: 0 });
+		expect(resultOf(result, 1)).toMatchObject({ status: "error", error: { code: "FIXED_IP_WRITE_FAILED" } });
 		await unifi.slothlet.shutdown();
 	});
 
@@ -203,7 +207,7 @@ describe("devices.ip.apply (client-reservation): a 5xx on the fallback after a 4
 			put: [refuse, putFor("client-reservation", 1, 400, false), OK_PUT("client-reservation")]
 		});
 		const result = await apply(unifi, { continueOnError: true });
-		expect(result).toMatchObject({ applied: 1, failed: 1, unknown: 0 });
+		expect(result).toMatchObject({ applied: 1, failed: 1, unknown: 0, error: 0 });
 		expect(resultOf(result, 1)).toMatchObject({ status: "failed", error: { code: "FIXED_IP_WRITE_FAILED" } });
 		await unifi.slothlet.shutdown();
 	});
