@@ -144,7 +144,7 @@ describe("clientsKnown", () => {
 		await unifi.slothlet.shutdown();
 	});
 
-	test("is false when the clients verdict is none, and the plan still applies", async () => {
+	test("is false when the clients verdict is none, and the plan still sets the device's address", async () => {
 		const staOn = { value: false };
 		const fetch = mockFetch([
 			{ path: /\/stat\/device$/, body: envelope([device(11, "R05 switch")]) },
