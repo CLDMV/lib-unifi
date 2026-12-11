@@ -40,8 +40,8 @@ import { runProbe } from "./probe.mjs";
  * `{ dryRun: true, capability, request: { method, url, body } }` without
  * sending anything — the closure builds that plan, so it can never name an
  * origin or a route the route table does not carry. Reads page through the
- * official list envelope (`officialRead`'s walker) or answer the legacy
- * `data` array (`legacyRead`).
+ * official list envelope (`officialPages`) or answer the legacy `data`
+ * array, through the walk (`walkRead`, `walkLegacyRows`).
  *
  * Capability gates: an official-only leaf needs the probed official surface
  * (`capabilities().official === true`); a legacy-only leaf needs the probed
@@ -162,7 +162,7 @@ function gateCapability(leafName) {
  * complete listing (missing page fields, an empty page before totalCount, a
  * totalCount that drifts between pages, repeated ids). Ungated — the probe
  * and the error tests walk routes before any capability report exists; the
- * leaf-facing `officialRead` gates first.
+ * leaf-facing walk gates first.
  *
  * @param {string} leafName an OFFICIAL_PLANS list route, e.g. "clients.list"
  * @param {{ maxPages?: number, idOf?: (item: any) => string|null, row?: string }} [options]
@@ -220,31 +220,6 @@ export async function officialPages(leafName, options = {}) {
 		if (items.length >= total) return items;
 	}
 	throw new TransportError("TRANSPORT_PAGE_DRIFT", `listing ${leafName} did not complete within ${maxPages} pages`);
-}
-
-/**
- * Lists an official collection through its route-table name, gated on the
- * probed official surface. The official-only leaves use `officialOnlyRead` (the walk); no leaf calls this direct read now
- * (`topology.build` moved onto the walk), so it is a candidate for the cleanup stage.
- * @param {string} leafName e.g. "clients.list"
- * @param {{ maxPages?: number, idOf?: (item: any) => string|null }} [options]
- * @returns {Promise<any[]>}
- */
-export async function officialRead(leafName, options = {}) {
-	await officialGate(gateCapability(leafName));
-	return officialPages(leafName, options);
-}
-
-/**
- * Reads one site-scoped official resource through its route-table name,
- * gated on the probed official surface.
- * @param {string} leafName e.g. "firewall.policies.get"
- * @param {{ id?: string|number, portIdx?: string|number }} [vars] the route's id slots
- * @returns {Promise<any>} the resource as the API answers it
- */
-export async function officialGet(leafName, vars = {}) {
-	await officialGate(gateCapability(leafName));
-	return transports().call(leafName, { ...vars, table: "official" });
 }
 
 /**
@@ -309,19 +284,6 @@ export async function officialOnlyWrite(op, vars = {}, options = {}) {
 		},
 		{ dryRun }
 	);
-}
-
-/**
- * Reads a legacy collection through its route-table name and unwraps the
- * envelope.
- * @param {string} leafName a LEGACY_PLANS route, e.g. "radius.users.list"
- * @param {{ id?: string, siteKey?: string, relogin?: boolean }} [vars]
- * @returns {Promise<any[]>} the data rows
- */
-export async function legacyRead(leafName, vars = {}) {
-	await requireLegacy(leafName.split(".").slice(0, -1).join(".") || leafName);
-	const body = await transports().call(leafName, { ...vars, table: "legacy" });
-	return envelopeData(body);
 }
 
 /** The row table by id, for the lane of a cached row. */

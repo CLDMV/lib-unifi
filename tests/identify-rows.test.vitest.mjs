@@ -72,11 +72,10 @@ describe("identifyController's routes are rows of the table", () => {
 });
 
 describe("the unused no-row write helpers are gone", () => {
-	test("crud.mjs no longer exports officialWrite or legacyWrite, and keeps the helpers the leaves use", () => {
-		expect(crud).not.toHaveProperty("officialWrite");
-		expect(crud).not.toHaveProperty("legacyWrite");
-		for (const name of ["legacyRead", "officialRead", "officialOnlyWrite", "walkWrite", "walkRead"])
-			expect(crud, name).toHaveProperty(name);
+	test("crud.mjs no longer exports the no-row read and write helpers, and keeps the helpers the leaves use", () => {
+		for (const name of ["officialWrite", "legacyWrite", "legacyRead", "officialRead", "officialGet"])
+			expect(crud, name).not.toHaveProperty(name);
+		for (const name of ["officialOnlyWrite", "walkWrite", "walkRead", "walkLegacyRows"]) expect(crud, name).toHaveProperty(name);
 	});
 });
 
