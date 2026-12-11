@@ -20,6 +20,7 @@
  * Hand-written routes from the shared fixtures; documentation values only.
  */
 
+import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { createUnifi } from "@cldmv/lib-unifi";
 import { legacyRoutes, officialRoutes, mockFetch, CONTROLLER } from "./helpers/routes.mjs";
@@ -40,8 +41,8 @@ async function outcome({ routes, credentials }) {
 		const report = await unifi.capabilities();
 		const tree = await unifi.topology.build({ enrich: false });
 		return { lane: tree.sources.devices, sources: tree.sources, legacyLogin: report.legacyLogin };
-	} catch {
-		return { lane: "rejected", legacyLogin: (await unifi.capabilities()).legacyLogin };
+	} catch (err) {
+		return { lane: "rejected", code: err?.code, legacyLogin: (await unifi.capabilities()).legacyLogin };
 	} finally {
 		await unifi.slothlet.shutdown();
 	}
@@ -71,6 +72,7 @@ const CASES = [
 		credentials: LEGACY,
 		routes: [...loginRefused, ...legacyRoutes({ login: "none" })],
 		lane: "rejected",
+		code: "CAPABILITY_UNAVAILABLE",
 		legacyLogin: false
 	},
 	{
@@ -102,6 +104,7 @@ const CASES = [
 		credentials: BOTH,
 		routes: [...refusedLegacy("stat/device"), ...legacyRoutes(), ...officialRoutes()],
 		lane: "rejected",
+		code: "API_ERROR",
 		legacyLogin: true
 	},
 	{
@@ -121,11 +124,12 @@ const CASES = [
 ];
 
 describe("topology.build default lane", () => {
-	for (const { name, credentials, routes, lane, sources, legacyLogin } of CASES) {
+	for (const { name, credentials, routes, lane, sources, code, legacyLogin } of CASES) {
 		test(`${name}: ${lane}`, async () => {
 			const result = await outcome({ routes, credentials });
 			expect(result.lane).toBe(lane);
 			if (sources) expect(result.sources).toEqual(sources);
+			if (lane === "rejected") expect(result.code).toBe(code);
 			expect(result.legacyLogin).toBe(legacyLogin);
 		});
 	}
@@ -135,5 +139,45 @@ describe("topology.build default lane", () => {
 		const tree = await unifi.topology.build({ lane: "official", enrich: false });
 		expect(tree.sources.devices).toBe("official");
 		await unifi.slothlet.shutdown();
+	});
+
+	test("lane: legacy reads the legacy rows on a both-lanes instance", async () => {
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch: mockFetch([...officialRoutes(), ...legacyRoutes()]), credentials: BOTH });
+		const tree = await unifi.topology.build({ lane: "legacy", enrich: false });
+		expect(tree.sources.devices).toBe("legacy");
+		await unifi.slothlet.shutdown();
+	});
+
+	test("a forced legacy lane the credentials cannot serve is CAPABILITY_UNAVAILABLE", async () => {
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch: mockFetch(officialRoutes()), credentials: OFFICIAL });
+		await expect(unifi.topology.build({ lane: "legacy", enrich: false })).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE" });
+		await unifi.slothlet.shutdown();
+	});
+
+	test("a forced official lane the credentials cannot serve is CAPABILITY_UNAVAILABLE", async () => {
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch: mockFetch(legacyRoutes()), credentials: LEGACY });
+		await expect(unifi.topology.build({ lane: "official", enrich: false })).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE" });
+		await unifi.slothlet.shutdown();
+	});
+});
+
+describe("the lane decisions read legacyLogin, never the deprecated endpointVersion", () => {
+	const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), "utf8");
+	const codeOnly = (text) => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+
+	test("topology/build.mjs", () => {
+		expect(codeOnly(read("src/api/topology/build.mjs"))).not.toContain("endpointVersion");
+		expect(codeOnly(read("src/api/topology/build.mjs"))).toContain("legacyLogin");
+	});
+
+	test.each([
+		["requireLegacy", /export async function requireLegacy[\s\S]*?\n}\n/],
+		["the ignoreVerdict walk context", /const lanes = ignoreVerdict[\s\S]*?: lanesForOp\(report, op\);/],
+		["legacyUnavailable", /function legacyUnavailable[\s\S]*?\n}\n/]
+	])("crud.mjs %s", (_name, pattern) => {
+		const body = codeOnly(read("src/lib/crud.mjs")).match(pattern)?.[0];
+		expect(body).toBeTruthy();
+		expect(body).not.toContain("endpointVersion");
+		expect(body).toContain("legacyLogin");
 	});
 });

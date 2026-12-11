@@ -126,14 +126,14 @@ export function officialOnly(capability, report) {
 }
 
 /**
- * A legacy surface gate: the probe must have logged in (endpointVersion set).
+ * A legacy surface gate: the probe must have logged in (`legacyLogin`).
  * @param {string} capability
  * @param {object} [report]
  * @returns {Promise<object>} the capability report
  */
 export async function requireLegacy(capability, report) {
 	const report_ = report ?? (await caps());
-	if (report_.endpointVersion === null) {
+	if (report_?.legacyLogin !== true) {
 		throw new CapabilityError(
 			"CAPABILITY_UNAVAILABLE",
 			`the ${capability} surface is legacy-controller-API only and the legacy path is unavailable (no legacy credentials, or the login was refused)`,
@@ -480,9 +480,7 @@ async function walkContext(op, { ignoreVerdict = false } = {}) {
 	const report = await runProbe();
 	// The probe's verdict for this operation's collection decides which lanes it may use at all (see lanes.mjs).
 	// `ignoreVerdict`: the lanes are what the instance has (an official surface that answered, a legacy login), not what the collection's verdict names.
-	const lanes = ignoreVerdict
-		? { official: report?.official === true, legacy: report?.endpointVersion !== null && report?.endpointVersion !== undefined }
-		: lanesForOp(report, op);
+	const lanes = ignoreVerdict ? { official: report?.official === true, legacy: report?.legacyLogin === true } : lanesForOp(report, op);
 	return {
 		report,
 		options: {
@@ -603,7 +601,7 @@ export function walkLegacyRows(op, options = {}) {
  * @returns {CapabilityError}
  */
 function legacyUnavailable(collection, report) {
-	if (report?.endpointVersion === null || report?.endpointVersion === undefined) return legacyOnly(collection, report);
+	if (report?.legacyLogin !== true) return legacyOnly(collection, report);
 	return new CapabilityError(
 		"CAPABILITY_UNAVAILABLE",
 		`the probe found the ${collection} collection unusable on this controller, so it was not read`,

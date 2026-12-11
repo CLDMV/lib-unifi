@@ -12,7 +12,7 @@ const unifi = await createUnifi({
 	credentials: { apiKey, legacy: { username, password } } // plain values — or a getter/promise, resolved once at compose time
 	// tls: { spkiPins: ["sha256/…"] } // the library builds a fetch pinned to these keys — see "Self-signed controllers: SPKI pinning"
 });
-await unifi.capabilities(); // { networks, clients, fixedIp, ip: { device, client }, dns: { records, forward, family }, official, officialError, tls: { spkiPins, pinned }, version, controller, operations, … } (endpointVersion is deprecated, read controller)
+await unifi.capabilities(); // { networks, clients, fixedIp, ip: { device, client }, dns: { records, forward, family }, official, officialError, legacyLogin, tls: { spkiPins, pinned }, version, controller, operations, … } (endpointVersion is deprecated, read controller)
 await unifi.networks.list(); // every network/VLAN: id, name, vlan, cidr (network form, `192.0.2.0/24`), gateway (the host, `192.0.2.1`), dhcp { range, leaseSec, enabled; mode on the official lane only }, dns { servers, domain }, kind
 await unifi.networks.update(id, { dns: ["192.0.2.53"], domain: "lan.example.com" });
 await unifi.clients.list({ active: true }); // mac, ip, hostname, network, networkId, fixed, active, id, plus type and isWired — see "Derived fields (enrichment)"; the official list is also merged with the legacy records when both paths serve
