@@ -55,13 +55,15 @@ import { describeError, readApplyOptions, reservationIndex, validatePlan } from 
  * each step the reservations are read again, and an entry is dropped as `stale` (reason `target-reserved`: another MAC
  * now reserves its target; `current-changed`: its reservation is no longer what the plan saw) instead of being written.
  * A step's entries go out in batches of `options.batchSize` (an integer 1-50, default 5) writes at once, so a batch never holds both ends of
- * a dependency. An entry whose dependency did not apply (failed, unknown, stale or not attempted) is `not-attempted`
- * (reason `dependency-failed`). A batch with a `failed` or `unknown` entry halts the run unless `options.continueOnError` is true: the
+ * a dependency. An entry whose dependency did not apply (failed, error, unknown, stale or not attempted) is `not-attempted`
+ * (reason `dependency-failed`). A batch with a `failed`, `error` or `unknown` entry halts the run unless `options.continueOnError` is true: the
  * entries not yet sent are `not-attempted` (reason `halted`).
- * A transport error (the request failed or timed out, or the answer was unreadable) is `status: "unknown"`: the write may or may not have
- * happened and it is never retried here; re-list the reservations before trying that entry again. A controller rejection (a 4xx) is `failed`. Any 5xx on a write, on the first
- * request or on the fallback after a 400, is `unknown` too: a 5xx does not say whether the controller saved the change, so re-list
- * the reservations (plan again) before retrying that entry. An `unknown` entry halts the run unless `continueOnError` is true, like a `failed` one.
+ * Statuses: `applied`; `stale` (the plan no longer matches the controller); `not-attempted`; and three for a write that was sent and did not apply.
+ * `failed`: the controller refused it with a 4xx, so nothing changed. `error`: the controller answered 5xx (on the first request or on the fallback after
+ * a 400, 500-599 whatever the status, 502, 503 and 504 included), so it errored partway and the write may or may not have landed; the controller's error
+ * (`API_ERROR` and its `status`) stays on the entry, and a caller that needs certainty re-reads the reservations (plans again) before retrying that entry.
+ * `unknown`: a transport-level failure (the request failed or timed out, or the answer was unreadable): the write may or may not have happened and it is never
+ * retried here; re-list the reservations before trying that entry again. A `failed`, `error` or `unknown` entry halts the run unless `continueOnError` is true.
  * Each reservation write runs on the shared walk, pinned to its one row (`clients.fixed.ip.set@legacy:rest-user-id`): the plan was read from
  * `rest/user`, so an apply never tries another route, and a refused write is that entry's `failed`. The device-config write is pinned the same way, to
  * `devices.config.update@legacy:rest-device-id`, the row the plan's `stat/device` read belongs to.
@@ -72,8 +74,8 @@ import { describeError, readApplyOptions, reservationIndex, validatePlan } from 
  * @param {object} plan a plan from `devices.ip.plan`
  * @param {{ dryRun?: boolean, batchSize?: number, continueOnError?: boolean, write?: "client-reservation"|"device-config", via?: "auto"|"official"|"legacy" }} [options]
  * @returns {Promise<object>} the dry-run answer above, or
- *   `{ ok, applied, failed, stale, unknown, notAttempted, batches, results }` where each result (in the plan's order) is
- *   `{ id, mac, name, target, status: "applied"|"failed"|"stale"|"unknown"|"not-attempted", reason?, payloadForm?, rejected?, error? }`
+ *   `{ ok, applied, failed, stale, unknown, error, notAttempted, batches, results }` where each result (in the plan's order) is
+ *   `{ id, mac, name, target, status: "applied"|"failed"|"error"|"stale"|"unknown"|"not-attempted", reason?, payloadForm?, rejected?, error? }`
  *   (`payloadForm` and `rejected` as `clients.fixed.ip.set` returned them, `error` as plain data: name, code, message, status, controllerCode, attempts);
  *   `ok` is true only when every `set` entry applied; `readError` is present when a reservation read failed after writing had begun
  * @throws {ValidationError} VALIDATION_PLAN_INVALID, VALIDATION_PLAN_CONFLICTS or VALIDATION_PLAN_OPTIONS
@@ -86,7 +88,7 @@ export default async function apply(plan, options = {}) {
 	if (sets.length === 0) {
 		return dryRun
 			? { dryRun: true, plan, requests: [] }
-			: { ok: true, applied: 0, failed: 0, stale: 0, unknown: 0, notAttempted: 0, batches: 0, results: [] };
+			: { ok: true, applied: 0, failed: 0, stale: 0, unknown: 0, error: 0, notAttempted: 0, batches: 0, results: [] };
 	}
 	const caps = await self.capabilities();
 	const lane = resolveWritableLane(writeKind === "device-config" ? "device" : "client", caps, via);
@@ -275,14 +277,14 @@ export default async function apply(plan, options = {}) {
 							...(done.rejected ? { rejected: done.rejected } : {})
 						});
 					} catch (error) {
-						// A transport error or a 5xx (on the write, or on the fallback after a 400) leaves the write state unknown; a rejection from the
-						// controller (a 4xx) is a plain failure.
+						// A 5xx (on the write, or on the fallback after a 400) is `error`: the controller errored and the write may have landed. A transport
+						// error leaves the write state unknown; a rejection from the controller (a 4xx) is a plain failure.
 						if (error?.refused === true) refused.add(entry.mac);
 						// A pin mismatch halts the run whatever `continueOnError` says: every later request would meet the same key.
 						// Nothing was sent for the row, so it is a plain failure, not `unknown`.
 						if (findTlsPinError(error)) halted = true;
 						settle(entry, {
-							status: error?.name === "TransportError" || answeredServerError(error) ? "unknown" : "failed",
+							status: answeredServerError(error) ? "error" : error?.name === "TransportError" ? "unknown" : "failed",
 							error: describeError(error),
 							...(error?.reason ? { reason: error.reason } : {})
 						});
@@ -296,7 +298,7 @@ export default async function apply(plan, options = {}) {
 			}
 			if (
 				!continueOnError &&
-				chunk.some((entry) => !refused.has(entry.mac) && ["failed", "unknown"].includes(results.get(entry.mac).status))
+				chunk.some((entry) => !refused.has(entry.mac) && ["failed", "unknown", "error"].includes(results.get(entry.mac).status))
 			)
 				halted = true;
 		}
@@ -310,6 +312,7 @@ export default async function apply(plan, options = {}) {
 		failed: count("failed"),
 		stale: count("stale"),
 		unknown: count("unknown"),
+		error: count("error"),
 		notAttempted: count("not-attempted"),
 		batches,
 		results: list,
@@ -318,7 +321,7 @@ export default async function apply(plan, options = {}) {
 }
 
 /**
- * Whether a write's error is the controller (or a gateway in front of it) answering 5xx: on the error itself, or on its `cause` when the
+ * Whether a write's error is the controller (or a gateway in front of it) answering 5xx with a numeric HTTP status: on the error itself, or on its `cause` when the
  * fixed-IP fallback after a 400 answered 5xx (`FixedIpWriteError`). A 5xx does not say whether the controller saved the change.
  * @param {unknown} error
  * @returns {boolean}
