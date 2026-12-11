@@ -48,7 +48,7 @@ export function firstOf(row, readers) {
 		} catch {
 			continue;
 		}
-		if (value !== null && value !== undefined) return { value, from: reader.from };
+		if (value !== null && value !== undefined) return { value, from: reader.from ?? null };
 	}
 	return { value: null, from: null };
 }

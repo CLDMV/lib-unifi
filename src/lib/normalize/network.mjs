@@ -157,8 +157,9 @@ const LEGACY_CIDR_READERS = [
 		read: (row) => parseIpSubnet(row.ip_subnet)?.cidr ?? null
 	},
 	{
-		// Unverified by a recording: the older-controller pair, as in tests/fixtures/legacy/networkconf.json (its `_source` cites unifi-cli's
-		// network_config); the #1 recording had neither field. Kept so older controllers lose nothing.
+		// Unverified, with no documented source: the shape the library was first written against and the hand-written fixture
+		// tests/fixtures/legacy/networkconf.json carries. unifi-cli reads only `ip_subnet`, and the #1 recording had neither field. Kept so
+		// older controllers lose nothing.
 		from: "ipaddr+ipaddr_subnet",
 		read: (row) => {
 			const prefix = netmaskToPrefix(row.ipaddr_subnet);
