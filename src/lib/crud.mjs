@@ -13,7 +13,7 @@
  *
  */
 
-import { context } from "@cldmv/slothlet/runtime";
+import { context, instanceID } from "@cldmv/slothlet/runtime";
 import { transportsFor } from "#registry";
 import { CapabilityError, TransportError, ValidationError } from "./errors.mjs";
 import { envelopeData } from "./transport/request.mjs";
@@ -76,14 +76,19 @@ async function caps() {
  */
 export function transports() {
 	let handle;
+	let running;
 	try {
 		handle = context.unifi?.handle;
+		// The id slothlet reports for the running call: `<instance id>` plus, inside a `context.run`, a `__run_…` suffix.
+		running = String(instanceID).split("__run_")[0];
 	} catch {
 		// Outside any slothlet context the ambient context is unresolvable —
 		// the same fail-closed answer as a missing registration.
 		handle = undefined;
 	}
-	const registered = handle ? transportsFor(handle) : null;
+	// The handle comes from the context, which a caller can change; the instance id comes from slothlet. The entry answers only the
+	// instance it was bound under, so a swapped-in handle from another instance finds nothing.
+	const registered = handle ? transportsFor(handle, running) : null;
 	if (!registered) {
 		throw new TransportError(
 			"TRANSPORT_NOT_REGISTERED",
@@ -314,11 +319,11 @@ const rowById = new Map(ROWS.map((row) => [row.id, row]));
  * the call fails closed, sending nothing, until the next list call records the lane the ids come from now.
  * @param {string} listOp the list operation the id came from, e.g. "networks.list"
  * @param {string} probed the report's value for the capability: "official", "legacy" or "none"
- * @param {{ legacySession?: boolean }} [options]
+ * @param {{ legacySession?: boolean, site?: string }} [options] `site`: the composed site, when the caller already read it
  * @returns {Promise<"official"|"legacy"|null>}
  */
 export async function laneOf(listOp, probed, options = {}) {
-	const site = composedSettings().site;
+	const site = options.site ?? composedSettings().site;
 	const entry = rowCache.get(site, listOp, epochToken());
 	const cached = entry ? rowById.get(entry.rowId) : null;
 	if (cached) return cached.lane;

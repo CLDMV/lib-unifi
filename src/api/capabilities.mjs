@@ -62,6 +62,9 @@ import { enrichReport } from "../lib/enrich/index.mjs";
  * @returns {Promise<object>} the capability report (see lib/probe.mjs for the rules), with a live `operations` block and the `enrich` block
  */
 export async function capabilities(options = {}) {
+	// The compose-time site and enrich setting, read once before anything awaits: an instance that shuts down while the report is being
+	// built still gets the report it started, as it did when these came from the context.
+	const { site, enrich } = composedSettings();
 	const report = await runProbe(options);
 	// An id-bearing operation is confined to the lane its ids came from; the plan says what the call would do, so it follows the same lane.
 	const session = report.endpointVersion !== null && report.endpointVersion !== undefined;
@@ -73,17 +76,17 @@ export async function capabilities(options = {}) {
 	};
 	const confined = {};
 	for (const [op, [listOp, verdict, legacySession]] of Object.entries(idOps)) {
-		confined[op] = { lane: (await laneOf(listOp, verdict, { legacySession })) ?? "none" };
+		confined[op] = { lane: (await laneOf(listOp, verdict, { legacySession, site })) ?? "none" };
 	}
 	// The forward writes take their lane from the probe verdict alone, so the plan does too.
 	for (const op of ["dns.forward.create", "dns.forward.update"]) {
 		confined[op] = { lane: report.dns?.forward === "official" || report.dns?.forward === "legacy" ? report.dns.forward : "none" };
 	}
 	const operations = await buildOperations(report, {
-		siteKey: composedSettings().site,
+		siteKey: site,
 		epoch: epochToken(),
 		confine: (op) => confined[op] ?? null
 	});
 	// A copy all the way down: what a caller does to the report never reaches the cached probe the routing reads.
-	return structuredClone({ ...report, operations, enrich: enrichReport() });
+	return structuredClone({ ...report, operations, enrich: enrichReport(enrich) });
 }

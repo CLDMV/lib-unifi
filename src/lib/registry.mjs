@@ -99,6 +99,12 @@ import { ConfigError } from "./errors.mjs";
 const bindings = new WeakMap();
 
 /**
+ * The slothlet instance id each key's entry was bound under (recorded by `init`, which runs inside the instance). A leaf reads its entry
+ * with the id the runtime reports for the running call, so a handle taken from another instance, or swapped into the context, finds nothing.
+ */
+const instanceIds = new WeakMap();
+
+/**
  * Binds one composed instance's transport entry to a fresh per-instance key
  * and returns the lifecycle wiring for it.
  *
@@ -200,6 +206,7 @@ export function bindInstance(entry, revoke = null) {
 			}
 			token = tokenArg;
 			bindings.set(key, entry);
+			instanceIds.set(key, data?.instanceID);
 			return;
 		}
 		if (tokenArg !== token) {
@@ -209,6 +216,7 @@ export function bindInstance(entry, revoke = null) {
 		// same key — a re-init of a TERMINALLY shut-down instance is refused
 		// above, no matter which token it carries.
 		bindings.set(key, entry);
+		instanceIds.set(key, data?.instanceID);
 	};
 
 	const shutdown = (data, tokenArg) => {
@@ -221,6 +229,7 @@ export function bindInstance(entry, revoke = null) {
 			throw new TypeError("shutdown refused: the lifecycle token does not match this instance's pinned token");
 		}
 		bindings.delete(key);
+		instanceIds.delete(key);
 		if (data?.restart !== true) {
 			// r6 M-3 ruling (a): a non-restart shutdown is TERMINAL inside the
 			// closure. The entry is closed and the credentials and sessions are
@@ -245,6 +254,7 @@ export function bindInstance(entry, revoke = null) {
 	const release = () => {
 		terminated = true;
 		bindings.delete(key);
+		instanceIds.delete(key);
 		revoke?.();
 	};
 
@@ -253,10 +263,21 @@ export function bindInstance(entry, revoke = null) {
 
 /**
  * The entry bound to a per-instance context handle, or null when none is.
+ *
+ * With `instanceId` (the id slothlet reports for the running call, `__run_` suffix removed) the entry is returned only to the instance
+ * it was bound under: a handle taken from another instance finds nothing. slothlet appends `_reload_<ts>` to the id on every reload and
+ * emits no event carrying the new one, so a reloaded instance's id extends the recorded one.
  * @param {object|Function} key the handle `bindInstance` returned (as carried
  *   in the instance's context — a function, see `bindInstance`)
+ * @param {string} [instanceId] the running instance's id; omitted, no instance check is made
  * @returns {{ call: Function, page: Function }|null}
  */
-export function transportsFor(key) {
-	return key !== null && (typeof key === "object" || typeof key === "function") ? (bindings.get(key) ?? null) : null;
+export function transportsFor(key, instanceId) {
+	if (key === null || (typeof key !== "object" && typeof key !== "function")) return null;
+	const entry = bindings.get(key) ?? null;
+	if (entry === null || instanceId === undefined) return entry;
+	const bound = instanceIds.get(key);
+	const ours =
+		typeof bound === "string" && typeof instanceId === "string" && (instanceId === bound || instanceId.startsWith(`${bound}_reload_`));
+	return ours ? entry : null;
 }

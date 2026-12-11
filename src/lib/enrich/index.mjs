@@ -148,11 +148,12 @@ export async function fillClientMacs(rows) {
 /**
  * The `enrich` block of `capabilities()`: whether enrichment is on for the instance, what each leaf adds, and how the extra reads went.
  * Counts, statuses and error codes only.
+ * @param {boolean} [enrich] the composed setting, when the caller already read it
  * @returns {{ enabled: boolean, leaves: object, sources: object }}
  */
-export function enrichReport() {
+export function enrichReport(enrich = composedSettings().enrich) {
 	return {
-		enabled: composedSettings().enrich !== false,
+		enabled: enrich !== false,
 		leaves: Object.fromEntries(Object.entries(ENRICHED_FIELDS).map(([leaf, fields]) => [leaf, [...fields]])),
 		sources: snapshot()
 	};
