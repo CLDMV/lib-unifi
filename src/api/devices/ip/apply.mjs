@@ -59,9 +59,9 @@ import { describeError, readApplyOptions, reservationIndex, validatePlan } from 
  * (reason `dependency-failed`). A batch with a `failed` or `unknown` entry halts the run unless `options.continueOnError` is true: the
  * entries not yet sent are `not-attempted` (reason `halted`).
  * A transport error (the request failed or timed out, or the answer was unreadable) is `status: "unknown"`: the write may or may not have
- * happened and it is never retried here; re-list the reservations before trying that entry again. A controller rejection is `failed`. A 5xx
- * on a write is reported as `failed` too (that is how `clients.fixed.ip.set` types it), but a gateway that timed out may have passed the write on, so
- * the state is unknown there as well: plan again before retrying that entry.
+ * happened and it is never retried here; re-list the reservations before trying that entry again. A controller rejection (a 4xx) is `failed`. Any 5xx on a write, on the first
+ * request or on the fallback after a 400, is `unknown` too: a 5xx does not say whether the controller saved the change, so re-list
+ * the reservations (plan again) before retrying that entry. An `unknown` entry halts the run unless `continueOnError` is true, like a `failed` one.
  * Each reservation write runs on the shared walk, pinned to its one row (`clients.fixed.ip.set@legacy:rest-user-id`): the plan was read from
  * `rest/user`, so an apply never tries another route, and a refused write is that entry's `failed`. The device-config write is pinned the same way, to
  * `devices.config.update@legacy:rest-device-id`, the row the plan's `stat/device` read belongs to.
@@ -275,13 +275,14 @@ export default async function apply(plan, options = {}) {
 							...(done.rejected ? { rejected: done.rejected } : {})
 						});
 					} catch (error) {
-						// A transport error leaves the write state unknown; a rejection from the controller is a plain failure.
+						// A transport error or a 5xx (on the write, or on the fallback after a 400) leaves the write state unknown; a rejection from the
+						// controller (a 4xx) is a plain failure.
 						if (error?.refused === true) refused.add(entry.mac);
 						// A pin mismatch halts the run whatever `continueOnError` says: every later request would meet the same key.
 						// Nothing was sent for the row, so it is a plain failure, not `unknown`.
 						if (findTlsPinError(error)) halted = true;
 						settle(entry, {
-							status: error?.name === "TransportError" ? "unknown" : "failed",
+							status: error?.name === "TransportError" || answeredServerError(error) ? "unknown" : "failed",
 							error: describeError(error),
 							...(error?.reason ? { reason: error.reason } : {})
 						});
@@ -314,4 +315,14 @@ export default async function apply(plan, options = {}) {
 		results: list,
 		...(readError ? { readError } : {})
 	};
+}
+
+/**
+ * Whether a write's error is the controller (or a gateway in front of it) answering 5xx: on the error itself, or on its `cause` when the
+ * fixed-IP fallback after a 400 answered 5xx (`FixedIpWriteError`). A 5xx does not say whether the controller saved the change.
+ * @param {unknown} error
+ * @returns {boolean}
+ */
+function answeredServerError(error) {
+	return [error, error?.cause].some((e) => Number.isInteger(e?.status) && e.status >= 500 && e.status <= 599);
 }
