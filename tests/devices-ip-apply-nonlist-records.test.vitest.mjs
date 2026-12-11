@@ -106,7 +106,11 @@ describe("devices.ip.apply: rest/user answers a body that is not a list", () => 
 		const plan = await unifi.devices.ip.plan(RULES);
 		users.body = {};
 		const reads = userReads(fetch).length;
-		await expect(unifi.devices.ip.apply(plan)).rejects.toBeInstanceOf(TypeError);
+		await expect(unifi.devices.ip.apply(plan)).rejects.toMatchObject({
+			name: "TransportError",
+			code: "TRANSPORT_BODY_UNPARSEABLE",
+			message: "the records read answered with something that is not a list"
+		});
 		expect(userReads(fetch)).toHaveLength(reads + 1);
 		expect(putCalls(fetch)).toHaveLength(0);
 		await unifi.slothlet.shutdown();
