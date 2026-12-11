@@ -29,6 +29,7 @@
  */
 
 import { linkRaw } from "../enrich/raw.mjs";
+import { firstOf } from "./fields.mjs";
 import { isIpv4 } from "./client.mjs";
 
 /**
@@ -146,6 +147,44 @@ function parseIpSubnet(value) {
 }
 
 /**
+ * The readers for a legacy network's `cidr`, newest shape first (see `firstOf` in fields.mjs).
+ * @type {import("./fields.mjs").FieldReader[]}
+ */
+const LEGACY_CIDR_READERS = [
+	{
+		// Verified: the #1 recording from a UniFi OS console (Network 10.x) shows `ip_subnet` on every LAN, guest and VPN row (CLDMV/lib-unifi#30).
+		from: "ip_subnet",
+		read: (row) => parseIpSubnet(row.ip_subnet)?.cidr ?? null
+	},
+	{
+		// Unverified by a recording: the older-controller pair, as in tests/fixtures/legacy/networkconf.json (its `_source` cites unifi-cli's
+		// network_config); the #1 recording had neither field. Kept so older controllers lose nothing.
+		from: "ipaddr+ipaddr_subnet",
+		read: (row) => {
+			const prefix = netmaskToPrefix(row.ipaddr_subnet);
+			return prefix !== null ? (networkCidr(row.ipaddr, prefix)?.cidr ?? null) : null;
+		}
+	}
+];
+
+/**
+ * The readers for a legacy network's `gateway`, newest shape first (see `firstOf` in fields.mjs).
+ * @type {import("./fields.mjs").FieldReader[]}
+ */
+const LEGACY_GATEWAY_READERS = [
+	{
+		// Verified: the host part of `ip_subnet`, per the #1 recording (CLDMV/lib-unifi#30).
+		from: "ip_subnet",
+		read: (row) => parseIpSubnet(row.ip_subnet)?.gateway ?? null
+	},
+	{
+		// Unverified by a recording: `ipaddr` of the older-controller pair, as in tests/fixtures/legacy/networkconf.json. Passed on as sent.
+		from: "ipaddr",
+		read: (row) => row.ipaddr
+	}
+];
+
+/**
  * Normalizes one legacy `rest/networkconf` row.
  *
  * Address precedence: `ip_subnet` (what current controllers send: CIDR with the
@@ -167,9 +206,8 @@ export function legacyNetworkFromRow(row) {
 	if (!row || typeof row !== "object") return null;
 	if (row.purpose === "wan") return null;
 
-	const subnet = parseIpSubnet(row.ip_subnet);
-	const prefix = netmaskToPrefix(row.ipaddr_subnet);
-	const cidr = subnet ? subnet.cidr : prefix !== null ? (networkCidr(row.ipaddr, prefix)?.cidr ?? null) : null;
+	const { value: cidr } = firstOf(row, LEGACY_CIDR_READERS);
+	const { value: gateway } = firstOf(row, LEGACY_GATEWAY_READERS);
 	const servers = row.dhcpd_dns_enabled
 		? [row.dhcpd_dns_1, row.dhcpd_dns_2, row.dhcpd_dns_3, row.dhcpd_dns_4].filter((ip) => typeof ip === "string" && ip !== "")
 		: [];
@@ -181,7 +219,7 @@ export function legacyNetworkFromRow(row) {
 			name: row.name ?? null,
 			vlan: typeof row.vlan === "number" && row.vlan_enabled !== false ? row.vlan : null,
 			cidr,
-			gateway: subnet ? subnet.gateway : (row.ipaddr ?? null),
+			gateway,
 			dhcp: {
 				range: dhcpEnabled ? [row.dhcpd_start, row.dhcpd_stop] : null,
 				leaseSec: typeof row.dhcpd_leasetime === "number" ? row.dhcpd_leasetime : null
