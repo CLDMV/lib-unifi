@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T06:27:35-08:00 (1796912855)
+ *	@Last modified time: 2026-12-10T19:58:27-08:00 (1796961507)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -27,7 +27,7 @@
  * when it cannot be derived; an enrichment-only key (`type` on a legacy row, `isWired`, `dhcp.enabled`, a device's `online`) is left out.
  */
 
-import { context } from "@cldmv/slothlet/runtime";
+import { composedSettings } from "../crud.mjs";
 import { ValidationError } from "../errors.mjs";
 import { isIpv4, normalizeMac } from "../normalize/client.mjs";
 import { rawOf } from "./raw.mjs";
@@ -63,7 +63,7 @@ export function readEnrichOption(options) {
  * @throws {ValidationError} VALIDATION_ENRICH_INVALID
  */
 export function enrichEnabled(options) {
-	return readEnrichOption(options) ?? context.unifi?.enrich !== false;
+	return readEnrichOption(options) ?? composedSettings().enrich !== false;
 }
 
 /**
@@ -152,7 +152,7 @@ export async function fillClientMacs(rows) {
  */
 export function enrichReport() {
 	return {
-		enabled: context.unifi?.enrich !== false,
+		enabled: composedSettings().enrich !== false,
 		leaves: Object.fromEntries(Object.entries(ENRICHED_FIELDS).map(([leaf, fields]) => [leaf, [...fields]])),
 		sources: snapshot()
 	};

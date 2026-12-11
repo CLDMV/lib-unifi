@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T06:27:35-08:00 (1796912855)
+ *	@Last modified time: 2026-12-10T19:58:27-08:00 (1796961507)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -27,8 +27,7 @@
  * they drop only when a probe reads a different controller. The networks also expire after five minutes and drop on a network write.
  */
 
-import { context } from "@cldmv/slothlet/runtime";
-import { walkRead } from "../crud.mjs";
+import { composedSettings, walkRead } from "../crud.mjs";
 import { epochToken } from "../session.mjs";
 import { normalizeMac } from "../normalize/client.mjs";
 import { officialNetworkFromDetail } from "../normalize/network.mjs";
@@ -65,8 +64,8 @@ let macReport = { lastRead: null, lastError: null };
 /** Bumped by every network write: a read that started before one does not store its answer. */
 let generation = 0;
 
-const laneKey = (lane) => `${context.unifi.site}|${lane}`;
-const macKey = (id) => `${context.unifi.site}|${id}`;
+const laneKey = (lane) => `${composedSettings().site}|${lane}`;
+const macKey = (id) => `${composedSettings().site}|${id}`;
 const stamp = () => new Date().toISOString();
 
 /** The recordable part of an error: its code and HTTP status, nothing else. */

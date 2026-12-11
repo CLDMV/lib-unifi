@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T08:08:47-08:00 (1796918927)
+ *	@Last modified time: 2026-12-10T19:58:26-08:00 (1796961506)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -91,6 +91,17 @@ export function transports() {
 		);
 	}
 	return registered;
+}
+
+/**
+ * The site and the other settings this instance was composed with (`site`, `baseUrl`, `officialBase`, `enrich`). One instance serves
+ * one site: every leaf and transport reads these, never the call context, so mutating `context.unifi` or running a `context.run`
+ * override after compose moves no request. A frozen, non-secret object.
+ * @returns {Readonly<{ site: string, baseUrl: string, officialBase: string, enrich: boolean }>}
+ * @throws {TransportError} when no transports are registered for this instance, and the shutdown refusal after the instance was shut down
+ */
+export function composedSettings() {
+	return transports().composed();
 }
 
 /**
@@ -307,7 +318,7 @@ const rowById = new Map(ROWS.map((row) => [row.id, row]));
  * @returns {Promise<"official"|"legacy"|null>}
  */
 export async function laneOf(listOp, probed, options = {}) {
-	const site = context.unifi.site;
+	const site = composedSettings().site;
 	const entry = rowCache.get(site, listOp, epochToken());
 	const cached = entry ? rowById.get(entry.rowId) : null;
 	if (cached) return cached.lane;
@@ -370,7 +381,7 @@ const OBJECT_ID = /^[0-9a-f]{24}$/i;
  */
 export async function laneForId(listOp, probed, id, options = {}) {
 	const text = String(id).trim();
-	const lane = idLanes.get(context.unifi.site, collectionOf(listOp), text) ?? (await laneOf(listOp, probed, options));
+	const lane = idLanes.get(composedSettings().site, collectionOf(listOp), text) ?? (await laneOf(listOp, probed, options));
 	// The shape guard covers a remembered lane too: an id in the other lane's format is refused whichever way the lane was chosen.
 	if (lane === "legacy" && UUID_ID.test(text)) throw idLaneError("official", "legacy");
 	if (lane === "official" && OBJECT_ID.test(text)) throw idLaneError("legacy", "official");
@@ -450,7 +461,7 @@ async function walkContext(op, { ignoreVerdict = false } = {}) {
 			lanes,
 			// The official lane answered `/info`, so its rows cover whatever version was read: a list read stays official-first.
 			officialUsable: lanes.official,
-			siteKey: context.unifi.site,
+			siteKey: composedSettings().site,
 			// Read at every compare and every cache write: the connection token changes only when the probe sees a different controller,
 			// never for a 401 re-login.
 			epoch: epochToken

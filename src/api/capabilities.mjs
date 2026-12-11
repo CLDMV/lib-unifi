@@ -7,17 +7,16 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T10:59:47-08:00 (1796929187)
+ *	@Last modified time: 2026-12-10T19:58:20-08:00 (1796961500)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
-import { context } from "@cldmv/slothlet/runtime";
 import { runProbe } from "../lib/probe.mjs";
 import { buildOperations } from "../lib/operations.mjs";
 import { epochToken } from "../lib/session.mjs";
-import { laneOf } from "../lib/crud.mjs";
+import { composedSettings, laneOf } from "../lib/crud.mjs";
 import { enrichReport } from "../lib/enrich/index.mjs";
 
 /**
@@ -81,7 +80,7 @@ export async function capabilities(options = {}) {
 		confined[op] = { lane: report.dns?.forward === "official" || report.dns?.forward === "legacy" ? report.dns.forward : "none" };
 	}
 	const operations = await buildOperations(report, {
-		siteKey: context.unifi.site,
+		siteKey: composedSettings().site,
 		epoch: epochToken(),
 		confine: (op) => confined[op] ?? null
 	});

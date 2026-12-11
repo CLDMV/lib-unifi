@@ -144,7 +144,9 @@ const bindings = new WeakMap();
  *   entry — exposes ONLY `call(leafName, args)` (the official and legacy route
  *   tables, `args.table` picking which) and `page(leafName, args)` (the
  *   official paged-collection path); everything else lives behind route names
- *   inside the closures
+ *   inside the closures. It also carries one non-enumerable `composed()`: the
+ *   frozen, non-secret compose-time settings (`site`, `baseUrl`,
+ *   `officialBase`, `enrich`) the leaves read instead of the call context
  * @param {Function} [revoke] the factory's teardown, run ONCE on a terminal
  *   (non-restart) shutdown or a failed verify — it closes the entry and drops
  *   the credentials and the sessions

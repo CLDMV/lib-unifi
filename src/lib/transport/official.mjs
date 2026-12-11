@@ -7,16 +7,15 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T06:10:32-08:00 (1795875032)
+ *	@Last modified time: 2026-12-10T19:58:29-08:00 (1796961509)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
-import { context } from "@cldmv/slothlet/runtime";
 import { ApiError } from "../errors.mjs";
 import { parseOfficialError } from "../auth-client.mjs";
-import { officialPages, transports } from "../crud.mjs";
+import { composedSettings, officialPages, transports } from "../crud.mjs";
 
 export { parseOfficialError };
 
@@ -46,7 +45,7 @@ export { parseOfficialError };
  * @returns {string}
  */
 export function officialUrl(path, query) {
-	const config = context.unifi;
+	const config = composedSettings();
 	const base = `${config.baseUrl}${config.officialBase}`;
 	const qs = query
 		? Object.entries(query)
@@ -88,7 +87,7 @@ export async function officialInfo() {
  * @throws {ApiError} 404-shaped when no site matches
  */
 export async function resolveOfficialSiteId(siteRef) {
-	const config = context.unifi;
+	const config = composedSettings();
 	const ref = siteRef || config.site;
 	const sites = await officialPages("sites.list", { idOf: (s) => s?.id });
 	const match = sites.find((s) => s?.id?.toLowerCase() === ref.toLowerCase() || s?.internalReference === ref);

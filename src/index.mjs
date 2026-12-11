@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T21:24:18-08:00 (1796880258)
+ *	@Last modified time: 2026-12-10T19:58:25-08:00 (1796961505)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -233,7 +233,15 @@ export async function createUnifi(config = {}) {
 			officialBase: settings.officialBase,
 			tls: Object.freeze({ spkiPins: settings.tls.spkiPins, pinned: settings.tls.pinned })
 		});
-		const entry = Object.freeze({
+		// What every leaf and transport reads for the site and the other settings: the same compose-time values the context carries, held
+		// where a call-context mutation or a `context.run` override cannot reach them. One instance serves one site. Non-secret, frozen.
+		const composedSettings = Object.freeze({
+			site: settings.site,
+			baseUrl: settings.baseUrl,
+			officialBase: settings.officialBase,
+			enrich: settings.enrich
+		});
+		const routes = {
 			call: async (leafName, args = {}) => {
 				if (closed) throw shutdownRefusal();
 				// Not a request: the probe's compose-time inputs. A fresh copy each time.
@@ -250,7 +258,18 @@ export async function createUnifi(config = {}) {
 				if (closed) throw shutdownRefusal();
 				return officialTransport.page(leafName, args);
 			}
+		};
+		// `composed()` is the synchronous read of the snapshot, for the leaves that cannot await. Not enumerable, so the entry's own keys
+		// stay `call` and `page`. Refused after the shutdown, like every dispatch.
+		Object.defineProperty(routes, "composed", {
+			value: Object.freeze(() => {
+				if (closed) throw shutdownRefusal();
+				return composedSettings;
+			}),
+			enumerable: false
 		});
+		const entry = Object.freeze(routes);
+
 		// bindInstance creates the per-instance key and the lifecycle wiring: the
 		// config-level `init` handler registers the entry under the key at the cold
 		// start (and at a restart's init), `shutdown` releases it — both pinned to
