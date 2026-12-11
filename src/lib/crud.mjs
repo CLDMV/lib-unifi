@@ -45,7 +45,7 @@ import { runProbe } from "./probe.mjs";
  *
  * Capability gates: an official-only leaf needs the probed official surface
  * (`capabilities().official === true`); a legacy-only leaf needs the probed
- * legacy session (`capabilities().endpointVersion !== null`). Dual-path leaves
+ * legacy session (`capabilities().legacyLogin === true`). Dual-path leaves
  * resolve per capability in the leaf itself.
  */
 
