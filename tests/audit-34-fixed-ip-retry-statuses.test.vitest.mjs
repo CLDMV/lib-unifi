@@ -204,13 +204,13 @@ describe("devices.ip.apply carries the same rule (#34)", () => {
 		return { unifi, fetch };
 	}
 
-	test("a 500 on the first write: one PUT, the entry fails with the controller's own error and no fallback", async () => {
+	test("a 500 on the first write: one PUT, the entry errors with the controller's own error and no fallback", async () => {
 		const { unifi, fetch } = await openDevices([
 			putRoute({ withNetworkId: true, status: 500, body: errorBody("api.err.Doc") }),
 			putRoute({ withNetworkId: false })
 		]);
 		const result = await unifi.devices.ip.apply(await unifi.devices.ip.plan(RULES));
-		expect(result.results[0]).toMatchObject({ status: "failed", error: { code: "API_ERROR", status: 500 } });
+		expect(result.results[0]).toMatchObject({ status: "error", error: { code: "API_ERROR", status: 500 } });
 		expect(result.results[0]).not.toHaveProperty("rejected");
 		expect(putCalls(fetch)).toHaveLength(1);
 		await unifi.slothlet.shutdown();
