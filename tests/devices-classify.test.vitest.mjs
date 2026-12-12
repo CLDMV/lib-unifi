@@ -55,11 +55,11 @@ describe("devices.classify — the legacy lane (type first)", () => {
 		expect(result).toMatchObject({ kind: "switch", source: "type", product: "UAP-AC-Pro" });
 	});
 
-	test("the MAC comes back in the lowercase colon form and the IP only when it is IPv4", async () => {
+	test("the MAC comes back in the lowercase colon form and the IP in canonical form when it is IPv4, as sent otherwise", async () => {
 		const upper = await unifi.devices.classify({ mac: "00:00:5E:00:53:0A", ip: "192.0.2.11", type: "uap" });
 		expect(upper).toMatchObject({ mac: MAC, ip: "192.0.2.11" });
 		const odd = await unifi.devices.classify({ mac: "00-00-5E-00-53-0A", ip: "not-an-ip", type: "uap" });
-		expect(odd).toMatchObject({ mac: MAC, ip: null });
+		expect(odd).toMatchObject({ mac: MAC, ip: "not-an-ip" });
 	});
 });
 

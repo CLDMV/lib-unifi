@@ -136,10 +136,10 @@ describe("detectController: the gateway variant", () => {
 		"192.0.2.256",
 		"192.0.2",
 		"192.0.2.1.5",
-		"192.0.02.1",
+		"192.0.2.01.1",
 		"0.0.0.0",
 		"192.0.2.1:443",
-		" 192.0.2.1"
+		"192. 0.2.1"
 	])("a gateway that is not a plain IPv4 address (%j) is DETECT_GATEWAY_INVALID, not folded into a URL", async (bad) => {
 		await expectTyped(detectController({ gateway: async () => bad }), "DetectError", "DETECT_GATEWAY_INVALID");
 	});

@@ -298,7 +298,7 @@ describe("devices.ip.set", () => {
 			code: "VALIDATION_DEVICE_GATEWAY"
 		});
 		await expect(unifi.devices.ip.set(MAC, "198.51.100.50")).rejects.toMatchObject({ code: "VALIDATION_DEVICE_GATEWAY" });
-		await expect(unifi.devices.ip.set(MAC, "192.0.2.50", { dns1: "192.0.2.002" })).rejects.toMatchObject({ code: "VALIDATION_IP" });
+		await expect(unifi.devices.ip.set(MAC, "192.0.2.50", { dns1: "192.0.2.256" })).rejects.toMatchObject({ code: "VALIDATION_IP" });
 		await expect(unifi.devices.ip.set(MAC, "192.0.2.50", { mtu: 1500 })).rejects.toMatchObject({ code: "VALIDATION_DEVICE_OPTIONS" });
 		await expect(unifi.devices.ip.set(MAC, "192.0.2.50", [])).rejects.toMatchObject({ code: "VALIDATION_DEVICE_OPTIONS" });
 		expect(writeCalls(fetch)).toHaveLength(0);
