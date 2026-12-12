@@ -88,6 +88,25 @@ const plantedRow = () => ({
 	is_wired: false,
 	blocked: false
 });
+/** The proxied status document (the form identify.mjs uses on a UniFi OS console) and the sites read the detect.sites row names. */
+const STATUS_PATH = "/proxy/network/status";
+const SITES_PATH = "/proxy/network/api/stat/sites";
+const plantedStatus = () => ({
+	meta: { rc: "ok", up: true, server_version: "9.3.43", uuid: P.uuid, hostname: P.host, name: P.person },
+	data: []
+});
+const plantedSite = () => ({
+	_id: P.hex24,
+	name: "default",
+	desc: P.person,
+	anonymous_id: P.uuid,
+	uuid: P.uuid,
+	hostname: P.host,
+	version: "9.3.43",
+	server_version: "9.3.43",
+	role: "admin",
+	num_sta: 3
+});
 const PLANTED_VALUES = Object.values(P).filter((value) => value !== P.hex24 && value !== P.uuid);
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -110,6 +129,8 @@ function mockFetch({ refuse = {}, apiKey = false } = {}) {
 		}
 		for (const [needle, status] of Object.entries(refuse))
 			if (path.includes(needle)) return new Response('{"detail":"refused"}', { status });
+		if (path === STATUS_PATH) return json(plantedStatus());
+		if (path === SITES_PATH) return json({ meta: { rc: "ok" }, data: [plantedSite()] });
 		const hit = NEW_READS.find((read) => read.path === path);
 		if (hit) return json(path.includes("/v2/") ? [plantedRow()] : { meta: { rc: "ok" }, data: [plantedRow()] });
 		if (apiKey && path === "/proxy/network/integration/v1/sites") return json({ data: [] });
@@ -258,5 +279,63 @@ describe("the scrubber on the new endpoints (#49)", () => {
 		expect(Array.isArray(bare)).toBe(true);
 		expect(wrapped.data).toHaveLength(1);
 		expect(wrapped.totalCount).toBe(1);
+	});
+});
+
+describe("the status document and the sites read, for the version question (#54)", () => {
+	test("/status is read once, as a GET through the proxied form, on the legacy lane, with no query", async () => {
+		const { requests, calls } = await run();
+		const status = requests.filter((r) => r.pattern === "status");
+		expect(status).toHaveLength(1);
+		expect(status[0]).toMatchObject({ method: "GET", lane: "legacy" });
+		expect(new URL(status[0].url).pathname).toBe(STATUS_PATH);
+		expect(new URL(status[0].url).search).toBe("");
+		const call = calls.find((c) => new URL(c.url).pathname === STATUS_PATH);
+		expect(call.method).toBe("GET");
+		expect(call.init.body).toBeUndefined();
+		expect(calls.filter((c) => c.method !== "GET")).toHaveLength(1);
+	});
+
+	test("/status is written as legacy-status.json: scrubbed, and the version fields survive", async () => {
+		const { outDir } = await run();
+		const written = readJson(outDir, "legacy-status.json");
+		const text = JSON.stringify(written);
+		for (const value of [P.host, P.person, P.uuid]) expect(text.includes(value), `kept ${value}`).toBe(false);
+		expect(written.meta.server_version).toBe("9.3.43");
+		expect(written.meta.up).toBe(true);
+		expect(written.meta).toHaveProperty("uuid");
+		const index = readJson(outDir, "index.json");
+		expect(index.reads.find((r) => r.name === "legacy-status")).toMatchObject({ method: "GET", lane: "legacy", status: "recorded" });
+	});
+
+	test.each([404, 400, 401, 500])("a %i on /status is recorded as failed and the run goes on", async (status) => {
+		const { outDir } = await run({ refuse: { [STATUS_PATH]: status } });
+		const index = readJson(outDir, "index.json");
+		expect(index.reads.find((r) => r.name === "legacy-status")).toMatchObject({ status: "failed", reason: `http ${status}` });
+		expect(index.reads.find((r) => r.name === "legacy-clients-alluser")).toMatchObject({ status: "recorded" });
+		expect(index.reads.find((r) => r.name === "official")).toMatchObject({ status: "skipped" });
+	});
+
+	test("the sites read (detect.sites: api/stat/sites) keeps version and server_version and scrubs the rest", async () => {
+		const { requests, outDir } = await run();
+		expect(requests.filter((r) => r.pattern === "api/stat/sites")).toHaveLength(1);
+		const written = readJson(outDir, "legacy-sites.json");
+		const row = written.data[0];
+		expect(row.version).toBe("9.3.43");
+		expect(row.server_version).toBe("9.3.43");
+		const text = JSON.stringify(written);
+		for (const value of [P.host, P.person, P.uuid, P.hex24]) expect(text.includes(value), `kept ${value}`).toBe(false);
+		expect(row).toHaveProperty("anonymous_id");
+		expect(row).toHaveProperty("uuid");
+		expect(row).toHaveProperty("hostname");
+	});
+
+	test("status and sites rows: names, descriptions, hostname, uuid and anonymous_id never survive the scrubber", () => {
+		const status = scrub(plantedStatus(), createScrubber(), "legacy-status");
+		const site = scrub({ data: [plantedSite()] }, createScrubber(), "legacy-sites");
+		for (const out of [status, site]) {
+			const text = JSON.stringify(out);
+			for (const value of [P.host, P.person, P.uuid, P.hex24]) expect(text.includes(value), `kept ${value}`).toBe(false);
+		}
 	});
 });
