@@ -243,6 +243,9 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 		await legacy("legacy-v2-clients-active", "v2/api/site/{site}/clients/active");
 		await legacy("legacy-v2-clients-history", "v2/api/site/{site}/clients/history");
 		await legacy("legacy-clients-alluser", "api/s/{site}/stat/alluser");
+		// The status document through the console's proxy (the form identify.mjs uses on UniFi OS), for the version question (#54).
+		// `stat/sites` is the `legacy-sites` read above: its allow-list now keeps the version fields.
+		await legacy("legacy-status", "status");
 
 		// --- official reads (X-API-KEY) ---
 		if (!credentials.apiKey) {

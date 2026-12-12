@@ -647,6 +647,12 @@ ALLOWED_KEYS["legacy-v2-devices"] = [
 	"version"
 ];
 
+// The version question (lib-unifi#54): the proxied /status document (`meta.up`, `meta.server_version`, `meta.uuid`) and the
+// version fields a stat/sites row may carry. Names, descriptions, host names, uuids and anonymous ids are scrubbed by the
+// passes and name rules below.
+ALLOWED_KEYS["legacy-status"] = ["anonymous_id", "hostname", "name", "server_version", "up", "uuid", "version"];
+ALLOWED_KEYS["legacy-sites"] = [...ALLOWED_KEYS["legacy-sites"], "anonymous_id", "hostname", "server_version", "uuid", "version"];
+
 /** The allow-list per endpoint, with the envelope keys merged in, as Sets. */
 const ALLOWED = new Map(Object.entries(ALLOWED_KEYS).map(([endpoint, keys]) => [endpoint, new Set([...BASE_KEYS, ...keys])]));
 
