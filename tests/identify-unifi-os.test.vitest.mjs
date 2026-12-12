@@ -89,6 +89,7 @@ describe("identifyController: the UniFi OS start page at the root", () => {
 		const result = await identifyController({ baseUrl: BASE, fetch });
 		expect(result.kind).toBe("unifi-os");
 		expect(paths(calls)).toEqual(["/", "/proxy/network/api", "/proxy/protect/api", "/api/system"]);
+		expect(signal(result, "root-unifi-os")).toBeUndefined();
 		expect(signal(result, "system-info")).toMatchObject({ path: "/api/system", status: 200, matched: true, verified: true });
 		expect(result.unverified).toEqual([]);
 	});
