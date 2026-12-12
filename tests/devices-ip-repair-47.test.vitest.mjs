@@ -252,7 +252,7 @@ describe("devices.ip.apply repairs the plan's addresses", () => {
 		["a number", 3232235777],
 		["an empty string", ""],
 		["a network address, padded", " 198.51.100.0"],
-		["a broadcast address, with zeros", "198.51.100.0255"],
+		["a broadcast address, with zeros", "198.051.100.255"],
 		["a loopback target, padded", " 127.0.0.1"],
 		["a multicast target, with zeros", "224.000.0.5"]
 	])("still refuses a target that is %s", async (_label, target) => {

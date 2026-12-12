@@ -57,7 +57,9 @@ export function requireAddress(value, what) {
 	if (number === null) {
 		throw new ValidationError(
 			"VALIDATION_IP",
-			`devices.ip.set needs ${what} as a canonical IPv4 address (dotted quad, no leading zeros, no spaces), got ${JSON.stringify(value)}`
+			what === "the address"
+				? `devices.ip.set needs the address as an IPv4 address (dotted quad), got ${JSON.stringify(value)}`
+				: `devices.ip.set needs ${what} as a canonical IPv4 address (dotted quad, no leading zeros, no spaces), got ${JSON.stringify(value)}`
 		);
 	}
 	return number;

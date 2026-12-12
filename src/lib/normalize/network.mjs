@@ -112,7 +112,7 @@ export function networkByAddress(networks, ip) {
 
 /**
  * A host address in canonical dotted form (trimmed, no leading zeros) when it is an IPv4 address, so a padded host is placed the way
- * `ip_subnet`'s is; anything else comes back as it was. Only the `cidr` is built from it: the `gateway` stays as the controller sent it.
+ * `ip_subnet`'s is; anything else comes back as it was. The `cidr` and the `gateway` are both built from it.
  * @param {unknown} value
  * @returns {unknown}
  */
@@ -189,9 +189,9 @@ const LEGACY_GATEWAY_READERS = [
 		read: (row) => parseIpSubnet(row.ip_subnet)?.gateway ?? null
 	},
 	{
-		// Unverified by a recording: `ipaddr` of the older-controller pair, as in tests/fixtures/legacy/networkconf.json. Passed on as sent.
+		// Unverified by a recording: `ipaddr` of the older-controller pair, as in tests/fixtures/legacy/networkconf.json. Canonical when it is IPv4, else as sent.
 		from: "ipaddr",
-		read: (row) => row.ipaddr
+		read: (row) => repairedHost(row.ipaddr)
 	}
 ];
 
@@ -203,7 +203,7 @@ const LEGACY_GATEWAY_READERS = [
  * `192.0.2.0/24`) is read first. A row without it, or with a malformed one (no
  * prefix, prefix over 32, not an IPv4 address), falls back to `ipaddr` +
  * `ipaddr_subnet` (the netmask pair older controllers send; `gateway` is
- * `ipaddr` as sent, and `cidr` the network address plus the mask's prefix), and a row
+ * `ipaddr`, trimmed and canonical when it is IPv4 (anything else as sent), and `cidr` the network address plus the mask's prefix), and a row
  * with neither (WAN rows) has `cidr` and `gateway` null. `cidr` is always the
  * network form (host bits masked), never the host address with a prefix; the
  * host stays in `gateway`. Octets are read as decimal, so a leading zero does
@@ -248,7 +248,7 @@ export function legacyNetworkFromRow(row) {
 /**
  * Normalizes one official Integration API network detail. `cidr` is the network
  * address plus `prefixLength` (host bits masked, `192.0.2.0/24`), and `gateway` is
- * `hostIpAddress` as sent. A `hostIpAddress` that is not IPv4 or a `prefixLength`
+ * `hostIpAddress`, trimmed and canonical when it is IPv4 (anything else as sent). A `hostIpAddress` that is not IPv4 or a `prefixLength`
  * outside 0-32 gives a null `cidr`. Octets are read as decimal, so a leading zero
  * does not make one octal.
  * @param {object} detail the network detail as `GET /sites/{id}/networks/{networkId}` answers
@@ -268,7 +268,7 @@ export function officialNetworkFromDetail(detail) {
 		name: detail.name ?? null,
 		vlan: Number.isFinite(detail.vlanId) ? detail.vlanId : null,
 		cidr,
-		gateway: v4?.hostIpAddress ?? null,
+		gateway: repairedHost(v4?.hostIpAddress) ?? null,
 		dhcp: {
 			range: null,
 			mode: typeof dhcp?.mode === "string" ? dhcp.mode : null,

@@ -28,16 +28,16 @@ const pair = (ipaddr, ipaddr_subnet = "255.255.255.0") =>
 
 describe("the legacy ipaddr + ipaddr_subnet pair", () => {
 	test.each([
-		["leading whitespace", " 192.0.2.3", "192.0.2.0/24"],
-		["trailing whitespace", "192.0.2.3 ", "192.0.2.0/24"],
-		["leading zeros", "192.000.002.003", "192.0.2.0/24"],
-		["both", " 198.051.100.129 ", "198.51.100.0/24"]
-	])("%s is repaired before it is placed, and the gateway stays as sent", (_label, ipaddr, cidr) => {
-		expect(pair(ipaddr)).toMatchObject({ cidr, gateway: ipaddr });
+		["leading whitespace", " 192.0.2.3", "192.0.2.3", "192.0.2.0/24"],
+		["trailing whitespace", "192.0.2.3 ", "192.0.2.3", "192.0.2.0/24"],
+		["leading zeros (cidr pinned: it already worked; the gateway is new)", "192.000.002.003", "192.0.2.3", "192.0.2.0/24"],
+		["both", " 198.051.100.129 ", "198.51.100.129", "198.51.100.0/24"]
+	])("%s is repaired before it is placed, cidr and gateway", (_label, ipaddr, gateway, cidr) => {
+		expect(pair(ipaddr)).toMatchObject({ cidr, gateway });
 	});
 
 	test("a padded host on a /25 is masked after the repair", () => {
-		expect(pair(" 198.51.100.129", "255.255.255.128")).toMatchObject({ cidr: "198.51.100.128/25", gateway: " 198.51.100.129" });
+		expect(pair(" 198.51.100.129", "255.255.255.128")).toMatchObject({ cidr: "198.51.100.128/25", gateway: "198.51.100.129" });
 	});
 
 	test.each([
@@ -45,31 +45,34 @@ describe("the legacy ipaddr + ipaddr_subnet pair", () => {
 		["a hostname", " doc-host "],
 		["an empty string", ""],
 		["whitespace only", "   "]
-	])("still gives a null cidr for %s", (_label, ipaddr) => {
-		expect(pair(ipaddr).cidr).toBeNull();
+	])("still gives a null cidr for %s, and the gateway is passed on as sent", (_label, ipaddr) => {
+		expect(pair(ipaddr)).toMatchObject({ cidr: null, gateway: ipaddr });
 	});
 });
 
 describe("the official hostIpAddress", () => {
 	test.each([
-		["leading whitespace", " 192.0.2.3", "192.0.2.0/24"],
-		["trailing whitespace", "192.0.2.3 ", "192.0.2.0/24"],
-		["leading zeros", "192.000.002.003", "192.0.2.0/24"],
-		["both", " 198.051.100.129 ", "198.51.100.0/24"]
-	])("%s is repaired before it is placed, and the gateway stays as sent", (_label, host, cidr) => {
-		expect(official(host)).toMatchObject({ cidr, gateway: host });
+		["leading whitespace", " 192.0.2.3", "192.0.2.3", "192.0.2.0/24"],
+		["trailing whitespace", "192.0.2.3 ", "192.0.2.3", "192.0.2.0/24"],
+		["leading zeros (cidr pinned: it already worked; the gateway is new)", "192.000.002.003", "192.0.2.3", "192.0.2.0/24"],
+		["both", " 198.051.100.129 ", "198.51.100.129", "198.51.100.0/24"]
+	])("%s is repaired before it is placed, cidr and gateway", (_label, host, gateway, cidr) => {
+		expect(official(host)).toMatchObject({ cidr, gateway });
 	});
 
 	test("a padded host with a /28 prefix is masked after the repair", () => {
-		expect(official("203.0.113.5 ", 28)).toMatchObject({ cidr: "203.0.113.0/28", gateway: "203.0.113.5 " });
+		expect(official("203.0.113.5 ", 28)).toMatchObject({ cidr: "203.0.113.0/28", gateway: "203.0.113.5" });
 	});
 
 	test.each([
 		["an octet over 255", " 192.0.2.256"],
 		["a hostname", " doc-host "],
-		["an empty string", ""],
-		["a prefix outside 0-32", " 192.0.2.3"]
-	])("still gives a null cidr for %s", (label, host) => {
-		expect(official(host, label === "a prefix outside 0-32" ? 33 : 24).cidr).toBeNull();
+		["an empty string", ""]
+	])("still gives a null cidr for %s, and the gateway is passed on as sent", (_label, host) => {
+		expect(official(host)).toMatchObject({ cidr: null, gateway: host });
+	});
+
+	test("a prefix outside 0-32 gives a null cidr and a repaired gateway", () => {
+		expect(official(" 192.0.2.3", 33)).toMatchObject({ cidr: null, gateway: "192.0.2.3" });
 	});
 });
