@@ -194,9 +194,17 @@ describe("Network version", () => {
 		expect(c.conflicts).toEqual([]);
 	});
 
-	test("stat/sites and the Protect bootstrap never supply a version", () => {
+	test("the Protect bootstrap never supplies a version, stat/sites does (#54)", () => {
+		const bootstrap = buildController({
+			loginType: "unifi-os",
+			sysinfo: null,
+			hostKind: null,
+			official: null,
+			bootstrap: { version: "9.9.9" }
+		});
+		expect(bootstrap.network.version).toBe(null);
 		const c = buildController({ loginType: "unifi-os", sysinfo: null, hostKind: null, official: null, sites: { version: "9.9.9" } });
-		expect(c.network.version).toBe(null);
+		expect(c.network).toEqual({ version: "9.9.9", from: "sites.version", raw: "9.9.9" });
 	});
 });
 
