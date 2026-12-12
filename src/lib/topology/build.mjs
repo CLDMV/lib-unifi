@@ -146,7 +146,8 @@ function ownPortByName(row, ifname) {
  * `switch_mac` and `gateway_mac` are not in the community clients' typings; they come after the documented fields, as UNVERIFIED fallbacks.
  * When the link has no `type` of its own and reports no valid `uplink_remote_port` (a port on the parent means a cable) it is wireless when
  * the uplink carries `ptp_ap_mac` or `ptmp_ap_mac` (UNVERIFIED, from unifi-cli; no recording yet). A device-level `uplink_mac` alone
- * stays `unknown`: it names a parent, not a medium. The device's own port is `port_idx`, else the `port_idx` of the one `port_table`
+ * stays `unknown`: it names a parent, not a medium. A recorded UniFi OS console states `uplink.type` on every device that has an uplink,
+ * wired and wireless, and sends `uplink.uplink_mac` with both, so a parent's MAC says nothing about the medium. The device's own port is `port_idx`, else the `port_idx` of the one `port_table`
  * entry whose `ifname` is the uplink's `ifname`.
  * @param {object} row
  * @returns {{ ref: { mac?: string, id?: string }, port: number|null, localPort: number|null, type: string, source: string }|null}
