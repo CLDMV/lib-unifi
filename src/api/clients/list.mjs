@@ -30,6 +30,14 @@ import { enrichClients, enrichEnabled } from "../../lib/enrich/index.mjs";
  *
  * `active: true` (the default) reads the connected clients: `stat/sta` on the legacy path, the Integration API's clients page on the
  * official path. `active: false` additionally answers the offline clients from the legacy `rest/user` client records.
+ * When `stat/sta` refuses the read (a 404, a 405, a 400 or an error envelope: any refusal, not a 401, 403, 5xx or network failure) the legacy read falls
+ * back to `v2/api/site/{site}/clients/active`, a bare array whose rows have `id` and
+ * `user_id` and no `_id`: they come back in the `stat/sta` shape, with `id` the row's `user_id` when that is a record id (24 hex
+ * characters) and null otherwise. That list can hold fewer clients than `stat/sta`. The probe's `clients` verdict asks the rows in the same order, so a
+ * controller with no `stat/sta` is `clients: "legacy"` when the v2 row answers. A write that needs the full list
+ * (`clients.fixed.ip.set`, `devices.ip.apply`) and finds `stat/sta` refused fails with `CAPABILITY_UNAVAILABLE`. `stat/sta` is always asked first (the fallback is never remembered as the place to start), and the readers that
+ * decide about writes from client rows (`clients.fixed.ip.set`, `devices.ip.apply`, `devices.ip.plan`) and `topology.build` never use the
+ * fallback.
  *
  * Enrichment (on unless `enrich: false` here or on createUnifi) then derives, without replacing any value the row has:
  * - `mac` on the official lane, from each client's detail (the overview carries none): at most 4 detail reads at a time, cached per

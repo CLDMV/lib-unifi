@@ -76,6 +76,39 @@ export function legacyClientFromStaRow(row) {
 	);
 }
 
+/** A legacy controller's own record id (a Mongo ObjectId). */
+const RECORD_ID = /^[0-9a-f]{24}$/i;
+
+/**
+ * Normalizes one row of the legacy v2 active-clients list (`v2/api/site/{site}/clients/active`) onto the shape `legacyClientFromStaRow` gives.
+ *
+ * The v2 row has `id` and `user_id` and no `_id`. A `stat/sta` row's `_id` is the id of the client's `rest/user` record, and the legacy id
+ * routes are sent it, so `id` here is the v2 row's `user_id`, and only when that has the shape of a record id (24 hex characters); a missing or
+ * differently shaped `user_id` leaves `id` null. The row's own `id` is never used for it: it names the connection, not the record.
+ *
+ * That list holds the clients the console shows as active, so it can list fewer clients than `stat/sta`.
+ * @param {object} row
+ * @returns {object|null}
+ */
+export function legacyClientFromActiveRow(row) {
+	if (!row || typeof row !== "object") return null;
+	const mac = normalizeMac(row.mac);
+	if (!mac) return null;
+	return linkRaw(
+		{
+			mac,
+			ip: repairedIpv4(row.ip ?? null),
+			hostname: row.hostname ?? row.name ?? null,
+			network: row.network_name ?? row.network ?? row.last_connection_network_name ?? null,
+			networkId: row.network_id ?? null,
+			fixed: row.use_fixedip === true && row.fixed_ip ? repairedIpv4(row.fixed_ip) : false,
+			active: true,
+			id: typeof row.user_id === "string" && RECORD_ID.test(row.user_id) ? row.user_id : null
+		},
+		row
+	);
+}
+
 /**
  * Normalizes one legacy `rest/user` client config record.
  * @param {object} row

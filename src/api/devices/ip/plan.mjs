@@ -75,7 +75,7 @@ export default async function plan(rules, options = {}) {
 		// current configuration as unknown.
 		const deviceRows = await readDevices();
 		// Cameras and recorders are clients, not adopted gear: the controller lists them in stat/sta.
-		const clients = legacy ? await readOrEmpty("clients.list") : { rows: [], known: true };
+		const clients = legacy ? await readOrEmpty("clients.list", false, true) : { rows: [], known: true };
 		clientsKnown = clients.known;
 		const clientRows = clients.rows ?? [];
 		rows = mergeRows(deviceRows, clientRows);
@@ -100,14 +100,18 @@ async function readDevices() {
 /**
  * Reads a legacy list. When the controller has no such collection (a 404), or the walk refuses the read because the probe found the
  * collection unusable (a `"none"` clients verdict), the rows are `[]` (null with `unknown`) and `known` is false; any other failure
- * surfaces as it came. A body that is not an array counts as no rows.
+ * surfaces as it came. A body that is not an array counts as no rows. With `anyRefusal` (the client list), every refusal the walk's
+ * classifier knows (a 400, a 404, a 405, an error envelope that is not an auth or site code) counts like a 404: the plan goes on from the
+ * devices alone. A 401, 403, 5xx, network, TLS or shutdown error still surfaces.
  */
-async function readOrEmpty(leaf, unknown = false) {
+async function readOrEmpty(leaf, unknown = false, anyRefusal = false) {
 	try {
 		const { data } = await walkLegacyRows(leaf);
 		return { rows: Array.isArray(data) ? data : unknown ? null : [], known: Array.isArray(data) };
 	} catch (err) {
-		if (err?.status !== 404 && err?.code !== "CAPABILITY_UNAVAILABLE") throw err;
+		const refused =
+			anyRefusal && Array.isArray(err?.attempts) && err.attempts.length > 0 && err.attempts.every((a) => a.outcome === "refused");
+		if (err?.status !== 404 && err?.code !== "CAPABILITY_UNAVAILABLE" && !refused) throw err;
 		return { rows: unknown ? null : [], known: false };
 	}
 }

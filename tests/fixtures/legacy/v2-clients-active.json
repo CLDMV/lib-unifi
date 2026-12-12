@@ -1,0 +1,31 @@
+{
+	"_source": "GET v2/api/site/{site}/clients/active: a bare array of connected-client rows with id and user_id but no _id. Hand-written from the recorded field shapes, with documentation MACs (RFC 7042) and addresses (RFC 5737). The rows are under `rows` here so the file can carry its provenance; the route answers the bare array.",
+	"rows": [
+		{
+			"id": "c1a2b3c4d5e6f7a8b9c0d101",
+			"user_id": "a1a2b3c4d5e6f7a8b9c0d101",
+			"mac": "00:00:5e:00:53:41",
+			"ip": "192.0.2.41",
+			"hostname": "doc-laptop",
+			"name": "doc-laptop-name",
+			"network_name": "Default",
+			"network_id": "d1a2b3c4d5e6f7a8b9c0d101",
+			"use_fixedip": false,
+			"is_wired": true,
+			"status": "online"
+		},
+		{
+			"id": "c1a2b3c4d5e6f7a8b9c0d102",
+			"user_id": "a1a2b3c4d5e6f7a8b9c0d102",
+			"mac": "00:00:5e:00:53:42",
+			"ip": "192.0.2.42",
+			"hostname": "doc-phone",
+			"network_name": "Guest",
+			"network_id": "d1a2b3c4d5e6f7a8b9c0d102",
+			"use_fixedip": true,
+			"fixed_ip": "192.0.2.42",
+			"is_wired": false,
+			"status": "online"
+		}
+	]
+}

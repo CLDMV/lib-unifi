@@ -289,7 +289,9 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 		await legacy("legacy-admins-rest", "api/s/{site}/rest/admin");
 		await legacy("legacy-admins-stat", "api/stat/admin");
 		await legacy("legacy-bootstrap", "api/bootstrap");
-		// The reads of the rows that are not ready yet (lib-unifi#49): GET only, no query string, each under its own name. A refusal
+		// The reads of the v2 and stat rows beyond the main reads (lib-unifi#49): the singular `device` and `clients/active` rows are ready
+		// (they are the fallbacks behind stat/device and stat/sta), the plural `devices`, `clients/history` and `stat/alluser` are not. GET only,
+		// no query string, each under its own name. A refusal
 		// is one more failed read, like any other. The v2 client PATCH (the fixed-IP write) is never sent: it is captured from the UI.
 		await legacy("legacy-v2-devices", "v2/api/site/{site}/devices");
 		// The same table's other row is the singular `device` (the plural answered 404 on a real console); asked for under its own name.

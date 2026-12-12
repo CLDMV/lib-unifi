@@ -15,7 +15,7 @@
 
 import { self } from "@cldmv/slothlet/runtime";
 import { ValidationError } from "../../../../lib/errors.mjs";
-import { walkLegacyRows } from "../../../../lib/crud.mjs";
+import { walkClientRowsForWrite, walkLegacyRows } from "../../../../lib/crud.mjs";
 import { fixedIpUnavailable, resolveWriteTarget, writeFixedIp } from "../../../../lib/fixed-ip.mjs";
 import { readVia, resolveWritableLane } from "../../../../lib/ip-lane.mjs";
 import { isIpv4 } from "../../../../lib/ipv4.mjs";
@@ -69,6 +69,7 @@ import { normalizeMac } from "../../../../lib/normalize/client.mjs";
  * @throws {CapabilityError} when the legacy path is unavailable, or when the probe found the clients collection unusable (a `"none"` verdict: the
  *   `stat/sta` read is refused; `capabilities({ refresh: true })` probes again)
  * @throws {ValidationError} on a bad MAC or IP
+ * @throws {CapabilityError} (also) when the controller refused the `stat/sta` read the write needs (the full client list): the refusal is its `cause`
  * @throws {ApiError} 404-shaped when no client with that MAC is known; the controller's rejection
  *   when the record has no `network_id` (one attempt only), or when the first write was answered
  *   with anything but a clear refusal of the body (never retried)
@@ -99,7 +100,7 @@ export default async function set(mac, ip, options = {}) {
 	} catch (err) {
 		if (err?.status !== 404) throw err;
 	}
-	const staRows = (await walkLegacyRows("clients.list")).data;
+	const staRows = (await walkClientRowsForWrite()).data;
 	const { clientId, networkId } = resolveWriteTarget(records, staRows, normalizedMac);
 	// dryRun is snapshotted once (review S-2, same getter-flip class).
 	const written = await writeFixedIp({ clientId, networkId, mac: normalizedMac, ip, dryRun: options?.dryRun === true });

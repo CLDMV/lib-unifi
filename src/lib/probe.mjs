@@ -92,23 +92,24 @@ async function legacyProbe(leafName, siteKey) {
 }
 
 /**
- * The legacy static-DNS check: tries each ready legacy `dns.records.list` row in the order the walk would (`select.mjs`, for the
- * controller block built so far), sends it by row id, and stops at the first row that answers. A refusal (the classifier's word, the one
- * the walk uses) moves to the next row; a terminal error (401, 403, 5xx, a network or TLS failure) stops the check with no family, as a
- * lone row's failure always did. An over-limit body means the route answered. This reads outside the walk (no cache, no walk log, no
- * report entry), so the probe stays off it (#29 Q4); it sends at most one extra GET per refused row, at probe time only.
+ * A legacy family check: tries each ready legacy row of an operation in the order the walk would (`select.mjs`, for the controller block built
+ * so far), sends it by row id, and stops at the first row that answers. A refusal (the classifier's word, the one the walk uses) moves to the
+ * next row; a terminal error (401, 403, 5xx, a network or TLS failure) stops the check with no family, as a lone row's failure always did. An
+ * over-limit body means the route answered. This reads outside the walk (no cache, no walk log, no report entry), so the probe stays off it
+ * (#29 Q4); it sends at most one extra GET per refused row, at probe time only. Used for the static-DNS collection and the connected clients.
+ * @param {string} op the route-table leaf name, e.g. "dns.records.list"
  * @param {string} siteKey
  * @param {import("./select.mjs").Controller} controller the `controller` block from what the probe has read so far
- * @returns {Promise<string|null>} the family of the row that answered (`static-dns:v2`, `static-dns:rest`), or null when none did
+ * @returns {Promise<string|null>} the family of the row that answered (`static-dns:v2`, `clients:stat`), or null when none did
  */
-async function legacyStaticDns(siteKey, controller) {
-	const rows = ROWS.filter((row) => row.op === "dns.records.list");
+async function legacyFamily(op, siteKey, controller) {
+	const rows = ROWS.filter((row) => row.op === op);
 	const { walk } = orderRows(rows, controller, { lanes: { official: false, legacy: true }, confine: { lane: "legacy" } });
 	for (const row of walk) {
 		let body;
 		let error = null;
 		try {
-			body = await transports().call("dns.records.list", { table: "legacy", siteKey, relogin: false, row: row.id });
+			body = await transports().call(op, { table: "legacy", siteKey, relogin: false, row: row.id });
 		} catch (err) {
 			// A pin mismatch fails the probe: it is not "this capability is absent".
 			const pinFailure = findTlsPinError(err);
@@ -259,7 +260,7 @@ async function probeLegacy(siteKey, official = null) {
 	// The Network version the Forward Domain check reads: the block's, else the sysinfo/sites `version` as before. A Protect version never counts.
 	const networkVersion = controller.network.version ?? (versionIsProtect ? null : version);
 	// The static-DNS collection is tried family by family in the walk's order for the controller read so far.
-	const staticDnsFamily = await legacyStaticDns(siteKey, controller);
+	const staticDnsFamily = await legacyFamily("dns.records.list", siteKey, controller);
 	const staticDnsReachable = staticDnsFamily !== null;
 	return {
 		endpointVersion,
@@ -269,7 +270,8 @@ async function probeLegacy(siteKey, official = null) {
 		controllerInputs: { loginType, sysinfo: sysinfo?.data ?? null, sites: sitesRow, status: statusMeta, hostKind: detectedType },
 		legacy: {
 			networks: await legacyProbe("networks.list", siteKey),
-			clients: await legacyProbe("clients.list", siteKey),
+			// `stat/sta` first, the v2 active-clients row only after `stat/sta` was refused: a controller without `stat/sta` still has clients.
+			clients: (await legacyFamily("clients.list", siteKey, controller)) !== null,
 			// The fixed-IP write (PUT rest/user/{id}) exists whenever the legacy
 			// session works; it cannot be probed read-only.
 			fixedIp: true,

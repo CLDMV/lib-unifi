@@ -19,7 +19,7 @@ import { resolveWritableLane } from "../../../lib/ip-lane.mjs";
 import { writeDeviceConfig } from "../../../lib/device-config.mjs";
 import { canonicalIpv4, isIpv4, repairedIpv4 } from "../../../lib/ipv4.mjs";
 import { normalizeMac } from "../../../lib/normalize/client.mjs";
-import { walkLegacyRows } from "../../../lib/crud.mjs";
+import { walkClientRowsForWrite, walkLegacyRows } from "../../../lib/crud.mjs";
 import { hasLegacySession } from "../../../lib/legacy-session.mjs";
 import { fixedIpUnavailable, resolveWriteTarget, writeFixedIp } from "../../../lib/fixed-ip.mjs";
 import { describeError, readApplyOptions, reservationIndex, validatePlan } from "../../../lib/devices/ip-plan.mjs";
@@ -82,7 +82,8 @@ import { describeError, readApplyOptions, reservationIndex, validatePlan } from 
  *   `ok` is true only when every `set` entry applied; `readError` is present when a reservation read failed after writing had begun
  * @throws {ValidationError} VALIDATION_PLAN_INVALID, VALIDATION_PLAN_CONFLICTS or VALIDATION_PLAN_OPTIONS
  * @throws {CapabilityError} CAPABILITY_UNAVAILABLE when the legacy path is unavailable, or when the probe found the clients collection unusable (a `"none"`
- *   verdict: the `stat/sta` read is refused; `capabilities({ refresh: true })` probes again)
+ *   verdict: the `stat/sta` read is refused; `capabilities({ refresh: true })` probes again), or when the controller refuses the `stat/sta` read the write
+ *   needs (the full client list); the refusal is its `cause`
  */
 export default async function apply(plan, options = {}) {
 	const { dryRun, batchSize, continueOnError, via, write: writeKind } = readApplyOptions(options);
@@ -109,7 +110,7 @@ export default async function apply(plan, options = {}) {
 	if (writeKind === "client-reservation" && caps.fixedIp !== "legacy") throw fixedIpUnavailable();
 	// A client reservation resolves each MAC in the client rows; a device-config write resolves it in the adopted device rows.
 	// (and, for the staleness checks of a device-config write, the live addresses of both lists).
-	const staRows = (await walkLegacyRows("clients.list")).data;
+	const staRows = (await walkClientRowsForWrite()).data;
 	const deviceRows =
 		writeKind === "device-config"
 			? new Map((await walkLegacyRows("devices.list")).data.map((row) => [normalizeMac(row?.mac ?? ""), row]).filter(([mac]) => mac))

@@ -300,20 +300,6 @@ const LEGACY_ROWS = [
 	}),
 	// clients
 	legacy({
-		id: "clients.list@legacy:v2-clients-active",
-		op: "clients.list",
-		family: "clients:v2",
-		method: "GET",
-		path: "v2/api/site/{site}/clients/active",
-		surface: "unifi-os",
-		network: null,
-		confidence: "cli",
-		sources: [`${PROBE_SCRIPT}:216-223 (probe script)`],
-		verified: false,
-		ready: false,
-		blockedBy: "needs a capture and a normaliser"
-	}),
-	legacy({
 		id: "clients.list@legacy:stat-sta",
 		op: "clients.list",
 		family: "clients:stat",
@@ -324,6 +310,23 @@ const LEGACY_ROWS = [
 		verified: true,
 		evidence: [answered()],
 		compat: [LEGACY("legacy", "client_list")]
+	}),
+	// A fallback behind stat/sta, written after it for the same reason as the v2 device row. It can list fewer clients than stat/sta (the
+	// active clients the console's own page shows), and its rows have `id` and `user_id` where stat/sta has `_id`.
+	legacy({
+		id: "clients.list@legacy:v2-clients-active",
+		op: "clients.list",
+		family: "clients:v2",
+		method: "GET",
+		path: "v2/api/site/{site}/clients/active",
+		surface: "unifi-os",
+		network: null,
+		listAt: "$",
+		fallback: true,
+		confidence: "cli",
+		sources: [`${PROBE_SCRIPT}:216-223 (probe script)`, `${REC} (the recorded shape)`],
+		verified: true,
+		evidence: [answered()]
 	}),
 	legacy({
 		id: "clients.records@legacy:v2-clients-history",

@@ -567,16 +567,16 @@ export async function walkRead(op, options = {}) {
 }
 
 /**
- * The legacy family these reads stay in. A device list that a write is planned from, or that the topology is built from, is read from
- * `stat/device`: the fallback row (`v2-device`) is flattened and lacks fields those readers work from (`config_network`, `port_table`), so
- * it is never read here, whatever the row cache holds.
+ * The legacy family these reads stay in. A device or client list that a write is planned from, or that the topology is built from, is read
+ * from `stat/device` or `stat/sta`: the fallback rows (`v2-device`, `v2-clients-active`) are flattened and lack fields those readers work
+ * from (`config_network` and `port_table` on a device, the `_id` on a client), so they are never read here, whatever the row cache holds.
  */
-const STAT_FAMILY = Object.freeze(Object.assign(Object.create(null), { "devices.list": "devices:stat" }));
+const STAT_FAMILY = Object.freeze(Object.assign(Object.create(null), { "devices.list": "devices:stat", "clients.list": "clients:stat" }));
 
 /**
  * Reads a legacy collection's raw rows through the walk, confined to the legacy lane: the fixed-IP and device-IP leaves work on the
- * controller's own fields (`user_id`, `config_network`), so the row's normaliser is skipped. `devices.list` is also confined to its `stat`
- * family (see `STAT_FAMILY`). With no legacy session, or a closed lane (a `"none"` clients verdict), it refuses with
+ * controller's own fields (`user_id`, `config_network`), so the row's normaliser is skipped. `devices.list` and `clients.list` are also
+ * confined to their `stat` family (see `STAT_FAMILY`). With no legacy session, or a closed lane (a `"none"` clients verdict), it refuses with
  * the legacy-only error the leaves have always given for the collection.
  * @param {string} op the route-table leaf name, e.g. "clients.records"
  * @param {{ pin?: string|null, ignoreVerdict?: boolean }} [options] `pin` walks that row only; `ignoreVerdict` is `walkRead`'s (topology only)
@@ -592,6 +592,30 @@ export function walkLegacyRows(op, options = {}) {
 		ignoreVerdict: options.ignoreVerdict === true,
 		unavailable: (report) => legacyUnavailable(collectionOf(op), report)
 	});
+}
+
+/**
+ * The client rows a write decides from (`stat/sta`, raw, kept to its own family). A write needs the full client list, so when the controller
+ * refuses that read (a 400, a 404, a 405 or an error envelope that is not an auth or site code) the call fails with
+ * `CAPABILITY_UNAVAILABLE`, saying so, and the refusal itself is the `cause`. Any other failure surfaces as it came.
+ * @returns {Promise<Awaited<ReturnType<typeof walkRead>>>}
+ */
+export async function walkClientRowsForWrite() {
+	try {
+		return await walkLegacyRows("clients.list");
+	} catch (error) {
+		const refused = Array.isArray(error?.attempts) && error.attempts.length > 0 && error.attempts.every((a) => a.outcome === "refused");
+		if (!refused || error?.code === "CAPABILITY_UNAVAILABLE") throw error;
+		throw new CapabilityError(
+			"CAPABILITY_UNAVAILABLE",
+			"this write needs the full client list (stat/sta) to find the client, and the controller refused that read",
+			{
+				capability: "clients",
+				hint: "if the controller changed since the probe ran, call capabilities({ refresh: true }) to probe again",
+				cause: error
+			}
+		);
+	}
 }
 
 /**
