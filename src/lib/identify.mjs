@@ -165,6 +165,34 @@ async function readBounded(response, deadline) {
 		}
 		return text;
 	}
+	// A Node stream body (node-fetch v2, for one) has no getReader(): it is read under the same limit and the same deadline, and destroyed
+	// past the limit.
+	if (body && typeof body[Symbol.asyncIterator] === "function") {
+		const iterator = body[Symbol.asyncIterator]();
+		const decoder = new TextDecoder();
+		let text = "";
+		let size = 0;
+		try {
+			while (size < MAX_BODY_BYTES) {
+				const { done, value } = await Promise.race([iterator.next(), deadline]);
+				if (done) break;
+				const piece = typeof value === "string" ? Buffer.from(value) : value;
+				const room = MAX_BODY_BYTES - size;
+				const chunk = piece.byteLength > room ? piece.subarray(0, room) : piece;
+				size += chunk.byteLength;
+				text += decoder.decode(chunk, { stream: true });
+			}
+			text += decoder.decode();
+		} finally {
+			// Destroyed whether the read finished, hit the limit or failed; a finished stream is already closed.
+			try {
+				body.destroy?.();
+			} catch {
+				// Nothing left to release.
+			}
+		}
+		return text;
+	}
 	// A response with no body (a redirect, a 204) has nothing to read.
 	if (body === null) return "";
 	return typeof response.text === "function"
