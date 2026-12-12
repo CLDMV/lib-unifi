@@ -216,10 +216,53 @@ const MAX_DETECT_BODY_BYTES = 65536;
  */
 function dropBody(res) {
 	try {
-		res.body?.cancel?.()?.catch?.(() => {});
+		const body = res.body;
+		if (typeof body?.cancel === "function") body.cancel()?.catch?.(() => {});
+		// A Node stream body (node-fetch v2, for one) is released by destroying it.
+		else if (typeof body?.destroy === "function") body.destroy();
 	} catch {
 		// Nothing left to release.
 	}
+}
+
+/**
+ * Reads an async-iterable body (a Node `Readable`) as text under the same cap as the web-stream reader: past `limit` the stream is
+ * destroyed and the read fails, or with `truncate` returns what was read.
+ * @param {AsyncIterable<Uint8Array|string>} body
+ * @param {number} limit bytes
+ * @param {boolean} truncate
+ * @param {() => Error} tooLarge
+ * @returns {Promise<string>}
+ */
+async function readIterableText(body, limit, truncate, tooLarge) {
+	const decoder = new TextDecoder();
+	let text = "";
+	let size = 0;
+	const release = () => {
+		try {
+			body.destroy?.();
+		} catch {
+			// Nothing left to release.
+		}
+	};
+	try {
+		for await (const piece of body) {
+			const value = typeof piece === "string" ? Buffer.from(piece) : piece;
+			const room = limit - size;
+			if (value.byteLength > room) {
+				text += decoder.decode(value.subarray(0, room));
+				release();
+				if (truncate) return text;
+				throw tooLarge();
+			}
+			size += value.byteLength;
+			text += decoder.decode(value, { stream: true });
+		}
+	} catch (err) {
+		release();
+		throw err;
+	}
+	return text + decoder.decode();
 }
 
 /**
@@ -241,6 +284,9 @@ async function readBodyText(res, limit, { truncate = false } = {}) {
 		throw tooLarge();
 	}
 	const body = res.body;
+	if (body && typeof body.getReader !== "function" && typeof body[Symbol.asyncIterator] === "function") {
+		return readIterableText(body, limit, truncate, tooLarge);
+	}
 	if (!body || typeof body.getReader !== "function") {
 		const text = typeof res.text === "function" ? String((await res.text()) ?? "") : "";
 		if (Buffer.byteLength(text) > limit) {
