@@ -39,10 +39,14 @@ import { enrichDevices, enrichEnabled } from "../../lib/enrich/index.mjs";
  * `topology.build` reads the same order, from the time of the call and with `enrich: false` too (a camera listed in `stat/sta` gets its `online` from
  * `last_seen`); it ignores a `last_seen` more than 10 minutes ahead of the clock, and `devices.list` does not.
  *
- * @param {{ enrich?: boolean }} [options]
- * @returns {Promise<object[]>}
- * @throws {ValidationError} VALIDATION_ENRICH_INVALID when `enrich` is not a boolean
- * @throws {CapabilityError} when neither path can serve the read
+ * When `stat/device` refuses the read (a 404, a 405, a 400 or an error envelope: any refusal, not a 401, 403, 5xx or network failure), the read falls
+ * back to `v2/api/site/{site}/device`, which a UniFi OS console answers (the walk tries it on a standalone controller too, after the refusal) as an
+ * object of per-product arrays (`network_devices`, `protect_devices`, `access_devices`, `connect_devices`, `talk_devices`, and others). Only the
+ * `network_devices` rows are returned, as they came: the other groups are left out because `devices.list` is the Network gear, and a
+ * caller plans writes from these rows, so a camera must not appear as a device. The fallback rows carry less than `stat/device` rows (no
+ * `port_table`, no `config_network`), so `stat/device` is always asked first (the fallback is never remembered as the place to start), and
+ * `devices.ip.*` and `topology.build` never read the fallback. An empty `network_devices` array is an empty list; a body with no such array is
+ * not a list, and the call is `CAPABILITY_UNAVAILABLE`.
  */
 export default async function list(options = {}) {
 	const enrich = enrichEnabled(options);

@@ -29,6 +29,7 @@
 import { officialSiteFromRow, legacySiteFromRow } from "../normalize/site.mjs";
 import { officialNetworkUpdateBody, legacyNetworkUpdateBody, legacyNetworkFromRow } from "../normalize/network.mjs";
 import { officialClientFromRow, legacyClientFromStaRow } from "../normalize/client.mjs";
+import { legacyDeviceFromV2Row } from "../normalize/device.mjs";
 import { ValidationError } from "../errors.mjs";
 import { fixedIpBody } from "../normalize/fixed-ip.mjs";
 import { radiusArrayBody, radiusObjectBodies, radiusObjectBody } from "../normalize/radius.mjs";
@@ -63,6 +64,8 @@ const HANDLERS = Object.freeze(
 		"networks.list@legacy:rest-networkconf": { normalise: each(legacyNetworkFromRow) },
 		"clients.list@official:clients": { normalise: each(officialClientFromRow) },
 		"clients.list@legacy:stat-sta": { normalise: each(legacyClientFromStaRow) },
+		// The v2 device inventory is an object of per-product arrays; the walk hands over the `network_devices` rows, kept as they came.
+		"devices.list@legacy:v2-device": { normalise: each(legacyDeviceFromV2Row) },
 		"networks.update@official:networks-id": {
 			build: async ({ vars, input, read }) => officialNetworkUpdateBody(await read("networks.get", { id: vars.id }), input)
 		},

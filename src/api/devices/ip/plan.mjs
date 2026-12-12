@@ -14,7 +14,7 @@
  */
 
 import { self } from "@cldmv/slothlet/runtime";
-import { walkLegacyRows } from "../../../lib/crud.mjs";
+import { noSurface, walkLegacyRows, walkRead } from "../../../lib/crud.mjs";
 import { normalizeRules } from "../../../lib/devices/rules.mjs";
 import { buildPlan, mergeRows, readPlanOptions } from "../../../lib/devices/ip-plan.mjs";
 
@@ -71,7 +71,9 @@ export default async function plan(rules, options = {}) {
 	let clientsKnown = true;
 	if (rows === null) {
 		// A plan is built from the rows as the controller sent them: no enrichment (CLDMV/lib-unifi#31).
-		const deviceRows = await self.devices.list({ enrich: false });
+		// The device read is `devices.list`'s, kept off the v2 fallback: its rows have no `config_network`, so a plan from them would read the
+		// current configuration as unknown.
+		const deviceRows = await readDevices();
 		// Cameras and recorders are clients, not adopted gear: the controller lists them in stat/sta.
 		const clients = legacy ? await readOrEmpty("clients.list") : { rows: [], known: true };
 		clientsKnown = clients.known;
@@ -83,6 +85,16 @@ export default async function plan(rules, options = {}) {
 	// Without a rest/user collection (older controller builds) nothing can be said about reservations.
 	const records = legacy ? (await readOrEmpty("clients.records", true)).rows : null;
 	return buildPlan({ rows, occupantRows, records, clientsKnown, compiled, options: read });
+}
+
+/** `devices.list` without enrichment, with its legacy rows kept to `stat/device` (the official rows are unaffected). */
+async function readDevices() {
+	const { data } = await walkRead("devices.list", {
+		confine: { family: "devices:stat" },
+		unavailable: () =>
+			noSurface("devices", "no devices surface: neither the official Integration API nor the legacy controller API answered the probe")
+	});
+	return data;
 }
 
 /**

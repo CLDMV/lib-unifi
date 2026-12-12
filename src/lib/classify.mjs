@@ -17,8 +17,8 @@
  * @fileoverview The refusal classifier: the one place that decides what an answer to one row's request means, for both lanes.
  *
  * - `answered`: a usable answer.
- * - `empty`: a 2xx empty list, or a body with no readable list (nothing, an envelope with no `data` array, or any other non-list object such as `{}`), from a row whose empty answer is inconclusive (`row.empty === "inconclusive"`, set on the `admins.list` rows
- *   only: a complete admin list contains at least the caller). The walk moves on.
+ * - `empty`: nothing was read. On a row with a `listAt`, a body with no array where the row says it is (an empty array is an answer). On a row whose empty answer is inconclusive, a 2xx empty list, or a body with no readable list (nothing, an envelope with no `data` array, or any other non-list object such as `{}`); `row.empty === "inconclusive"` is set on the `admins.list` rows
+ *   only, because a complete admin list contains at least the caller. The walk moves on.
  * - `refused`: this route is not served here (404, 405, 400, or a legacy 2xx error envelope with an `api.err.*` code that is not an auth or
  *   site code). The walk moves to the next row. A create (`row.kind === "create"`) is refused only by a 404 or 405: its 400 or error envelope
  *   is terminal (`not-applied`), so a body the controller judged is never sent to another collection.
@@ -75,6 +75,18 @@ function unreadable(body) {
 	if (body === null || body === undefined) return true;
 	if (typeof body !== "object" || Array.isArray(body)) return false;
 	return ("meta" in body || "data" in body) && !Array.isArray(body.data);
+}
+
+/**
+ * The array a row's answer holds where the row says it is (`row.listAt`): the body itself for `"$"`, else the array under that key of an
+ * object body. Null when it is not an array there.
+ * @param {any} body
+ * @param {string} listAt
+ * @returns {any[]|null}
+ */
+export function listAtOf(body, listAt) {
+	const found = listAt === "$" ? body : body !== null && typeof body === "object" && !Array.isArray(body) ? body[listAt] : undefined;
+	return Array.isArray(found) ? found : null;
 }
 
 /** The array an answer carries, when it carries one: a bare array, or an object with a `data` array. */
@@ -166,7 +178,7 @@ function classifyError(error, row) {
 /**
  * Classifies one answer or one error for a row.
  * @param {{ error: unknown } | { body: unknown }} input what the row's request produced
- * @param {{ row: { id: string, lane: string, path?: string|null, empty?: string } }} context
+ * @param {{ row: { id: string, lane: string, path?: string|null, empty?: string, listAt?: string } }} context
  * @returns {Classification}
  */
 export function classify(input, { row }) {
@@ -174,6 +186,9 @@ export function classify(input, { row }) {
 	const body = input?.body;
 	const envelope = envelopeError(body, row);
 	if (envelope) return classifyError(envelope, row);
+	// A row that says where its list is (`listAt`) answers nothing when there is no array there, so the walk moves on; an empty array is an
+	// empty list and an answer.
+	if (row.listAt && listAtOf(body, row.listAt) === null) return result("empty", null, 200, null, null);
 	// On a row whose empty answer is inconclusive, a 2xx body that is not a list (nothing, an envelope with no `data` array, a bare object
 	// such as `{}` or `{ error: ... }`) is nothing read either, so it counts as empty.
 	if (row.empty === "inconclusive" && (unreadable(body) || listOf(body) === null || listOf(body).length === 0))

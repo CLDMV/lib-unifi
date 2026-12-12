@@ -1,0 +1,45 @@
+{
+	"_source": "GET v2/api/site/{site}/device: an object of per-product arrays, no envelope. Hand-written from the recorded field shapes, with documentation MACs (RFC 7042) and addresses (RFC 5737); the other groups are left out of what devices.list answers.",
+	"network_devices": [
+		{
+			"_id": "b1a2b3c4d5e6f7a8b9c0d101",
+			"mac": "00:00:5e:00:53:01",
+			"ip": "192.0.2.11",
+			"name": "doc-switch",
+			"model": "US8",
+			"type": "usw",
+			"adopted": true,
+			"state": 1,
+			"last_seen": 1790000000,
+			"displayable_version": "1.0.0",
+			"uplink": { "uplink_mac": "00:00:5e:00:53:03", "uplink_remote_port": 2, "port_idx": 1, "type": "wire" },
+			"last_uplink": { "uplink_mac": "00:00:5e:00:53:03", "uplink_remote_port": 2, "port_idx": 1, "type": "wire" }
+		},
+		{
+			"_id": "b1a2b3c4d5e6f7a8b9c0d102",
+			"mac": "00:00:5e:00:53:02",
+			"ip": "192.0.2.12",
+			"name": "doc-ap",
+			"model": "U7PG2",
+			"type": "uap",
+			"adopted": true,
+			"state": 0,
+			"last_seen": 1700000000,
+			"displayable_version": "1.0.0"
+		}
+	],
+	"protect_devices": [
+		{
+			"_id": "b1a2b3c4d5e6f7a8b9c0d1a0",
+			"mac": "00:00:5e:00:53:30",
+			"ip": "192.0.2.30",
+			"name": "doc-camera",
+			"model": "UVC G3",
+			"state": 1,
+			"last_seen": 1790000000
+		}
+	],
+	"access_devices": [],
+	"connect_devices": [],
+	"talk_devices": []
+}

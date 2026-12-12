@@ -36,7 +36,7 @@
  * When no row answers: two or more rows tried gives `CAPABILITY_UNAVAILABLE` carrying every attempt; exactly one row tried rethrows
  * that row's own error (with the attempts).
  *
- * The per-instance row cache holds only the row that answered, keyed to the connection token (a 401 re-login keeps it; a probe that reads a different surface or version drops it); it is never written by a dry run or a terminal
+ * The per-instance row cache holds only the row that answered (never a fallback row, `row.fallback`), keyed to the connection token (a 401 re-login keeps it; a probe that reads a different surface or version drops it); it is never written by a dry run or a terminal
  * error, and a refusal from the cached row evicts it.
  *
  * @typedef {{ row: string, lane: string, method: string|null, path: string|null, form: string|null, outcome: string, status: number|null,
@@ -370,7 +370,8 @@ async function runWalk(op, options = {}) {
 				// absent, so the row that took it is not remembered for the next write. (A 404 or 405 says the route is not there.)
 				const pastSoftRefusal =
 					!isRead(row) && attempts.some((a) => a.row !== row.id && a.outcome === "refused" && a.status !== 404 && a.status !== 405);
-				if (!pastSoftRefusal) cache.set(siteKey, cacheOp, entry);
+				// A fallback row is never remembered as the place to start: it answers only because the main row refused, and the next call asks the main row first.
+				if (!pastSoftRefusal && !row.fallback) cache.set(siteKey, cacheOp, entry);
 				const result = { row: { id: row.id, reason }, form, skipped, order };
 				if (!(row.batch && batchSize)) return { data: body, ...result, attempts };
 				// The first request answered: the row is pinned for the rest of the batch. A later failure never switches collection.

@@ -43,6 +43,11 @@
  * @property {string[]} forms payload variant names in try order
  * @property {boolean} batch the builder may return more than one body
  * @property {"conclusive"|"inconclusive"} empty what an empty 2xx list means
+ * @property {string} [listAt] present only on a row that says where its list is in the answer: `"$"` for the body itself (a bare array), else
+ *   the key of an object body that holds it (`network_devices`). A body with no array there is no list read (the classifier counts it as
+ *   empty and the walk moves on), while an empty array is an empty list
+ * @property {boolean} [fallback] present (true) only on a row that is a fallback behind another row of the operation: the walk asks it only after the
+ *   rows before it refused, and never remembers it as the row to start with, so the next call asks the main row first again
  * @property {boolean} ready false = held back, not sent yet
  * @property {string|null} blockedBy the issue that makes it ready
  * @property {"rec"|"doc"|"cli"|"guess"} confidence strongest source for the range
@@ -398,6 +403,21 @@ const LEGACY_ROWS = [
 	}),
 	// devices
 	legacy({
+		id: "devices.list@legacy:stat-device",
+		op: "devices.list",
+		family: "devices:stat",
+		method: "GET",
+		path: "api/s/{site}/stat/device",
+		confidence: "cli",
+		sources: [`${UNIFIED}:70`],
+		verified: true,
+		evidence: [answered()],
+		compat: [LEGACY("legacy", "device_list")]
+	}),
+	// The v2 rows are fallbacks, written after stat/device on purpose: the walk takes the rows after its first one in table order, so this keeps
+	// stat/device ahead of them whichever lane or row went first. Their rows lack most of what stat/device has (port_table, config_network),
+	// and their unknown range means no version ever puts them first.
+	legacy({
 		id: "devices.list@legacy:v2-device",
 		op: "devices.list",
 		family: "devices:v2",
@@ -405,11 +425,12 @@ const LEGACY_ROWS = [
 		path: "v2/api/site/{site}/device",
 		surface: "unifi-os",
 		network: null,
+		listAt: "network_devices",
+		fallback: true,
 		confidence: "cli",
-		sources: [`${UNIFIED}:43 (unused row)`],
-		verified: false,
-		ready: false,
-		blockedBy: "lib-unifi#38",
+		sources: [`${UNIFIED}:43`, `${REC} (the recorded shape)`],
+		verified: true,
+		evidence: [answered()],
 		compat: [compatOf("network", "unifi_os_v2", "device_list_mini")]
 	}),
 	legacy({
@@ -423,20 +444,9 @@ const LEGACY_ROWS = [
 		confidence: "cli",
 		sources: [`${PROBE_SCRIPT}:224 (probe script)`],
 		verified: false,
+		evidence: [refused(404)],
 		ready: false,
-		blockedBy: "needs a capture and a normaliser"
-	}),
-	legacy({
-		id: "devices.list@legacy:stat-device",
-		op: "devices.list",
-		family: "devices:stat",
-		method: "GET",
-		path: "api/s/{site}/stat/device",
-		confidence: "cli",
-		sources: [`${UNIFIED}:70`],
-		verified: true,
-		evidence: [answered()],
-		compat: [LEGACY("legacy", "device_list")]
+		blockedBy: "answered 404 in the recording; the singular v2-device row serves this read"
 	}),
 	legacy({
 		id: "devices.get@legacy:stat-device-mac",

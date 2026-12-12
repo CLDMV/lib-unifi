@@ -22,6 +22,7 @@ import { handlerFor } from "./rows/handlers.mjs";
 import { epochToken, idLanes, rowCache, walkLog } from "./session.mjs";
 import { lanesForOp } from "./lanes.mjs";
 import { formsOf, walk } from "./walk.mjs";
+import { listAtOf } from "./classify.mjs";
 import { runProbe } from "./probe.mjs";
 
 /**
@@ -490,7 +491,8 @@ const slotsOf = (vars) => ({
  * @param {string} op the route-table leaf name, e.g. "networks.list"
  * @param {object} [options]
  * @param {{ id?: string, portIdx?: string }} [options.vars] the route's id slots
- * @param {{ lane?: "official"|"legacy" }|null} [options.confine] stay in one lane (an id-bearing read, after the list it came from)
+ * @param {{ lane?: "official"|"legacy", family?: string }|null} [options.confine] stay in one lane (an id-bearing read, after the list it came from), and
+ *   (`family`) keep the legacy rows to one family; the official rows are not affected by a family
  * @param {boolean} [options.paged] the official row is a paged collection (default: the operation name ends in `.list`)
  * @param {(item: any) => string|null} [options.idOf] the id the paged read's repeated-id check uses
  * @param {string|null} [options.pin] walk this row only (a plan-based apply pinned to the collection its plan was read from)
@@ -547,7 +549,8 @@ export async function walkRead(op, options = {}) {
 		throw mapError(error, op, unavailable, base.report);
 	}
 	const row = rowById.get(result.row.id);
-	const unwrapped = row.lane === "legacy" ? envelopeData(result.data) : result.data;
+	// A row that says where its list is (`listAt`) is unwrapped from there; the classifier has already checked it is an array.
+	const unwrapped = row.lane === "legacy" ? (row.listAt ? listAtOf(result.data, row.listAt) : envelopeData(result.data)) : result.data;
 	if (ID_LISTS.has(op)) {
 		for (const id of idsOf(unwrapped, row.lane)) idLanes.set(base.options.siteKey, collectionOf(op), id, row.lane);
 	}
@@ -564,16 +567,24 @@ export async function walkRead(op, options = {}) {
 }
 
 /**
+ * The legacy family these reads stay in. A device list that a write is planned from, or that the topology is built from, is read from
+ * `stat/device`: the fallback row (`v2-device`) is flattened and lacks fields those readers work from (`config_network`, `port_table`), so
+ * it is never read here, whatever the row cache holds.
+ */
+const STAT_FAMILY = Object.freeze(Object.assign(Object.create(null), { "devices.list": "devices:stat" }));
+
+/**
  * Reads a legacy collection's raw rows through the walk, confined to the legacy lane: the fixed-IP and device-IP leaves work on the
- * controller's own fields (`user_id`, `config_network`), so the row's normaliser is skipped. With no legacy session, or a closed lane (a
- * `"none"` clients verdict), it refuses with the legacy-only error the leaves have always given for the collection.
+ * controller's own fields (`user_id`, `config_network`), so the row's normaliser is skipped. `devices.list` is also confined to its `stat`
+ * family (see `STAT_FAMILY`). With no legacy session, or a closed lane (a `"none"` clients verdict), it refuses with
+ * the legacy-only error the leaves have always given for the collection.
  * @param {string} op the route-table leaf name, e.g. "clients.records"
  * @param {{ pin?: string|null, ignoreVerdict?: boolean }} [options] `pin` walks that row only; `ignoreVerdict` is `walkRead`'s (topology only)
  * @returns {Promise<Awaited<ReturnType<typeof walkRead>>>}
  */
 export function walkLegacyRows(op, options = {}) {
 	return walkRead(op, {
-		confine: { lane: "legacy" },
+		confine: { lane: "legacy", ...(STAT_FAMILY[op] ? { family: STAT_FAMILY[op] } : {}) },
 		paged: false,
 		raw: true,
 		pin: options.pin ?? null,
