@@ -672,6 +672,27 @@ const SHAPE_CHECKED = new Set([
 ]);
 /** The captures whose answer may group devices or clients under top-level keys (`network_devices`, `protect_devices`, and so on). */
 const GROUPED = new Set(["legacy-v2-devices", "legacy-v2-clients-active", "legacy-v2-clients-history"]);
+/**
+ * The only top-level names a grouped answer may keep as a key: the key is written to the file, so it must not be able to carry an
+ * identifier. Every other group is renamed `group_1`, `group_2`, ... in answer order and its contents are captured as usual.
+ */
+const KNOWN_GROUPS = new Set([
+	"network_devices",
+	"protect_devices",
+	"access_devices",
+	"talk_devices",
+	"connect_devices",
+	"devices",
+	"clients"
+]);
+/** The device captures whose kept keys with no rule of their own get the default shape (a number, a flag, one word or an address). */
+const DEFAULT_SHAPE = new Set([
+	"legacy-devices",
+	"legacy-device-detail",
+	"official-devices",
+	"official-device-detail",
+	"legacy-v2-devices"
+]);
 /** Keys whose value is one catalogue or enum word (WIRED, ONLINE, 802.11ax): one token, no spaces. */
 const ENUM_KEYS = new Set(["type", "status", "state", "standard", "txPowerMode", "wlanStandard"]);
 /** Keys whose value is a hardware model code (U7PG2, USW-Pro-24-PoE): one token. */
@@ -739,7 +760,7 @@ const INSTALL_ID_KEYS = new Set(["uuid", "anonymous_id"]);
  * @param {ReturnType<typeof createScrubber>} scrubber
  * @returns {string|undefined}
  */
-function shapeReplacement(key, value, scrubber) {
+function shapeReplacement(key, value, scrubber, endpoint) {
 	const bad = () => scrubber.name(key, value);
 	if (value.trim() === "") return undefined;
 	if (REPLACE_KEYS.has(key)) return bad();
@@ -758,6 +779,19 @@ function shapeReplacement(key, value, scrubber) {
 	if (IP_KEYS.has(key)) return isBareIp(value) ? undefined : bad();
 	if (MAC_KEYS.has(key)) return /^(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i.test(value) || /^[0-9a-f]{12}$/i.test(value) ? undefined : bad();
 	if (FINGERPRINT_KEYS.test(key)) return bad();
+	// A kept device key with no rule of its own: only a number, a flag, one enum-like word, an address or a timestamp passes. Keys the
+	// scrubber already treats as names, secrets, hosts or envelope fields are left to those rules.
+	if (DEFAULT_SHAPE.has(endpoint) && !BASE_KEYS.includes(key) && !isSecretKey(key) && !isNameLikeKey(key) && !HOST_OR_IP_KEYS.test(key)) {
+		const fits =
+			/^-?\d+(?:\.\d+)?$/.test(value) ||
+			/^(?:true|false)$/i.test(value) ||
+			/^[A-Za-z0-9][A-Za-z0-9_.+-]{0,23}$/.test(value) ||
+			isBareIp(value) ||
+			/^\d{1,3}(?:\.\d{1,3}){3}\/\d{1,2}$/.test(value) ||
+			Boolean(toUtcIso(value)) ||
+			/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(value);
+		return fits ? undefined : bad();
+	}
 	return undefined;
 }
 
@@ -1034,7 +1068,7 @@ export function scrub(value, scrubber = createScrubber(), endpoint = "", stats =
 		// A vendor (oui) string or number identifies the device's make: replaced in any type, the key stays.
 		if (shaped && key === "oui" && typeof node === "number") return scrubber.name(key, String(node));
 		if (shaped && typeof node === "string") {
-			const replaced = shapeReplacement(key, node, scrubber);
+			const replaced = shapeReplacement(key, node, scrubber, endpoint);
 			if (replaced !== undefined) return replaced;
 		}
 		if (typeof node === "string") {
@@ -1097,19 +1131,22 @@ export function scrub(value, scrubber = createScrubber(), endpoint = "", stats =
 		return node;
 	};
 	// The top level of an object answer is walked here so the dropped keys can be counted. A key the allow-list does not carry still
-	// passes as a group (the devices and the v2 clients captures) when its value is an array of objects and its name is a plain
-	// lower-case word: the objects inside go through the same allow-list and shape checks, so nothing unknown gets through.
+	// passes as a group (the devices and the v2 clients captures) when its value is an array of objects; the key is written
+	// only when it is a known group name, any other becomes group_N: the objects inside go through the same allow-list and shape checks, so nothing unknown gets through.
 	if (value !== null && typeof value === "object" && !Array.isArray(value)) {
 		const out = {};
 		let dropped = 0;
+		let renamed = 0;
 		for (const [topKey, topValue] of Object.entries(value)) {
 			const group =
 				GROUPED.has(endpoint) &&
-				/^[a-z][a-z0-9_]{0,40}$/.test(topKey) &&
 				Array.isArray(topValue) &&
 				topValue.every((entry) => entry !== null && typeof entry === "object" && !Array.isArray(entry));
-			if (allowed.has(topKey) || group) out[topKey] = walk(topValue, topKey);
-			else dropped++;
+			if (allowed.has(topKey)) out[topKey] = walk(topValue, topKey);
+			else if (group) {
+				const name = KNOWN_GROUPS.has(topKey) ? topKey : `group_${++renamed}`;
+				out[name] = walk(topValue, name);
+			} else dropped++;
 		}
 		if (stats) stats.droppedTopLevelKeys = dropped;
 		return out;
