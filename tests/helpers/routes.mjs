@@ -298,8 +298,8 @@ export function legacyRoutes(options = {}) {
 	}
 
 	// The UDM/NVR probes answer with the "Cannot GET /api" body (unifi-cli's checkEndpoint).
-	if (opts.udmProbe) routes.push({ path: "/proxy/network/api", body: "Cannot GET /api" });
-	if (opts.nvrProbe) routes.push({ path: "/proxy/protect/api", body: "Cannot GET /api" });
+	if (opts.udmProbe) routes.push({ path: "/proxy/network/api", status: 404, body: "Cannot GET /api" });
+	if (opts.nvrProbe) routes.push({ path: "/proxy/protect/api", status: 404, body: "Cannot GET /api" });
 
 	if (opts.networkconf) {
 		routes.push({ path: `${LEGACY_ROOT}/s/default/rest/networkconf`, body: fixture("legacy/networkconf") });

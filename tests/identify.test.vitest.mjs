@@ -174,11 +174,11 @@ describe("identifyController: a standalone Network application", () => {
 });
 
 describe("identifyController: not UniFi, or unknown", () => {
-	test("a router page: 200 at the root, 404 on both proxy paths: not-unifi after three requests", async () => {
+	test("a router page: 200 at the root, 404 on both proxy paths: not-unifi after four requests", async () => {
 		const { fetch, calls } = stubFetch({ "/": () => html(ROUTER_PAGE) });
 		const result = await identifyController({ baseUrl: BASE, fetch });
 		expect(result.kind).toBe("not-unifi");
-		expect(paths(calls)).toEqual(["/", "/proxy/network/api", "/proxy/protect/api"]);
+		expect(paths(calls)).toEqual(["/", "/proxy/network/api", "/proxy/protect/api", "/api/system"]);
 		expect(result.unverified).toEqual([]);
 	});
 
