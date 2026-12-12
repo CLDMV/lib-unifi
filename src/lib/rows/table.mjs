@@ -62,14 +62,23 @@ const REC = "lib-unifi#1 recording";
 /** The console the answers of lib-unifi#59 were seen on: a UniFi OS 6.0 console, every request without a login. */
 const SEEN = "lib-unifi#59 (a UniFi OS 6.0 console, seen without a login)";
 
-/** A recorded outcome on the #1 console (UniFi OS, Network 10.x). */
-const ev = (outcome, status, role) => ({ outcome, status, surface: "unifi-os", network: "10.x", ...(role ? { role } : {}), ref: REC });
+/** A recorded outcome on the #1 console (UniFi OS): the current recording is from Network 11.1.61 (a View Only account), the first ones were only checked as "10 or later", exact version unknown. */
+const RECORDED_NETWORK = "11.1.61";
+const OLDER_NETWORK = "unknown (10 or later)";
+const ev = (outcome, status, role, network = RECORDED_NETWORK) => ({
+	outcome,
+	status,
+	surface: "unifi-os",
+	network,
+	...(role ? { role } : {}),
+	ref: REC
+});
 /** An outcome seen without a login on the UniFi OS 6.0 console of lib-unifi#59; the answers do not show a Network version. */
 const seen = (outcome, status) => ({ outcome, status, surface: "unifi-os", network: "unknown", ref: SEEN });
-const answered = (role) => ev("answered", 200, role);
-const empty = (role) => ev("empty", 200, role);
-const refused = (status, role) => ev("refused", status, role);
-const denied = (status, role) => ev("denied", status, role);
+const answered = (role, network) => ev("answered", 200, role, network);
+const empty = (role, network) => ev("empty", 200, role, network);
+const refused = (status, role, network) => ev("refused", status, role, network);
+const denied = (status, role, network) => ev("denied", status, role, network);
 
 const KIND_BY_METHOD = { GET: "read", POST: "create", PUT: "update", PATCH: "update", DELETE: "delete" };
 
@@ -106,7 +115,7 @@ const slugOf = (relative) => relative.replaceAll("{", "").replaceAll("}", "").re
 
 const OFFICIAL_SOURCE = "Integration API reference (specs 9.0.99-11.1.61)";
 
-/** Recorded evidence on the official lane, by op (OS 10.x, View Only). */
+/** Recorded evidence on the official lane, by op (OS 11.1.61, View Only). */
 const OFFICIAL_EVIDENCE = {
 	"networks.list": [answered("view-only")],
 	"networks.get": [answered("view-only")],
@@ -136,7 +145,8 @@ const OFFICIAL_EVIDENCE = {
 	"switching.mclag.list": [empty("view-only")],
 	"firewall.matching.list": [empty("view-only")],
 	"vpn.tunnels.list": [empty("view-only")],
-	"firewall.policies.ordering.get": [refused(400, "view-only")]
+	// Refused with the query on the 11.1.61 View Only recording too, so the 400 below is only known from the first recordings.
+	"firewall.policies.ordering.get": [refused(400, "view-only", OLDER_NETWORK)]
 };
 
 /**
@@ -502,7 +512,7 @@ const LEGACY_ROWS = [
 		confidence: "doc",
 		sources: ["DNS records shipped in Network 8.2.93 (community reposts of the release notes; medium confidence)", "go-unifi"],
 		verified: true,
-		evidence: [empty("view-only"), empty("admin")],
+		evidence: [empty("view-only"), empty("admin", OLDER_NETWORK)],
 		compat: [compatOf("network", "unifi_os_v2", "static_dns_list")]
 	}),
 	legacy({
@@ -514,7 +524,7 @@ const LEGACY_ROWS = [
 		confidence: "guess",
 		sources: ["lib-unifi table only (no public source, lib-unifi#10)"],
 		verified: false,
-		evidence: [refused(400, "view-only"), refused(400, "admin")],
+		evidence: [refused(400, "view-only"), refused(400, "admin", OLDER_NETWORK)],
 		compat: [LEGACY("unifi_os_v1", "static_dns_list"), LEGACY("legacy", "static_dns_list")]
 	}),
 	legacy({
@@ -769,7 +779,7 @@ const LEGACY_ROWS = [
 		verified: false,
 		compat: [LEGACY("legacy", "radius_delete")]
 	}),
-	// admins (empty answers are inconclusive: a recorded 10.x admin got an empty list from stat/admin)
+	// admins (empty answers are inconclusive: a recorded admin got an empty list from stat/admin, on 10 or later)
 	legacy({
 		id: "admins.list@legacy:v2-user",
 		op: "admins.list",
@@ -782,7 +792,7 @@ const LEGACY_ROWS = [
 		confidence: "guess",
 		sources: [`${UNIFIED}:39 (no task calls it; the 7.4 floor is unifi-cli's undocumented split)`],
 		verified: false,
-		evidence: [refused(404, "view-only"), refused(404, "admin")],
+		evidence: [refused(404, "view-only"), refused(404, "admin", OLDER_NETWORK)],
 		compat: [compatOf("network", "unifi_os_v2", "admin_list")]
 	}),
 	legacy({
@@ -795,7 +805,7 @@ const LEGACY_ROWS = [
 		confidence: "doc",
 		sources: [`${AOW} list_all_admins (lib-unifi#11)`],
 		verified: true,
-		evidence: [empty("admin"), denied(403, "view-only")]
+		evidence: [empty("admin", OLDER_NETWORK), denied(403, "view-only")]
 	}),
 	legacy({
 		id: "admins.list@legacy:cmd-sitemgr",
@@ -820,7 +830,7 @@ const LEGACY_ROWS = [
 		confidence: "guess",
 		sources: [`${UNIFIED}:69`],
 		verified: false,
-		evidence: [refused(404, "view-only"), refused(404, "admin")],
+		evidence: [refused(404, "view-only"), refused(404, "admin", OLDER_NETWORK)],
 		compat: [LEGACY("legacy", "admin_list")]
 	}),
 	legacy({
@@ -847,7 +857,7 @@ const LEGACY_ROWS = [
 		surface: "unifi-os",
 		network: { min: "7.4", max: null },
 		confidence: "guess",
-		sources: [`${UNIFIED}:40 (the list sibling was refused on 10.x)`],
+		sources: [`${UNIFIED}:40 (the list sibling was refused on 10 or later)`],
 		verified: false,
 		compat: [compatOf("network", "unifi_os_v2", "admin_detail")]
 	}),

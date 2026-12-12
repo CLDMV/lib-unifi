@@ -89,7 +89,7 @@ function parseIpSubnet(value) {
  */
 const LEGACY_CIDR_READERS = [
 	{
-		// Verified: the #1 recording from a UniFi OS console (Network 10.x) shows `ip_subnet` on every LAN, guest and VPN row (CLDMV/lib-unifi#30).
+		// Verified: the #1 recording from a UniFi OS console (Network 11.1.61) shows `ip_subnet` on every LAN, guest and VPN row (CLDMV/lib-unifi#30).
 		from: "ip_subnet",
 		read: (row) => parseIpSubnet(row.ip_subnet)?.cidr ?? null
 	},

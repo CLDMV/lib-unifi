@@ -1,5 +1,5 @@
 {
-	"_source": "GET api/s/{site}/rest/networkconf rows in the shape a UniFi OS console on Network 10.x answers (the #1 recording, shape only, no values): `ip_subnet` in CIDR form with the gateway as the host part (go-unifi network.generated.go Network.IPSubnet, json `ip_subnet`), no `ipaddr` or `ipaddr_subnet`. Hand-written; addresses are documentation ranges.",
+	"_source": "GET api/s/{site}/rest/networkconf rows in the shape a UniFi OS console on Network 11.1.61 answers (the #1 recording, shape only, no values): `ip_subnet` in CIDR form with the gateway as the host part (go-unifi network.generated.go Network.IPSubnet, json `ip_subnet`), no `ipaddr` or `ipaddr_subnet`. Hand-written; addresses are documentation ranges.",
 	"meta": { "rc": "ok" },
 	"data": [
 		{
