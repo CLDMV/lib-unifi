@@ -23,6 +23,7 @@
 
 import { describe, expect, test } from "vitest";
 import { identifyController } from "@cldmv/lib-unifi";
+import { ROWS } from "../src/lib/rows/table.mjs";
 
 const BASE = "https://192.0.2.1";
 
@@ -43,6 +44,18 @@ const SYSTEM_INFO = { name: "example console", hardware: { shortname: "example-c
 
 const html = (body, status = 200) => new Response(body, { status, headers: { "Content-Type": "text/html" } });
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const plain = (body, status = 200) => new Response(body, { status, headers: { "Content-Type": "text/plain" } });
+/** An answer with no content-type header at all: a stream body gets none, and the body itself decides. */
+const noType = (body, status = 200) =>
+	new Response(
+		new ReadableStream({
+			start(controller) {
+				controller.enqueue(new TextEncoder().encode(body));
+				controller.close();
+			}
+		}),
+		{ status }
+	);
 
 /** A routing stub fetch: `routes` maps a path to a Response factory; unknown paths answer 404. Records every call. */
 function stubFetch(routes) {
@@ -92,6 +105,51 @@ describe("identifyController: the UniFi OS start page at the root", () => {
 		expect(signal(result, "root-unifi-os")).toBeUndefined();
 		expect(signal(result, "system-info")).toMatchObject({ path: "/api/system", status: 200, matched: true, verified: true });
 		expect(result.unverified).toEqual([]);
+	});
+
+	test("a page that carries both the /manage/ base href and a start-page mark is standalone", async () => {
+		const { fetch, calls } = stubFetch({ "/": () => html('<base href="/manage/"><body>UNIFI_OS_MANIFEST</body>') });
+		const result = await identifyController({ baseUrl: BASE, fetch });
+		expect(result.kind).toBe("standalone");
+		expect(paths(calls)).toEqual(["/"]);
+		expect(signal(result, "root-manage-page")).toMatchObject({ matched: true });
+	});
+
+	test("a JSON root answer carrying a mark is not the start page: the check goes on", async () => {
+		const { fetch, calls } = stubFetch({ "/": () => json({ note: "UNIFI_OS_MANIFEST" }) });
+		const result = await identifyController({ baseUrl: BASE, fetch });
+		expect(result.kind).toBe("not-unifi");
+		expect(paths(calls)).toEqual(["/", "/proxy/network/api", "/proxy/protect/api", "/api/system"]);
+	});
+
+	test("a text/plain root answer carrying a mark is not the start page: the check goes on", async () => {
+		const { fetch, calls } = stubFetch({ "/": () => plain("docs: <title>UniFi OS</title>") });
+		const result = await identifyController({ baseUrl: BASE, fetch });
+		expect(result.kind).toBe("not-unifi");
+		expect(paths(calls)).toEqual(["/", "/proxy/network/api", "/proxy/protect/api", "/api/system"]);
+	});
+
+	test("a root answer with no content-type header decides from the body: HTML is the start page", async () => {
+		const { fetch, calls } = stubFetch({ "/": () => noType(START_PAGE_TITLE) });
+		const result = await identifyController({ baseUrl: BASE, fetch });
+		expect(result.kind).toBe("unifi-os");
+		expect(paths(calls)).toEqual(["/"]);
+		expect(signal(result, "root-unifi-os")).toMatchObject({ matched: true, verified: true });
+	});
+
+	test("a root answer with no content-type header whose body does not start with < is not the start page", async () => {
+		const { fetch, calls } = stubFetch({ "/": () => noType("docs: <title>UniFi OS</title>") });
+		const result = await identifyController({ baseUrl: BASE, fetch });
+		expect(result.kind).toBe("not-unifi");
+		expect(paths(calls)).toEqual(["/", "/proxy/network/api", "/proxy/protect/api", "/api/system"]);
+	});
+
+	test("the detect.system row names the /api/system request identifyController really asks", async () => {
+		const row = ROWS.find((entry) => entry.id === "detect.system@legacy:api-system");
+		const { fetch, calls } = stubFetch({ "/": () => html(PLAIN_200) });
+		await identifyController({ baseUrl: BASE, fetch });
+		expect(row?.path).toBe("/api/system");
+		expect(calls.map((call) => call.path)).toContain(row?.path);
 	});
 });
 

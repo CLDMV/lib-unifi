@@ -6,8 +6,8 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T14:17:01-08:00 (1797113821)
+ *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
+ *	@Last modified time: 2026-12-12T14:10:24-08:00 (1797113424)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,6 +22,9 @@
 
 import { describe, expect, test } from "vitest";
 import { createLegacyAuth } from "../src/lib/auth-client.mjs";
+import { CONTROL_PATH } from "../src/lib/drivers/unifi-os/console.mjs";
+import { TlsPinError } from "../src/lib/errors.mjs";
+import { ROWS } from "../src/lib/rows/table.mjs";
 import { mockFetch, uniFiOsLoginResponse, CONTROLLER } from "./helpers/routes.mjs";
 
 /** A hand-written UniFi OS start page. */
@@ -31,18 +34,27 @@ const OTHER_PAGE = "<html><body><h1>Home gateway</h1></body></html>";
 /** The 401 body an application the console answers `found` comes with. */
 const APP_ERROR = { error: { code: "unauthorized", message: "no session" } };
 
-/** A route entry: `{ path, status, body, headers }`. */
+/**
+ * A route entry: `{ path, status, body, headers }`. String bodies are served as text/plain by the shared helper, so every answer that the
+ * start-page rule judges carries its content type explicitly.
+ */
 const route = (path, { status = 200, body = "", headers = {} } = {}) => ({ path, status, body, headers });
-const startPage = (path) => route(path, { body: START_PAGE });
+const startPage = (path) => route(path, { body: START_PAGE, headers: { "Content-Type": "text/html" } });
 const app401 = (path) => route(path, { status: 401, body: APP_ERROR });
 const old404 = (path) => route(path, { status: 404, body: "Cannot GET /api" });
 
 /**
- * A legacy auth closure over `routes`, with every request recorded.
+ * A legacy auth closure over `routes`, with every request recorded (the mock's `calls`) and every init recorded (`inits`), so a test can
+ * assert what each of the three requests carried.
  * @param {object[]} routes
  */
 function closure(routes) {
-	const fetch = mockFetch(routes);
+	const inner = mockFetch(routes);
+	const inits = [];
+	const fetch = async (url, init = {}) => {
+		inits.push({ url: String(url), init });
+		return inner(url, init);
+	};
 	const auth = createLegacyAuth({
 		fetch,
 		credentials: { username: "digby", password: "doc-password" },
@@ -52,7 +64,7 @@ function closure(routes) {
 		loginTimeoutMs: 5000,
 		userAgent: "@cldmv/lib-unifi"
 	});
-	return { auth, calls: fetch.calls };
+	return { auth, calls: inner.calls, inits };
 }
 
 const paths = (calls) => calls.map((call) => call.pathname);
@@ -82,14 +94,43 @@ describe("detect.host: the kind from the shared app rules", () => {
 		expect(paths(calls)).toEqual(["/proxy/network/api"]);
 	});
 
+	test.each([
+		["a JSON body", JSON.stringify({ message: "Cannot GET /api" })],
+		["a JSON error envelope", JSON.stringify({ error: { code: 404, message: "Cannot GET /api" } })],
+		["a plain HTML page", "<html><body>Cannot GET /api</body></html>"],
+		["a trailing slash", "Cannot GET /api/"]
+	])("the old Cannot GET /api 404 in %s on Network: udm, after one request", async (_name, body) => {
+		const { auth, calls } = closure([route("/proxy/network/api", { status: 404, body })]);
+		expect(await auth.call("detect.host")).toBe("udm");
+		expect(paths(calls)).toEqual(["/proxy/network/api"]);
+	});
+
+	test("the old Cannot GET /api 404 in a JSON body on Protect: nvr", async () => {
+		const { auth, calls } = closure([
+			route("/proxy/network/api", { status: 404, body: "Not Found" }),
+			route("/proxy/protect/api", { status: 404, body: JSON.stringify({ message: "Cannot GET /api" }) })
+		]);
+		expect(await auth.call("detect.host")).toBe("nvr");
+		expect(paths(calls)).toEqual(["/proxy/network/api", "/proxy/no-such-app/api", "/proxy/protect/api"]);
+	});
+
 	test("the old 404 on Protect only: nvr", async () => {
 		const { auth, calls } = closure([route("/proxy/network/api", { status: 404, body: "Not Found" }), old404("/proxy/protect/api")]);
 		expect(await auth.call("detect.host")).toBe("nvr");
 		expect(paths(calls)).toEqual(["/proxy/network/api", "/proxy/no-such-app/api", "/proxy/protect/api"]);
 	});
 
+	test("the old text inside a 401 on Network is not the old 404: unknown", async () => {
+		const { auth, calls } = closure([
+			route("/proxy/network/api", { status: 401, body: "Cannot GET /api" }),
+			startPage("/proxy/no-such-app/api")
+		]);
+		expect(await auth.call("detect.host")).toBe("unknown");
+		expect(paths(calls)).toEqual(["/proxy/network/api", "/proxy/no-such-app/api", "/proxy/protect/api"]);
+	});
+
 	test("a plain 200 on Network is no longer a match: unknown", async () => {
-		const { auth } = closure([route("/proxy/network/api", { body: OTHER_PAGE })]);
+		const { auth } = closure([route("/proxy/network/api", { body: OTHER_PAGE, headers: { "Content-Type": "text/html" } })]);
 		expect(await auth.call("detect.host")).toBe("unknown");
 	});
 
@@ -103,6 +144,16 @@ describe("detect.host: the kind from the shared app rules", () => {
 		expect(paths(calls)).toEqual(["/proxy/network/api", "/proxy/no-such-app/api", "/proxy/protect/api"]);
 	});
 
+	test("a control that answers 200 without the mark is not the start page: the applications are not judged, unknown", async () => {
+		const { auth, calls } = closure([
+			app401("/proxy/network/api"),
+			route("/proxy/no-such-app/api", { body: OTHER_PAGE, headers: { "Content-Type": "text/html" } }),
+			app401("/proxy/protect/api")
+		]);
+		expect(await auth.call("detect.host")).toBe("unknown");
+		expect(paths(calls)).toEqual(["/proxy/network/api", "/proxy/no-such-app/api", "/proxy/protect/api"]);
+	});
+
 	test("a control that is not the start page: the applications are not judged, unknown", async () => {
 		const { auth, calls } = closure([
 			app401("/proxy/network/api"),
@@ -111,6 +162,94 @@ describe("detect.host: the kind from the shared app rules", () => {
 		]);
 		expect(await auth.call("detect.host")).toBe("unknown");
 		expect(paths(calls)).toEqual(["/proxy/network/api", "/proxy/no-such-app/api", "/proxy/protect/api"]);
+	});
+
+	test("Network answers 200 without the mark, Protect is found: Network is not not-found, unknown", async () => {
+		const { auth, calls } = closure([
+			route("/proxy/network/api", { body: OTHER_PAGE, headers: { "Content-Type": "text/html" } }),
+			startPage("/proxy/no-such-app/api"),
+			app401("/proxy/protect/api")
+		]);
+		expect(await auth.call("detect.host")).toBe("unknown");
+		expect(paths(calls)).toEqual(["/proxy/network/api", "/proxy/no-such-app/api", "/proxy/protect/api"]);
+	});
+
+	test.each([
+		["a 429 on Network", route("/proxy/network/api", { status: 429, body: "slow down" })],
+		["a 5xx on Network", route("/proxy/network/api", { status: 503, body: "updating" })]
+	])("%s, with Protect found: Network is not not-found, so unknown", async (_name, networkRoute) => {
+		const { auth, calls } = closure([networkRoute, startPage("/proxy/no-such-app/api"), app401("/proxy/protect/api")]);
+		expect(await auth.call("detect.host")).toBe("unknown");
+		expect(paths(calls)).toEqual(["/proxy/network/api", "/proxy/no-such-app/api", "/proxy/protect/api"]);
+	});
+
+	test("a 403 on Network: unknown", async () => {
+		const { auth, calls } = closure([
+			route("/proxy/network/api", { status: 403, body: "Forbidden" }),
+			startPage("/proxy/no-such-app/api"),
+			app401("/proxy/protect/api")
+		]);
+		expect(await auth.call("detect.host")).toBe("unknown");
+		expect(paths(calls)).toEqual(["/proxy/network/api", "/proxy/no-such-app/api", "/proxy/protect/api"]);
+	});
+
+	test("a catch-all that answers the same page everywhere: nothing matches, unknown", async () => {
+		const page = route("/x", { body: OTHER_PAGE, headers: { "Content-Type": "text/html" } });
+		const { auth, calls } = closure([
+			{ ...page, path: "/proxy/network/api" },
+			{ ...page, path: "/proxy/no-such-app/api" },
+			{ ...page, path: "/proxy/protect/api" }
+		]);
+		expect(await auth.call("detect.host")).toBe("unknown");
+		expect(paths(calls)).toEqual(["/proxy/network/api", "/proxy/no-such-app/api", "/proxy/protect/api"]);
+	});
+
+	test("a 401 without the JSON error body is login-required, not found: unknown", async () => {
+		const { auth, calls } = closure([
+			route("/proxy/network/api", { status: 401, body: "Unauthorized" }),
+			startPage("/proxy/no-such-app/api"),
+			app401("/proxy/protect/api")
+		]);
+		expect(await auth.call("detect.host")).toBe("unknown");
+		expect(paths(calls)).toEqual(["/proxy/network/api", "/proxy/no-such-app/api", "/proxy/protect/api"]);
+	});
+
+	test("a redirect to a login page is login-required, not found: unknown", async () => {
+		const { auth } = closure([
+			route("/proxy/network/api", { status: 302, headers: { Location: "https://192.0.2.1/auth/login" } }),
+			startPage("/proxy/no-such-app/api"),
+			app401("/proxy/protect/api")
+		]);
+		expect(await auth.call("detect.host")).toBe("unknown");
+	});
+
+	test("a redirect whose path is not a login page, and a login-named query on another path, are not login redirects: unknown", async () => {
+		for (const location of ["https://192.0.2.1/manage", "https://login.example.com/", "https://192.0.2.1/x?next=login"]) {
+			const { auth } = closure([
+				route("/proxy/network/api", { status: 302, headers: { Location: location } }),
+				startPage("/proxy/no-such-app/api"),
+				app401("/proxy/protect/api")
+			]);
+			expect(await auth.call("detect.host"), location).toBe("unknown");
+		}
+	});
+
+	test("a Network request that fails (the fetch rejects): unknown", async () => {
+		const inner = mockFetch([startPage("/proxy/no-such-app/api")]);
+		const fetch = async (url, init) => {
+			if (new URL(String(url)).pathname === "/proxy/network/api") throw new TypeError("fetch failed");
+			return inner(url, init);
+		};
+		const auth = createLegacyAuth({
+			fetch,
+			credentials: { username: "digby", password: "doc-password" },
+			baseUrl: CONTROLLER,
+			site: "default",
+			timeoutMs: 5000,
+			loginTimeoutMs: 5000,
+			userAgent: "@cldmv/lib-unifi"
+		});
+		expect(await auth.call("detect.host")).toBe("unknown");
 	});
 
 	test("the control never answers (the signal fires on a fetch that honours it): unknown", { timeout: 5000 }, async () => {
@@ -140,41 +279,53 @@ describe("detect.host: the kind from the shared app rules", () => {
 	});
 
 	test.each([
-		["a 429 on Network", route("/proxy/network/api", { status: 429, body: "slow down" })],
-		["a 5xx on Network", route("/proxy/network/api", { status: 503, body: "updating" })]
-	])("%s, with Protect found: Network is not not-found, so unknown", async (_name, networkRoute) => {
-		const { auth, calls } = closure([networkRoute, startPage("/proxy/no-such-app/api"), app401("/proxy/protect/api")]);
-		expect(await auth.call("detect.host")).toBe("unknown");
-		expect(paths(calls)).toEqual(["/proxy/network/api", "/proxy/no-such-app/api", "/proxy/protect/api"]);
-	});
-
-	test("a 401 without the JSON error body is login-required, not found: unknown", async () => {
-		const { auth, calls } = closure([
-			route("/proxy/network/api", { status: 401, body: "Unauthorized" }),
-			startPage("/proxy/no-such-app/api"),
-			app401("/proxy/protect/api")
-		]);
-		expect(await auth.call("detect.host")).toBe("unknown");
-		expect(paths(calls)).toEqual(["/proxy/network/api", "/proxy/no-such-app/api", "/proxy/protect/api"]);
-	});
-
-	test("a redirect to a login page is login-required, not found: unknown", async () => {
-		const { auth } = closure([
-			route("/proxy/network/api", { status: 302, headers: { Location: "https://192.0.2.1/auth/login" } }),
-			startPage("/proxy/no-such-app/api"),
-			app401("/proxy/protect/api")
-		]);
-		expect(await auth.call("detect.host")).toBe("unknown");
-	});
-
-	test("a Network request that fails (the fetch rejects): unknown", async () => {
-		const inner = mockFetch([startPage("/proxy/no-such-app/api")]);
+		["the control", "/proxy/no-such-app/api"],
+		["Protect", "/proxy/protect/api"]
+	])("a pin mismatch on %s rejects the detection, it is not an answer", async (_name, path) => {
+		const inner = mockFetch([app401("/proxy/network/api"), startPage("/proxy/no-such-app/api")]);
 		const fetch = async (url, init) => {
-			if (new URL(String(url)).pathname === "/proxy/network/api") throw new TypeError("fetch failed");
+			if (new URL(String(url)).pathname === path) throw new TlsPinError("TLS_PIN_MISMATCH", "the key matched none of the pins");
 			return inner(url, init);
 		};
 		const auth = createLegacyAuth({
 			fetch,
+			credentials: { username: "digby", password: "doc-password" },
+			baseUrl: CONTROLLER,
+			site: "default",
+			timeoutMs: 5000,
+			loginTimeoutMs: 5000,
+			userAgent: "@cldmv/lib-unifi"
+		});
+		await expect(auth.call("detect.host")).rejects.toMatchObject({ code: "TLS_PIN_MISMATCH" });
+	});
+});
+
+describe("detect.host: an answer from a fetch that followed a redirect is discarded", () => {
+	/** A fetch that answers `path` with a response the fetch itself followed to the start page. */
+	const follower = (path) => {
+		const inner = mockFetch([startPage("/proxy/no-such-app/api"), app401("/proxy/protect/api"), app401("/proxy/network/api")]);
+		const followed = html(START_PAGE);
+		Object.defineProperty(followed, "redirected", { value: true });
+		return async (url, init) => (new URL(String(url)).pathname === path ? followed : inner(url, init));
+	};
+	const html = (body, status = 200) => new Response(body, { status, headers: { "Content-Type": "text/html" } });
+
+	test("Network's answer was followed to the start page: Network never answered, unknown", async () => {
+		const auth = createLegacyAuth({
+			fetch: follower("/proxy/network/api"),
+			credentials: { username: "digby", password: "doc-password" },
+			baseUrl: CONTROLLER,
+			site: "default",
+			timeoutMs: 5000,
+			loginTimeoutMs: 5000,
+			userAgent: "@cldmv/lib-unifi"
+		});
+		expect(await auth.call("detect.host")).toBe("unknown");
+	});
+
+	test("the control's answer was followed to the start page: the applications are not judged, unknown", async () => {
+		const auth = createLegacyAuth({
+			fetch: follower("/proxy/no-such-app/api"),
 			credentials: { username: "digby", password: "doc-password" },
 			baseUrl: CONTROLLER,
 			site: "default",
@@ -187,8 +338,8 @@ describe("detect.host: the kind from the shared app rules", () => {
 });
 
 describe("detect.host: nothing credentialed on any of the three requests", () => {
-	test("after a login the control request carries no cookie, CSRF token or API key, and no redirect is followed", async () => {
-		const { auth, calls } = closure([
+	test("after a login the control request carries no cookie, CSRF token or API key, no redirect is followed, on all three", async () => {
+		const { auth, calls, inits } = closure([
 			{ method: "POST", path: "/api/auth/login", ...uniFiOsLoginResponse() },
 			app401("/proxy/network/api"),
 			startPage("/proxy/no-such-app/api")
@@ -196,11 +347,39 @@ describe("detect.host: nothing credentialed on any of the three requests", () =>
 		await auth.call("session.login");
 		expect(await auth.call("detect.host")).toBe("udm");
 		expect(paths(calls)).toEqual(["/api/auth/login", "/proxy/network/api", "/proxy/no-such-app/api"]);
-		for (const call of calls) {
-			const names = Object.keys(call.headers ?? {}).map((name) => name.toLowerCase());
-			expect(names, call.pathname).not.toContain("cookie");
-			expect(names, call.pathname).not.toContain("x-csrf-token");
-			expect(names, call.pathname).not.toContain("x-api-key");
+		const detectionInits = inits.filter(({ url }) =>
+			["/proxy/network/api", "/proxy/no-such-app/api", "/proxy/protect/api"].includes(new URL(url).pathname)
+		);
+		expect(detectionInits.map(({ url }) => new URL(url).pathname)).toEqual(["/proxy/network/api", "/proxy/no-such-app/api"]);
+		for (const { init } of detectionInits) {
+			const names = Object.keys(init.headers ?? {}).map((name) => name.toLowerCase());
+			expect(names).not.toContain("cookie");
+			expect(names).not.toContain("x-csrf-token");
+			expect(names).not.toContain("x-api-key");
+			expect(init.redirect).toBe("manual");
 		}
+	});
+
+	test("every detection request is sent with redirect manual, including the control and Protect", async () => {
+		const { auth, inits } = closure([
+			route("/proxy/network/api", { status: 404, body: "Not Found" }),
+			startPage("/proxy/no-such-app/api"),
+			app401("/proxy/protect/api")
+		]);
+		await auth.call("detect.host");
+		const detectionInits = inits.filter(({ url }) =>
+			["/proxy/network/api", "/proxy/no-such-app/api", "/proxy/protect/api"].includes(new URL(url).pathname)
+		);
+		expect(detectionInits.map(({ url }) => new URL(url).pathname)).toEqual([
+			"/proxy/network/api",
+			"/proxy/no-such-app/api",
+			"/proxy/protect/api"
+		]);
+		for (const { init } of detectionInits) expect(init.redirect, "manual").toBe("manual");
+	});
+
+	test("the detect.control row names the control path detect.host really asks", () => {
+		const row = ROWS.find((entry) => entry.id === "detect.control@legacy:proxy-no-such-app");
+		expect(row?.path).toBe(CONTROL_PATH);
 	});
 });

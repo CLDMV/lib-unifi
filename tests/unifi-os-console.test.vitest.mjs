@@ -27,6 +27,7 @@ import {
 	isConsoleSystemInfo,
 	isLoginRedirect,
 	isProxyNotFound,
+	isProxyNotFoundAnywhere,
 	isStartPage
 } from "../src/lib/drivers/unifi-os/console.mjs";
 
@@ -37,15 +38,26 @@ const START_PAGE_MANIFEST =
 	'<!doctype html><html><head><script src="/app.manifest.js"></script></head><body>UNIFI_OS_MANIFEST</body></html>';
 /** A page that is not a console's: no mark anywhere. */
 const OTHER_PAGE = "<html><body><h1>Home gateway</h1></body></html>";
-/** The JSON the 401 of an application the console answers `found` carries. */
+/** The JSON an installed application's 401 answers with. */
 const APP_ERROR = JSON.stringify({ error: { code: "unauthorized", message: "no session" } });
 /** The JSON a console's /api/system answers with (made-up hardware name). */
 const SYSTEM_INFO = JSON.stringify({ name: "example console", hardware: { shortname: "example-console" } });
 
 /** A failed request: no answer came. */
-const FAILED = { failed: true, status: null, text: "", loginRedirect: false };
-/** Builds one answered descriptor. */
-const answered = (status, text, loginRedirect = false) => ({ failed: false, status, text, loginRedirect });
+const FAILED = { failed: true, status: null, text: "", contentType: null, loginRedirect: false };
+/**
+ * Builds one answered descriptor.
+ * @param {number} status
+ * @param {string} text
+ * @param {{ contentType?: string|null, loginRedirect?: boolean }} [options]
+ */
+const answered = (status, text, { contentType = "text/html", loginRedirect = false } = {}) => ({
+	failed: false,
+	status,
+	text,
+	contentType,
+	loginRedirect
+});
 /** The start page, as an answer. */
 const START = answered(200, START_PAGE_TITLE);
 /** The control's start page, as an answer. */
@@ -54,27 +66,53 @@ const CONTROL_START = answered(200, START_PAGE_TITLE);
 const CONTROL_OTHER = answered(404, "no route");
 
 describe("the UniFi OS start page", () => {
-	test("a 200 with the title mark is the start page", () => {
-		expect(isStartPage(200, START_PAGE_TITLE)).toBe(true);
+	test("a 200 text/html answer with the title mark is the start page", () => {
+		expect(isStartPage(200, "text/html", START_PAGE_TITLE)).toBe(true);
+		expect(isStartPage(200, "text/html; charset=utf-8", START_PAGE_TITLE)).toBe(true);
+		expect(isStartPage(200, "TEXT/HTML", START_PAGE_TITLE)).toBe(true);
 	});
 
 	test("a 200 with only the manifest mark is the start page too", () => {
-		expect(isStartPage(200, START_PAGE_MANIFEST)).toBe(true);
+		expect(isStartPage(200, "text/html", START_PAGE_MANIFEST)).toBe(true);
 	});
 
 	test("a 200 without either mark is not", () => {
-		expect(isStartPage(200, OTHER_PAGE)).toBe(false);
-		expect(isStartPage(200, "")).toBe(false);
+		expect(isStartPage(200, "text/html", OTHER_PAGE)).toBe(false);
+		expect(isStartPage(200, "text/html", "")).toBe(false);
 	});
 
 	test("the marks only count on a 200", () => {
-		expect(isStartPage(404, START_PAGE_TITLE)).toBe(false);
-		expect(isStartPage(302, START_PAGE_TITLE)).toBe(false);
-		expect(isStartPage(500, START_PAGE_MANIFEST)).toBe(false);
+		expect(isStartPage(404, "text/html", START_PAGE_TITLE)).toBe(false);
+		expect(isStartPage(302, "text/html", START_PAGE_TITLE)).toBe(false);
+		expect(isStartPage(500, "text/html", START_PAGE_MANIFEST)).toBe(false);
 	});
 
 	test("prose that only names UniFi OS is not the start page", () => {
-		expect(isStartPage(200, "<p>UniFi OS controllers are nice</p>")).toBe(false);
+		expect(isStartPage(200, "text/html", "<p>UniFi OS controllers are nice</p>")).toBe(false);
+	});
+
+	test("a JSON answer carrying a mark is not the start page", () => {
+		expect(isStartPage(200, "application/json", JSON.stringify({ note: "UNIFI_OS_MANIFEST" }))).toBe(false);
+		expect(isStartPage(200, "application/json", JSON.stringify({ note: "<title>UniFi OS</title>" }))).toBe(false);
+	});
+
+	test("a text/plain answer carrying a mark is not the start page", () => {
+		expect(isStartPage(200, "text/plain", "docs: <title>UniFi OS</title>")).toBe(false);
+		expect(isStartPage(200, "text/plain; charset=utf-8", "UNIFI_OS_MANIFEST")).toBe(false);
+	});
+
+	test("a missing content type: a trimmed body that starts with < is the start page, anything else is not", () => {
+		expect(isStartPage(200, null, START_PAGE_TITLE)).toBe(true);
+		expect(isStartPage(200, null, `  ${START_PAGE_MANIFEST}`)).toBe(true);
+		expect(isStartPage(200, null, "docs: <title>UniFi OS</title>")).toBe(false);
+		expect(isStartPage(200, null, JSON.stringify({ note: "UNIFI_OS_MANIFEST" }))).toBe(false);
+		expect(isStartPage(200, undefined, START_PAGE_TITLE)).toBe(true);
+	});
+
+	test("the literal title, and nothing looser, is the mark", () => {
+		expect(isStartPage(200, "text/html", "<title>unifi os</title>")).toBe(false);
+		expect(isStartPage(200, "text/html", "<title> UniFi OS </title>")).toBe(false);
+		expect(isStartPage(200, "text/html", "<TITLE>UniFi OS</TITLE>")).toBe(false);
 	});
 });
 
@@ -103,7 +141,7 @@ describe("the /api/system answer", () => {
 	});
 });
 
-describe("the JSON error body the 401 of an application the console answers `found` carries", () => {
+describe("the JSON error body the 401 of a found application carries", () => {
 	test("an object error is one", () => {
 		expect(hasJsonError(APP_ERROR)).toBe(true);
 	});
@@ -111,6 +149,7 @@ describe("the JSON error body the 401 of an application the console answers `fou
 	test("anything else is not", () => {
 		expect(hasJsonError(JSON.stringify({ error: "unauthorized" }))).toBe(false);
 		expect(hasJsonError(JSON.stringify({ error: null }))).toBe(false);
+		expect(hasJsonError(JSON.stringify({ error: [] }))).toBe(false);
 		expect(hasJsonError(JSON.stringify({}))).toBe(false);
 		expect(hasJsonError("[]")).toBe(false);
 		expect(hasJsonError("Unauthorized")).toBe(false);
@@ -118,19 +157,24 @@ describe("the JSON error body the 401 of an application the console answers `fou
 });
 
 describe("a redirect to a login page", () => {
-	test("a 3xx whose Location names a login page is one", () => {
-		expect(isLoginRedirect(302, "https://192.0.2.1/auth/login")).toBe(true);
-		expect(isLoginRedirect(301, "/login.html")).toBe(true);
+	test("a 3xx whose Location path names a login page is one", () => {
+		expect(isLoginRedirect(302, "https://192.0.2.1/auth/login", "https://192.0.2.1/proxy/network/api")).toBe(true);
+		expect(isLoginRedirect(301, "/login.html", "https://192.0.2.1/proxy/network/api")).toBe(true);
+	});
+
+	test("only the path counts: a login-named host, or a login-named query on another path, is not one", () => {
+		expect(isLoginRedirect(302, "https://login.example.com/", "https://192.0.2.1/proxy/network/api")).toBe(false);
+		expect(isLoginRedirect(302, "https://192.0.2.1/x?next=login", "https://192.0.2.1/proxy/network/api")).toBe(false);
 	});
 
 	test("a redirect anywhere else is not", () => {
-		expect(isLoginRedirect(302, "https://192.0.2.1/manage")).toBe(false);
-		expect(isLoginRedirect(302, "https://198.51.100.9/")).toBe(false);
+		expect(isLoginRedirect(302, "https://192.0.2.1/manage", "https://192.0.2.1/proxy/network/api")).toBe(false);
+		expect(isLoginRedirect(302, "https://198.51.100.9/", "https://192.0.2.1/proxy/network/api")).toBe(false);
 	});
 
 	test("a 2xx or a missing Location is not", () => {
-		expect(isLoginRedirect(200, "/auth/login")).toBe(false);
-		expect(isLoginRedirect(302, null)).toBe(false);
+		expect(isLoginRedirect(200, "/auth/login", "https://192.0.2.1/proxy/network/api")).toBe(false);
+		expect(isLoginRedirect(302, null, "https://192.0.2.1/proxy/network/api")).toBe(false);
 	});
 });
 
@@ -149,6 +193,15 @@ describe("the console's own 404 for an unknown proxy path", () => {
 		expect(isProxyNotFound(404, "<p>Servers say Cannot GET /api when ...</p>")).toBe(false);
 		expect(isProxyNotFound(404, "Cannot GET /api/x")).toBe(false);
 	});
+
+	test("the loose form for the probe: a 404 whose body carries the text anywhere matches", () => {
+		expect(isProxyNotFoundAnywhere(404, JSON.stringify({ message: "Cannot GET /api" }))).toBe(true);
+		expect(isProxyNotFoundAnywhere(404, "<html><body>Cannot GET /api</body></html>")).toBe(true);
+		expect(isProxyNotFoundAnywhere(404, "Cannot GET /api/")).toBe(true);
+		expect(isProxyNotFoundAnywhere(200, "Cannot GET /api")).toBe(false);
+		expect(isProxyNotFoundAnywhere(401, "Cannot GET /api")).toBe(false);
+		expect(isProxyNotFoundAnywhere(404, "<p>Servers say Cannot GET /api when ...</p>")).toBe(true);
+	});
 });
 
 describe("the control", () => {
@@ -160,6 +213,12 @@ describe("the control", () => {
 describe("the state of one application", () => {
 	test("rule 2: the control on the start page and a 401 with the JSON error is found", () => {
 		expect(appState(answered(401, APP_ERROR), CONTROL_START, false)).toEqual({ state: "found", reason: null });
+	});
+
+	test("rule 2 needs the control to answer with the start page: a 200 without the mark is not it", () => {
+		const control200 = answered(200, OTHER_PAGE);
+		expect(appState(answered(401, APP_ERROR), control200, true)).toEqual({ state: "unknown", reason: "login-required" });
+		expect(appState(START, control200, true)).toEqual({ state: "unknown", reason: "unrecognised" });
 	});
 
 	test("rule 3: the control on the start page and the start page too is not-found only beside another found app", () => {
@@ -175,7 +234,10 @@ describe("the state of one application", () => {
 	test("rule 4: any other 401, a 403, or a redirect to a login page is login-required", () => {
 		expect(appState(answered(401, "Unauthorized"), CONTROL_START, false)).toEqual({ state: "unknown", reason: "login-required" });
 		expect(appState(answered(403, "Forbidden"), CONTROL_START, true)).toEqual({ state: "unknown", reason: "login-required" });
-		expect(appState(answered(302, "", true), CONTROL_START, false)).toEqual({ state: "unknown", reason: "login-required" });
+		expect(appState(answered(302, "", { loginRedirect: true }), CONTROL_START, false)).toEqual({
+			state: "unknown",
+			reason: "login-required"
+		});
 	});
 
 	test("rule 1: a failed request is no-answer and a 5xx is server-error, before anything else", () => {
@@ -187,7 +249,10 @@ describe("the state of one application", () => {
 		expect(appState(answered(404, "no route"), CONTROL_START, true)).toEqual({ state: "unknown", reason: "unrecognised" });
 		expect(appState(answered(429, "slow down"), CONTROL_START, false)).toEqual({ state: "unknown", reason: "unrecognised" });
 		expect(appState(answered(200, OTHER_PAGE), CONTROL_START, true)).toEqual({ state: "unknown", reason: "unrecognised" });
-		expect(appState(answered(302, "", false), CONTROL_START, false)).toEqual({ state: "unknown", reason: "unrecognised" });
+		expect(appState(answered(302, "", { loginRedirect: false }), CONTROL_START, false)).toEqual({
+			state: "unknown",
+			reason: "unrecognised"
+		});
 	});
 
 	test("a control that is not the start page: the app is still judged by the rules that need no control", () => {
