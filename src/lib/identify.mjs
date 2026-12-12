@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T14:16:56-08:00 (1797113816)
+ *	@Last modified time: 2026-12-12T14:37:37-08:00 (1797115057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -317,7 +317,8 @@ function isStatusShape(parsed) {
  *   unverified: string[],
  * }>} `evidence` lists every request made, in order, with the signal it tests, the HTTP status (null when
  *   no answer came; `error` then names the failure class), whether the signal matched, and whether the
- *   signal is backed by a community client (`verified`). `unverified` lists the matched signals that are
+ *   signal is backed by a public source — a community client, or the answers the devices seen for
+ *   lib-unifi#59 gave (`verified`). `unverified` lists the matched signals that are
  *   not: a result that rests on one is only as good as unifi-cli's behaviour. No body or header value is returned.
  * @throws {ConfigError} CONFIG_BASE_URL_REQUIRED, CONFIG_FETCH_REQUIRED, CONFIG_BASE_URL_INVALID,
  *   CONFIG_BASE_URL_USERINFO, CONFIG_BASE_URL_QUERY, CONFIG_BASE_URL_FRAGMENT, CONFIG_BASE_URL_SCHEME,
@@ -394,12 +395,13 @@ async function identify({ fetchFn, origin, timeoutMs }) {
 			evidence.push({ signal: "root-ok", path: rootPath, status: rootStatus, matched: false, verified: true, error: read.error });
 			return finish("unknown");
 		}
+		const rootContentType = first.response.headers?.get?.("content-type") ?? null;
 		if (MANAGE_BASE.test(read.text)) {
 			evidence.push({ signal: "root-manage-page", path: rootPath, status: rootStatus, matched: true, verified: true });
 			return finish("standalone");
 		}
-		// The console's start page (lib-unifi#59): either mark ends the check after one request.
-		if (isStartPage(rootStatus, read.text)) {
+		// The console's start page (lib-unifi#59): 200 HTML with either mark ends the check after one request.
+		if (isStartPage(rootStatus, rootContentType, read.text)) {
 			evidence.push({ signal: "root-unifi-os", path: rootPath, status: rootStatus, matched: true, verified: true });
 			return finish("unifi-os");
 		}

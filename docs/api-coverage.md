@@ -207,7 +207,7 @@ Not a controller endpoint: an opt-in helper that guesses the controller's addres
 
 ## Credential-free controller identification (no unifi-cli source)
 
-Not ported from unifi-cli: a check that runs before `createUnifi` and sends no credential, built on the detection requests `src/lib/probe.mjs` already makes after login (`/proxy/network/api`, `/proxy/protect/api`, `redirect: "manual"`) plus the unauthenticated root and `/status` answers community clients use.
+Not ported from unifi-cli: a check that runs before `createUnifi` and sends no credential, built on the detection requests `src/lib/probe.mjs` already makes after login (`/proxy/network/api`, the control `/proxy/no-such-app/api`, `/proxy/protect/api`, `redirect: "manual"`) plus the unauthenticated root, `/api/system` and `/status` answers.
 
 | request                                                                                             | lib-unifi export                                            | status                                                                                                                                                                                                                           |
 | --------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -467,8 +467,8 @@ Every route the library can send, one row per operation, lane and route: 145 row
 | `detect.status` | 2 | `detect.status@legacy:proxy-status` | `GET /proxy/network/status` | legacy | unifi-os | any | yes | doc | no |
 | `detect.sysinfo` | 1 | `detect.sysinfo@legacy:stat-sysinfo` | `GET api/s/{site}/stat/sysinfo` | legacy | any | any | yes | cli | yes |
 | `detect.sites` | 1 | `detect.sites@legacy:stat-sites` | `GET api/stat/sites` | legacy | any | any | yes | cli | yes |
-| `detect.host` | 1 | `detect.host@legacy:proxy-network` | `GET /proxy/network/api` | legacy | unifi-os | any | yes | rec | yes |
-| `detect.host` | 2 | `detect.host@legacy:proxy-protect` | `GET /proxy/protect/api` | legacy | unifi-os | any | yes | rec | yes |
+| `detect.host` | 1 | `detect.host@legacy:proxy-network` | `GET /proxy/network/api` | legacy | unifi-os | any | yes | rec | no |
+| `detect.host` | 2 | `detect.host@legacy:proxy-protect` | `GET /proxy/protect/api` | legacy | unifi-os | any | yes | rec | no |
 | `detect.system` | 1 | `detect.system@legacy:api-system` | `GET /api/system` | legacy | unifi-os | any | yes | rec | yes |
 | `detect.control` | 1 | `detect.control@legacy:proxy-no-such-app` | `GET /proxy/no-such-app/api` | legacy | unifi-os | any | yes | rec | yes |
 | `detect.info` | 1 | `detect.info@legacy:proxy-api-info` | `GET /proxy/network/api/info` | legacy | unifi-os | unknown | no (needs a standalone capture first) | cli | no |

@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T05:34:45-08:00 (1797082485)
+ *	@Last modified time: 2026-12-12T14:37:38-08:00 (1797115058)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -39,8 +39,8 @@ import { classify, envelopeError } from "./classify.mjs";
  * 2. **Legacy controller API** (needs legacy credentials): login, then the
  *    endpoint-type detection from unifi-cli (`stat/sysinfo` version >= 7.4 ->
  *    `unifi_os_v2`, else `unifi_os_v1`; `stat/sites`; the Protect bootstrap;
- *    final fallback `legacy`), and the UDM/NVR probes on `/proxy/network/api`
- *    and `/proxy/protect/api`. `rest/networkconf` and `stat/sta` prove the
+ *    final fallback `legacy`), and the UDM/NVR detection on `/proxy/network/api`, the control
+ *    `/proxy/no-such-app/api` and `/proxy/protect/api` (#62). `rest/networkconf` and `stat/sta` prove the
  *    networks/clients reads, `rest/user/{id}` the fixed-IP write. Static DNS
  *    records live on `v2/api/site/{site}/static-dns` (UniFi OS) or
  *    `api/s/{site}/rest/static-dns` (older). Each ready family is tried in the walk's order and the first to answer is named in

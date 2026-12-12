@@ -6,8 +6,8 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-12-12T14:10:24-08:00 (1797113424)
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-12T14:37:42-08:00 (1797115062)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -282,7 +282,8 @@ describe("detect.host: the kind from the shared app rules", () => {
 		["the control", "/proxy/no-such-app/api"],
 		["Protect", "/proxy/protect/api"]
 	])("a pin mismatch on %s rejects the detection, it is not an answer", async (_name, path) => {
-		const inner = mockFetch([app401("/proxy/network/api"), startPage("/proxy/no-such-app/api")]);
+		// Network must not be found, or the detection stops before the request that is pinned.
+		const inner = mockFetch([route("/proxy/network/api", { status: 404, body: "Not Found" }), startPage("/proxy/no-such-app/api")]);
 		const fetch = async (url, init) => {
 			if (new URL(String(url)).pathname === path) throw new TlsPinError("TLS_PIN_MISMATCH", "the key matched none of the pins");
 			return inner(url, init);

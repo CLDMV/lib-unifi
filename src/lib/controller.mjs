@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T00:02:31-08:00 (1796889751)
+ *	@Last modified time: 2026-12-12T14:37:36-08:00 (1797115056)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -25,7 +25,7 @@
  *
  * 1. the login type: a UniFi OS login is `unifi-os`, a standalone `:8443` login is `standalone`;
  * 2. console-only sysinfo fields (`udm_version`, `console_display_version`, `ubnt_device_type`): `unifi-os`. Their absence proves nothing;
- * 3. the Network proxy host answering: `unifi-os`;
+ * 3. the probe's host detection deciding `udm` (the shared application rules, #62): `unifi-os`;
  * 4. the Integration API answering at the default base (an official-only instance): `unifi-os`. A caller-configured base says nothing.
  */
 
@@ -109,7 +109,7 @@ export function versionReadings(inputs = {}) {
  * }} inputs
  *   `loginType` is "unifi-os" or "standalone" (anything else is ignored); `sysinfo` the `stat/sysinfo` row; `sites` the `stat/sites` row and
  *   `status` the `/status` document's `meta`, each only when the probe read it (a version is read from either only when it is a plain object);
- *   `hostKind` what the host detection answered ("udm" when `/proxy/network/api` did); `official` is set when the Integration API `info` answered.
+ *   `hostKind` what the probe's host detection decided — `udm` or `nvr` from the shared application rules (#62), else null; `official` is set when the Integration API `info` answered.
  * @returns {{
  *   surface: "unifi-os"|"standalone"|null,
  *   surfaceFrom: string[],

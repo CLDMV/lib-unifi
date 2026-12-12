@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T08:08:49-08:00 (1796918929)
+ *	@Last modified time: 2026-12-12T14:37:39-08:00 (1797115059)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -23,7 +23,7 @@
  * A range is a recorded fact about where a route is known to be served, never a guess made from a refusal. A refusal is kept as an
  * `evidence` entry on the row; a range changes only on a documented source or on a successful answer outside it.
  *
- * Confidence: rec = a recording; doc = a release note or a community client documents it; cli = unifi-cli's own check; guess = unverified.
+ * Confidence: rec = a recording, or an answer seen on a real console and cited on the row; doc = a release note or a community client documents it; cli = unifi-cli's own check; guess = unverified.
  *
  * @typedef {{ min: string|null, max: string|null }} Range inclusive min, exclusive max, dotted numeric; {min:null,max:null} = any version
  * @typedef {{ outcome: "answered"|"empty"|"refused"|"denied", status: number, surface: string, network: string, role?: string, ref: string }} Evidence
@@ -52,14 +52,14 @@
  * @property {string|null} blockedBy the issue that makes it ready
  * @property {"rec"|"doc"|"cli"|"guess"} confidence strongest source for the range
  * @property {string[]} sources citations
- * @property {boolean} verified true when a recording shows the row answering
+ * @property {boolean} verified true when a recording, or an answer seen on a real console and cited on the row, shows the row answering
  * @property {Evidence[]} evidence
  * @property {{ type: string, bucket: string, key: string }[]} compat where the row sat in the old endpoint table
  */
 
 const ANY = { min: null, max: null };
 const REC = "lib-unifi#1 recording";
-/** The console the answers of lib-unifi#59 were seen on: one console and one recorder, both on UniFi OS 6.0, every request without a login. */
+/** The console the answers of lib-unifi#59 were seen on: a UniFi OS 6.0 console, every request without a login. */
 const SEEN = "lib-unifi#59 (a UniFi OS 6.0 console, seen without a login)";
 
 /** A recorded outcome on the #1 console (UniFi OS, Network 10.x). */
@@ -977,9 +977,10 @@ const CLOSURE_ROWS = [
 		verified: true,
 		evidence: [answered()]
 	}),
-	// What these two paths answer without a login (lib-unifi#59): 401 with the JSON error object when the console answers the application `found`, the
-	// start page when it answers it `not-found` — the same as a made-up name. The old `Cannot GET /api` 404 unifi-cli's check matches is its own signal,
-	// unchanged.
+	// What these two paths answer without a login (lib-unifi#59), in the table's own vocabulary: `denied` 401 with the JSON error object is
+	// what an application the console answers `found` gives — the route is served and wants a login; `refused` 200 start page is what an
+	// application the console answers `not-found` gives — the same as a made-up name, the route is not served for it. The old `Cannot GET /api`
+	// 404 unifi-cli's check matches is its own signal, unchanged. Neither answer is a usable answer, so neither row is verified.
 	legacy({
 		id: "detect.host@legacy:proxy-network",
 		op: "detect.host",
@@ -990,8 +991,8 @@ const CLOSURE_ROWS = [
 		surface: "unifi-os",
 		confidence: "rec",
 		sources: ["unifi-cli", SEEN],
-		verified: true,
-		evidence: [seen("refused", 401), seen("answered", 200)]
+		verified: false,
+		evidence: [seen("denied", 401), seen("refused", 200)]
 	}),
 	legacy({
 		id: "detect.host@legacy:proxy-protect",
@@ -1003,8 +1004,8 @@ const CLOSURE_ROWS = [
 		surface: "unifi-os",
 		confidence: "rec",
 		sources: ["unifi-cli", SEEN],
-		verified: true,
-		evidence: [seen("refused", 401), seen("answered", 200)]
+		verified: false,
+		evidence: [seen("denied", 401), seen("refused", 200)]
 	}),
 	// The console's system-info answer and the control (`identifyController`'s last request and the shared rules' control, lib-unifi#59 and
 	// #61): read with no credential and no session, like `detect.root` above — for the record, nothing walks them.
