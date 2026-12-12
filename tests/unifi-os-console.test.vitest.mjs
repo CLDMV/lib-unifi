@@ -20,12 +20,21 @@
  */
 
 import { describe, expect, test } from "vitest";
-import { CONTROL_PATH, appState, hasJsonError, isConsoleSystemInfo, isLoginRedirect, isProxyNotFound, isStartPage } from "../src/lib/drivers/unifi-os/console.mjs";
+import {
+	CONTROL_PATH,
+	appState,
+	hasJsonError,
+	isConsoleSystemInfo,
+	isLoginRedirect,
+	isProxyNotFound,
+	isStartPage
+} from "../src/lib/drivers/unifi-os/console.mjs";
 
 /** A hand-written UniFi OS start page: the title mark and nothing else of note. */
-const START_PAGE_TITLE = "<!doctype html><html><head><title>UniFi OS</title></head><body><div id=\"app\"></div></body></html>";
+const START_PAGE_TITLE = '<!doctype html><html><head><title>UniFi OS</title></head><body><div id="app"></div></body></html>';
 /** The same page, carrying only the manifest mark. */
-const START_PAGE_MANIFEST = "<!doctype html><html><head><script src=\"/app.manifest.js\"></script></head><body>UNIFI_OS_MANIFEST</body></html>";
+const START_PAGE_MANIFEST =
+	'<!doctype html><html><head><script src="/app.manifest.js"></script></head><body>UNIFI_OS_MANIFEST</body></html>';
 /** A page that is not a console's: no mark anywhere. */
 const OTHER_PAGE = "<html><body><h1>Home gateway</h1></body></html>";
 /** The JSON an installed application's 401 answers with. */
@@ -84,7 +93,7 @@ describe("the /api/system answer", () => {
 	test("a body that is not an object is not", () => {
 		expect(isConsoleSystemInfo(200, "[]")).toBe(false);
 		expect(isConsoleSystemInfo(200, "null")).toBe(false);
-		expect(isConsoleSystemInfo(200, "\"x\"")).toBe(false);
+		expect(isConsoleSystemInfo(200, '"x"')).toBe(false);
 		expect(isConsoleSystemInfo(200, "{ not json")).toBe(false);
 	});
 

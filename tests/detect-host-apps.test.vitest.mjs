@@ -6,8 +6,8 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-12-12T14:10:24-08:00 (1797113424)
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-12T14:17:01-08:00 (1797113821)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -65,11 +65,7 @@ describe("detect.host: the kind from the shared app rules", () => {
 	});
 
 	test("the recorder pattern: Network answers the start page, Protect 401 with the JSON error: nvr after three requests", async () => {
-		const { auth, calls } = closure([
-			startPage("/proxy/network/api"),
-			startPage("/proxy/no-such-app/api"),
-			app401("/proxy/protect/api")
-		]);
+		const { auth, calls } = closure([startPage("/proxy/network/api"), startPage("/proxy/no-such-app/api"), app401("/proxy/protect/api")]);
 		expect(await auth.call("detect.host")).toBe("nvr");
 		expect(paths(calls)).toEqual(["/proxy/network/api", "/proxy/no-such-app/api", "/proxy/protect/api"]);
 	});
@@ -98,7 +94,11 @@ describe("detect.host: the kind from the shared app rules", () => {
 	});
 
 	test("a console that answers every path with the start page: nothing is found, unknown", async () => {
-		const { auth, calls } = closure([startPage("/proxy/network/api"), startPage("/proxy/no-such-app/api"), startPage("/proxy/protect/api")]);
+		const { auth, calls } = closure([
+			startPage("/proxy/network/api"),
+			startPage("/proxy/no-such-app/api"),
+			startPage("/proxy/protect/api")
+		]);
 		expect(await auth.call("detect.host")).toBe("unknown");
 		expect(paths(calls)).toEqual(["/proxy/network/api", "/proxy/no-such-app/api", "/proxy/protect/api"]);
 	});
@@ -113,13 +113,17 @@ describe("detect.host: the kind from the shared app rules", () => {
 		expect(paths(calls)).toEqual(["/proxy/network/api", "/proxy/no-such-app/api", "/proxy/protect/api"]);
 	});
 
-	test("the control never answers (a timeout): unknown", { timeout: 5000 }, async () => {
+	test("the control never answers (the signal fires on a fetch that honours it): unknown", { timeout: 5000 }, async () => {
 		const inner = mockFetch([app401("/proxy/network/api"), app401("/proxy/protect/api")]);
 		const seen = [];
 		const fetch = async (url, init) => {
 			const pathname = new URL(String(url)).pathname;
 			seen.push(pathname);
-			if (pathname === "/proxy/no-such-app/api") return new Promise(() => {});
+			if (pathname === "/proxy/no-such-app/api") {
+				return new Promise((_resolve, reject) => {
+					init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+				});
+			}
 			return inner(url, init);
 		};
 		const auth = createLegacyAuth({

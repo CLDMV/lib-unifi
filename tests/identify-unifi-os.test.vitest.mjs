@@ -6,8 +6,8 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-12-12T14:10:24-08:00 (1797113424)
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-12T14:17:06-08:00 (1797113826)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -196,6 +196,9 @@ describe("identifyController: /api/system is the last word after a 200 root with
 		const result = await identifyController({ baseUrl: BASE, fetch });
 		expect(result.kind).toBe("not-unifi");
 		expect(paths(calls)).toEqual(["/", "/proxy/network/api", "/proxy/protect/api", "/api/system"]);
-		expect(result.evidence.every((entry) => !entry.matched)).toBe(true);
+		// The root 200 is matched as a 200 root (root-ok); none of the deciding signals matches.
+		for (const name of ["proxy-network-api", "proxy-protect-api", "system-info"]) {
+			expect(signal(result, name), name).toMatchObject({ matched: false });
+		}
 	});
 });
