@@ -96,8 +96,9 @@ describe("the UniFi OS start page", () => {
 		expect(isStartPage(200, "application/json", JSON.stringify({ note: "<title>UniFi OS</title>" }))).toBe(false);
 	});
 
-	test("a text/plain answer carrying a mark is not the start page", () => {
+	test("a text/plain answer carrying a mark is not the start page, even when the body starts with <", () => {
 		expect(isStartPage(200, "text/plain", "docs: <title>UniFi OS</title>")).toBe(false);
+		expect(isStartPage(200, "text/plain", "<title>UniFi OS</title>")).toBe(false);
 		expect(isStartPage(200, "text/plain; charset=utf-8", "UNIFI_OS_MANIFEST")).toBe(false);
 	});
 

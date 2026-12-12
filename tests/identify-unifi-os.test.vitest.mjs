@@ -122,8 +122,8 @@ describe("identifyController: the UniFi OS start page at the root", () => {
 		expect(paths(calls)).toEqual(["/", "/proxy/network/api", "/proxy/protect/api", "/api/system"]);
 	});
 
-	test("a text/plain root answer carrying a mark is not the start page: the check goes on", async () => {
-		const { fetch, calls } = stubFetch({ "/": () => plain("docs: <title>UniFi OS</title>") });
+	test("a text/plain root answer carrying a mark is not the start page, even one that starts with <: the check goes on", async () => {
+		const { fetch, calls } = stubFetch({ "/": () => plain("<title>UniFi OS</title>") });
 		const result = await identifyController({ baseUrl: BASE, fetch });
 		expect(result.kind).toBe("not-unifi");
 		expect(paths(calls)).toEqual(["/", "/proxy/network/api", "/proxy/protect/api", "/api/system"]);
