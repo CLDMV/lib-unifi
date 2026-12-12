@@ -139,7 +139,7 @@ export function isProxyNotFound(status, text) {
 /**
  * The old probe's form of the same 404, kept for `detect.host` so it keeps every 404 it accepted before: status 404 and the text anywhere in
  * the body — a JSON error, a plain HTML page, a trailing slash. `identifyController` keeps the strict `isProxyNotFound`; the probe's signal
- * is only ever one input to the shared rules beside the control, so the looser form is safe there and it is what unifi-cli's own check reads.
+ * is only ever one input to the shared rules beside the control, so the looser form is safe there, and the text anywhere in a 404 body is what unifi-cli's own check matched.
  * @param {number} status
  * @param {string} text the body, read through the caller's size limit
  * @returns {boolean}
