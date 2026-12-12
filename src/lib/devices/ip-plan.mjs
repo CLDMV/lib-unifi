@@ -205,7 +205,7 @@ export function buildPlan({ rows, occupantRows = rows, records, clientsKnown = t
 		if (current === found.ip) return { ...withTarget, action: "unchanged", reason: "reserved" };
 		let reason = "changed";
 		if (!fixedKnown) reason = "reservation-unknown";
-		else if (current === null && device.ip === found.ip) reason = "not-reserved";
+		else if (current === null && canonicalIpv4(device.ip) === found.ip) reason = "not-reserved";
 		return { ...withTarget, action: "set", reason };
 	});
 	const order = new Map();
@@ -294,6 +294,9 @@ export function buildPlan({ rows, occupantRows = rows, records, clientsKnown = t
 
 const badPlan = (message) => new ValidationError("VALIDATION_PLAN_INVALID", `devices.ip.apply plan: ${message}`);
 
+/** The canonical form of an IPv4 string (trimmed, no leading zeros); anything else comes back as it was. */
+const repaired = (value) => (typeof value === "string" ? (canonicalIpv4(value) ?? value) : value);
+
 /** A usable unicast host address: canonical dotted quad, first octet 1-223 but not 127, last octet 1-254. */
 function isHostAddress(value) {
 	if (typeof value !== "string" || !CANONICAL_IPV4.test(value) || !isIpv4(value)) return false;
@@ -332,10 +335,12 @@ export function validatePlan(plan) {
 			current: typeof current === "string" ? (canonicalIpv4(current) ?? current) : null
 		};
 		if (action === "set") {
-			const { id, name, target, reason, conflictsWith, after } = raw;
+			const { id, name, reason, conflictsWith, after } = raw;
+			// A padded or zero-led address is repaired, as every other leaf does; what is still not an address after that is refused.
+			const target = repaired(raw.target);
 			if (copy.mac === null) throw badPlan(`${where}.mac must be a MAC address`);
 			if (!isHostAddress(target)) throw badPlan(`${where}.target must be a host IPv4 address (dotted quad, last octet 1-254)`);
-			if (current !== null && current !== undefined && !isHostAddress(current))
+			if (current !== null && current !== undefined && !isHostAddress(repaired(current)))
 				throw badPlan(`${where}.current must be null or a host IPv4 address`);
 			if (!SET_REASONS.has(reason)) throw badPlan(`${where}.reason "${String(reason)}" is not a reason for a set entry`);
 			if (conflictsWith !== undefined) throw badPlan(`${where} carries conflictsWith and cannot be a set entry`);

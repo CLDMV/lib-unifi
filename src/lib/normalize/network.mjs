@@ -30,7 +30,7 @@
 
 import { linkRaw } from "../enrich/raw.mjs";
 import { firstOf } from "./fields.mjs";
-import { isIpv4 } from "./client.mjs";
+import { canonicalIpv4, isIpv4 } from "./client.mjs";
 
 /**
  * Converts a dotted-decimal netmask to a CIDR prefix length.
@@ -111,6 +111,16 @@ export function networkByAddress(networks, ip) {
 }
 
 /**
+ * A host address in canonical dotted form (trimmed, no leading zeros) when it is an IPv4 address, so a padded host is placed the way
+ * `ip_subnet`'s is; anything else comes back as it was. Only the `cidr` is built from it: the `gateway` stays as the controller sent it.
+ * @param {unknown} value
+ * @returns {unknown}
+ */
+function repairedHost(value) {
+	return canonicalIpv4(value) ?? value;
+}
+
+/**
  * Builds the network-form CIDR (network address plus prefix, host bits masked) for a host address and a prefix length.
  * Octets are read as decimal, so a leading zero does not make one octal (`010` is 10).
  * @param {unknown} address a dotted-decimal IPv4 address
@@ -163,7 +173,7 @@ const LEGACY_CIDR_READERS = [
 		from: "ipaddr+ipaddr_subnet",
 		read: (row) => {
 			const prefix = netmaskToPrefix(row.ipaddr_subnet);
-			return prefix !== null ? (networkCidr(row.ipaddr, prefix)?.cidr ?? null) : null;
+			return prefix !== null ? (networkCidr(repairedHost(row.ipaddr), prefix)?.cidr ?? null) : null;
 		}
 	}
 ];
@@ -193,7 +203,7 @@ const LEGACY_GATEWAY_READERS = [
  * `192.0.2.0/24`) is read first. A row without it, or with a malformed one (no
  * prefix, prefix over 32, not an IPv4 address), falls back to `ipaddr` +
  * `ipaddr_subnet` (the netmask pair older controllers send; `gateway` is
- * `ipaddr` and `cidr` the network address plus the mask's prefix), and a row
+ * `ipaddr` as sent, and `cidr` the network address plus the mask's prefix), and a row
  * with neither (WAN rows) has `cidr` and `gateway` null. `cidr` is always the
  * network form (host bits masked), never the host address with a prefix; the
  * host stays in `gateway`. Octets are read as decimal, so a leading zero does
@@ -248,7 +258,7 @@ export function officialNetworkFromDetail(detail) {
 	if (!detail || typeof detail !== "object") return null;
 	const v4 = detail.ipv4Configuration && typeof detail.ipv4Configuration === "object" ? detail.ipv4Configuration : null;
 	const dhcp = v4?.dhcpConfiguration && typeof v4.dhcpConfiguration === "object" ? v4.dhcpConfiguration : null;
-	const cidr = v4 ? (networkCidr(v4.hostIpAddress, v4.prefixLength)?.cidr ?? null) : null;
+	const cidr = v4 ? (networkCidr(repairedHost(v4.hostIpAddress), v4.prefixLength)?.cidr ?? null) : null;
 	const servers = Array.isArray(dhcp?.dnsServerIpAddressesOverride)
 		? dhcp.dnsServerIpAddressesOverride.filter((ip) => typeof ip === "string" && ip !== "")
 		: [];

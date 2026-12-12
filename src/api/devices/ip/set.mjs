@@ -18,7 +18,7 @@ import { ApiError, ValidationError } from "../../../lib/errors.mjs";
 import { resolveWritableLane } from "../../../lib/ip-lane.mjs";
 import { walkLegacyRows } from "../../../lib/crud.mjs";
 import { readSetOptions, requireAddress, writeDeviceConfig } from "../../../lib/device-config.mjs";
-import { normalizeMac } from "../../../lib/normalize/client.mjs";
+import { canonicalIpv4, normalizeMac } from "../../../lib/normalize/client.mjs";
 
 /**
  * @fileoverview `devices.ip.set(device, ip, options)`: sets the fixed address of an ADOPTED device (an AP or switch; gateways are refused)
@@ -29,8 +29,9 @@ import { normalizeMac } from "../../../lib/normalize/client.mjs";
  * The device (a MAC, any case, colons or dashes, or the `_id` of a `devices.list()` row) is read again from `stat/device`
  * before every write, and refused when it is not found (a 404-shaped `ApiError`), is not adopted
  * (`VALIDATION_DEVICE_NOT_ADOPTED`) or has no `config_network` block (`VALIDATION_DEVICE_NO_NETWORK_CONFIG`). The address
- * must be canonical: a dotted quad with no leading zeros and no spaces, a usable host address under the netmask. A padded
- * or zero-prefixed string is refused, never repaired (`010` is octal to some parsers). Nothing is derived: the payload is the device's
+ * is repaired the way `clients.fixed.ip.set` repairs it (trimmed, leading zeros dropped: `192.0.2.050` is sent as `192.0.2.50`) and must then be
+ * a dotted quad that is a usable host address under the netmask; what is not an IPv4 address after that (an octet over 255, a hostname, a number,
+ * an empty string) is refused. The netmask, gateway and DNS options are not repaired. Nothing is derived: the payload is the device's
  * current `config_network` with `type: "static"`, `ip`, `netmask` and `gateway` set, and the netmask and gateway are the
  * options' or else the device's own; if neither has one the call is refused (`VALIDATION_DEVICE_NETMASK_REQUIRED`,
  * `VALIDATION_DEVICE_GATEWAY_REQUIRED`). The device's own values count only when its current block is `type: "static"`: the `ip`, `netmask`,
@@ -68,7 +69,9 @@ export default async function set(device, ip, options = {}) {
 		throw new ValidationError("VALIDATION_DEVICE_REQUIRED", "devices.ip.set needs the device's MAC or _id");
 	}
 	const read = readSetOptions(options);
-	requireAddress(ip, "the address");
+	// A padded or zero-led address is repaired, as in clients.fixed.ip.set; what is still not an address after that is refused.
+	const address = canonicalIpv4(ip) ?? ip;
+	requireAddress(address, "the address");
 
 	const lane = resolveWritableLane("device", await self.capabilities(), read.via);
 
@@ -77,5 +80,5 @@ export default async function set(device, ip, options = {}) {
 	const rows = (await walkLegacyRows("devices.list")).data;
 	const row = (Array.isArray(rows) ? rows : []).find((entry) => (mac ? normalizeMac(entry?.mac) === mac : entry?._id === wanted));
 	if (!row) throw new ApiError(404, null, `no device ${mac ?? wanted} is listed by the controller`);
-	return writeDeviceConfig({ row, ip, options: read, dryRun: read.dryRun, lane });
+	return writeDeviceConfig({ row, ip: address, options: read, dryRun: read.dryRun, lane });
 }

@@ -206,8 +206,14 @@ describe("devices.ip.apply repairs the plan's addresses", () => {
 	test("a padded current is the same address as a canonical target: the entry's own reservation", async () => {
 		const { unifi, fetch } = await open(world());
 		const plan = planOf(entry(1, { current: "198.51.100.045" }));
-		await expect(unifi.devices.ip.apply(plan)).rejects.toMatchObject({ code: "VALIDATION_PLAN_INVALID" });
-		await expect(unifi.devices.ip.apply(plan, { dryRun: true })).rejects.toMatchObject({ code: "VALIDATION_PLAN_INVALID" });
+		await expect(unifi.devices.ip.apply(plan)).rejects.toMatchObject({
+			code: "VALIDATION_PLAN_INVALID",
+			message: expect.stringContaining("its own current")
+		});
+		await expect(unifi.devices.ip.apply(plan, { dryRun: true })).rejects.toMatchObject({
+			code: "VALIDATION_PLAN_INVALID",
+			message: expect.stringContaining("its own current")
+		});
 		expect(writeCalls(fetch)).toHaveLength(0);
 		await unifi.slothlet.shutdown();
 	});
@@ -216,7 +222,10 @@ describe("devices.ip.apply repairs the plan's addresses", () => {
 		const { unifi, fetch } = await open(world());
 		const mover = entry(2, { target: T(46), current: " 198.51.100.045" });
 		const plan = planOf(entry(1), mover);
-		await expect(unifi.devices.ip.apply(plan)).rejects.toMatchObject({ code: "VALIDATION_PLAN_INVALID" });
+		await expect(unifi.devices.ip.apply(plan)).rejects.toMatchObject({
+			code: "VALIDATION_PLAN_INVALID",
+			message: expect.stringContaining("is held by")
+		});
 		expect(writeCalls(fetch)).toHaveLength(0);
 		// With the order stated, the same padded current passes validation.
 		const ordered = planOf(entry(1, { after: [mac(2)] }), mover);
@@ -228,7 +237,10 @@ describe("devices.ip.apply repairs the plan's addresses", () => {
 	test("a padded target equal to another set entry's target is the same address", async () => {
 		const { unifi, fetch } = await open(world());
 		const plan = planOf(entry(1), entry(2, { target: "198.51.100.045" }));
-		await expect(unifi.devices.ip.apply(plan)).rejects.toMatchObject({ code: "VALIDATION_PLAN_INVALID" });
+		await expect(unifi.devices.ip.apply(plan)).rejects.toMatchObject({
+			code: "VALIDATION_PLAN_INVALID",
+			message: expect.stringContaining("two set entries for the address")
+		});
 		expect(writeCalls(fetch)).toHaveLength(0);
 		await unifi.slothlet.shutdown();
 	});
@@ -246,8 +258,14 @@ describe("devices.ip.apply repairs the plan's addresses", () => {
 	])("still refuses a target that is %s", async (_label, target) => {
 		const { unifi, fetch } = await open(world());
 		const plan = planOf(entry(1, { target }));
-		await expect(unifi.devices.ip.apply(plan)).rejects.toMatchObject({ code: "VALIDATION_PLAN_INVALID" });
-		await expect(unifi.devices.ip.apply(plan, { dryRun: true })).rejects.toMatchObject({ code: "VALIDATION_PLAN_INVALID" });
+		await expect(unifi.devices.ip.apply(plan)).rejects.toMatchObject({
+			code: "VALIDATION_PLAN_INVALID",
+			message: expect.stringContaining("target must be a host IPv4 address")
+		});
+		await expect(unifi.devices.ip.apply(plan, { dryRun: true })).rejects.toMatchObject({
+			code: "VALIDATION_PLAN_INVALID",
+			message: expect.stringContaining("target must be a host IPv4 address")
+		});
 		expect(writeCalls(fetch)).toHaveLength(0);
 		await unifi.slothlet.shutdown();
 	});
@@ -258,7 +276,10 @@ describe("devices.ip.apply repairs the plan's addresses", () => {
 		["a number", 5]
 	])("still refuses a current that is %s", async (_label, current) => {
 		const { unifi, fetch } = await open(world());
-		await expect(unifi.devices.ip.apply(planOf(entry(1, { current })))).rejects.toMatchObject({ code: "VALIDATION_PLAN_INVALID" });
+		await expect(unifi.devices.ip.apply(planOf(entry(1, { current })))).rejects.toMatchObject({
+			code: "VALIDATION_PLAN_INVALID",
+			message: expect.stringContaining("current must be null or a host IPv4 address")
+		});
 		expect(writeCalls(fetch)).toHaveLength(0);
 		await unifi.slothlet.shutdown();
 	});
@@ -272,7 +293,10 @@ describe("devices.ip.apply repairs the plan's addresses", () => {
 			{ current: "198.51.100.045" }
 		]) {
 			const skip = entry(2, { action: "skip", reason: "no-section", target: null, ...patch });
-			await expect(unifi.devices.ip.apply(planOf(entry(1), skip))).rejects.toMatchObject({ code: "VALIDATION_PLAN_INVALID" });
+			await expect(unifi.devices.ip.apply(planOf(entry(1), skip))).rejects.toMatchObject({
+				code: "VALIDATION_PLAN_INVALID",
+				message: expect.stringContaining("is held by")
+			});
 		}
 		expect(writeCalls(fetch)).toHaveLength(0);
 		await unifi.slothlet.shutdown();
