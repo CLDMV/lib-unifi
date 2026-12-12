@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T06:27:35-08:00 (1796912855)
+ *	@Last modified time: 2026-12-11T22:43:12-08:00 (1797057792)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -114,27 +114,67 @@ export function dhcpEnabledOf(lane, row, raw) {
 	return undefined;
 }
 
-/**
- * Whether the device is up from its `state`: legacy number 1, official `ONLINE` (any case); null when the row has no state.
- * @param {object} row
- * @returns {boolean|null}
- */
-export function readOnline(row) {
-	if (typeof row.state === "number") return row.state === 1;
-	if (typeof row.state === "string") return row.state.toUpperCase() === "ONLINE";
+/** The row's own `state`: legacy number 1, official `ONLINE` (any case); null when it is neither. Any other value of either type is offline. */
+function stateOnline(value) {
+	if (typeof value === "number") return value === 1;
+	if (typeof value === "string") return value.toUpperCase() === "ONLINE";
 	return null;
 }
 
 /**
- * Whether a device is online: its `state` when it has one, else a finite numeric `last_seen` (epoch seconds) within the last 600 seconds, the
- * rule unifi-cli used. The fallback depends on the clock, so the clock is an argument.
+ * The ucore block's `device_state` (UNVERIFIED: unifi-cli read it; no recording has shown it): number 1, or `ONLINE` / `CONNECTED` (any
+ * case), is online; number 0, or `OFFLINE` / `DISCONNECTED`, is offline. Any other value says nothing (null), never offline.
+ */
+function deviceStateOnline(value) {
+	if (typeof value === "number") return value === 1 ? true : value === 0 ? false : null;
+	if (typeof value !== "string") return null;
+	const lowered = value.trim().toLowerCase();
+	if (lowered === "online" || lowered === "connected") return true;
+	if (lowered === "offline" || lowered === "disconnected") return false;
+	return null;
+}
+
+/**
+ * Whether a device is online, from the first of these that answers (UNVERIFIED after the first two: unifi-cli read them; no recording has
+ * shown them), in this one order for `devices.list` and `topology.build`:
+ * 1. `state`: legacy number 1, official `ONLINE` (any case); any other value is offline.
+ * 2. a finite numeric `last_seen` (epoch seconds) less than 600 seconds old, the rule unifi-cli used; it depends on the clock, so the clock
+ *    is an argument, and without one this step is skipped.
+ * 3. `status`: `connected` (any case) is online (CLDMV/lib-unifi#36). Any other value says nothing.
+ * 4. the ucore block's `device_state` (CLDMV/lib-unifi#37); a value that is not recognised says nothing.
+ * @param {object} row the device row
+ * @param {number|null} nowMs the current time in milliseconds, or null to leave `last_seen` out
+ * @param {{ maxFutureSec?: number }} [options] `maxFutureSec`: a `last_seen` more than this many seconds after `nowMs` is not a time the controller could have written and says nothing (default: no limit, so a future `last_seen` reads as recent)
+ * @returns {boolean|null} null when no step answers
+ */
+export function onlineAt(row, nowMs, options = {}) {
+	const fromState = stateOnline(row.state);
+	if (fromState !== null) return fromState;
+	if (nowMs !== null && Number.isFinite(row.last_seen)) {
+		const nowSec = Math.floor(nowMs / 1000);
+		const limit = options.maxFutureSec;
+		if (limit === undefined || row.last_seen - nowSec <= limit) return nowSec - row.last_seen < LAST_SEEN_WINDOW_SEC;
+	}
+	if (typeof row.status === "string" && row.status.trim().toLowerCase() === "connected") return true;
+	const ucore = row.unifi_device_info_from_ucore;
+	return ucore && typeof ucore === "object" ? deviceStateOnline(ucore.device_state) : null;
+}
+
+/**
+ * Whether the device is up with no clock: `state`, then `status`, then the ucore `device_state` (see `onlineAt`); null when none answers.
+ * @param {object} row
+ * @returns {boolean|null}
+ */
+export function readOnline(row) {
+	return onlineAt(row, null);
+}
+
+/**
+ * `devices.list`'s `online`: `onlineAt` with the clock, and `undefined` when nothing answers.
  * @param {object} row the device row
  * @param {number} nowMs the current time in milliseconds
- * @returns {boolean|undefined} undefined when the row has neither a state nor a numeric `last_seen`
+ * @returns {boolean|undefined}
  */
 export function onlineOf(row, nowMs) {
-	const fromState = readOnline(row);
-	if (fromState !== null) return fromState;
-	if (Number.isFinite(row.last_seen)) return Math.floor(nowMs / 1000) - row.last_seen < LAST_SEEN_WINDOW_SEC;
-	return undefined;
+	return onlineAt(row, nowMs) ?? undefined;
 }

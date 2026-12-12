@@ -45,12 +45,14 @@
 import { ValidationError } from "../errors.mjs";
 import { normalizeMac } from "../normalize/client.mjs";
 import { networkByAddress, parseCidr } from "../normalize/network.mjs";
-import { readOnline } from "../enrich/rules.mjs";
+import { onlineAt } from "../enrich/rules.mjs";
 import { classifyDevice } from "../devices/classify.mjs";
 import { mergeRows } from "../devices/ip-plan.mjs";
 import { readDevice, readIdentities } from "../devices/row.mjs";
 
 export const TOPOLOGY_VERSION = 1;
+/** How far ahead of the clock a device's `last_seen` may be (clock skew between the controller and this host) before it says nothing. */
+const FUTURE_SEC = 600;
 const KIND_RANK = ["gateway", "switch", "ap", "nvr", "camera", "other", "unknown"];
 const OPTION_KEYS = new Set(["rows", "lane", "enrich"]);
 const ROW_KEYS = new Set(["devices", "clients", "networks"]);
@@ -122,11 +124,30 @@ function linkType(value) {
 	return "unknown";
 }
 
+const macOf = (value) => normalizeMac(typeof value === "string" ? value : "");
+
+/**
+ * The `port_idx` of the row's `port_table` entry whose `ifname` is `ifname`, or null when none matches or two ports share it (a name
+ * that does not single out one port is not a port). UNVERIFIED (unifi-cli; no recording yet).
+ */
+function ownPortByName(row, ifname) {
+	const wanted = text(ifname);
+	if (!wanted || !Array.isArray(row.port_table)) return null;
+	const found = row.port_table.filter(
+		(entry) => entry && typeof entry === "object" && isPort(entry.port_idx) && text(entry.ifname) === wanted
+	);
+	return found.length === 1 ? found[0].port_idx : null;
+}
+
 /**
  * The parent a device row names, from the first field that names one: the official `uplink.deviceId`, then the
  * legacy fields in order of how well they are documented: the current `uplink.uplink_mac`, then `last_uplink` (the previous uplink,
  * which may be stale; used only when nothing current is reported). `ptp_ap_mac`, `ptmp_ap_mac`, a device-level `uplink_mac`,
  * `switch_mac` and `gateway_mac` are not in the community clients' typings; they come after the documented fields, as UNVERIFIED fallbacks.
+ * When the link has no `type` of its own and reports no valid `uplink_remote_port` (a port on the parent means a cable) it is wireless when
+ * the uplink carries `ptp_ap_mac` or `ptmp_ap_mac` (UNVERIFIED, from unifi-cli; no recording yet). A device-level `uplink_mac` alone
+ * stays `unknown`: it names a parent, not a medium. The device's own port is `port_idx`, else the `port_idx` of the one `port_table`
+ * entry whose `ifname` is the uplink's `ifname`.
  * @param {object} row
  * @returns {{ ref: { mac?: string, id?: string }, port: number|null, localPort: number|null, type: string, source: string }|null}
  */
@@ -147,11 +168,12 @@ function deviceParent(row) {
 	for (const [source, value, link, remote, own] of candidates) {
 		const mac = normalizeMac(typeof value === "string" ? value : "");
 		if (!mac) continue;
-		const type = linkType(link.type);
+		let type = linkType(link.type);
+		if (type === "unknown" && !isPort(remote) && (macOf(link.ptp_ap_mac) || macOf(link.ptmp_ap_mac))) type = "wireless";
 		return {
 			ref: { mac },
 			port: type === "wireless" || !isPort(remote) ? null : remote,
-			localPort: isPort(own) ? own : null,
+			localPort: isPort(own) ? own : ownPortByName(row, link.ifname),
 			type,
 			source
 		};
@@ -261,7 +283,7 @@ const ensurePort = (node, idx) => {
 };
 
 /** Builds a working node from a device row (or a camera / recorder client row). */
-function makeNode(row, kind, parent, fields) {
+function makeNode(row, kind, parent, fields, nowMs) {
 	return {
 		id: fields.id,
 		mac: fields.mac,
@@ -269,7 +291,9 @@ function makeNode(row, kind, parent, fields) {
 		kind,
 		model: fields.model,
 		ip: fields.ip,
-		online: readOnline(row),
+		// `state`, then (only when the build has a clock) `last_seen`, `status`, the ucore state: the same order `devices.list` uses. A
+		// `last_seen` more than FUTURE_SEC ahead of the clock is not a time the controller could have written, so it says nothing here.
+		online: onlineAt(row, nowMs, { maxFutureSec: FUTURE_SEC }),
 		network: null,
 		uplink: null,
 		portMap: readPorts(row),
@@ -348,14 +372,19 @@ function compareRows(a, b) {
 /**
  * Builds the topology.
  * @param {{ devices: object[], clients: object[], networks: object[], sources: object, detailFailed?: string[] }} input
- *   `detailFailed` are the ids of devices whose detail read failed (official lane): they stay as orphans, `detail-unavailable`
+ *   `detailFailed` are the ids of devices whose detail read failed (official lane): they stay as orphans, `detail-unavailable`;
+ *   `now` is the clock, a function returning milliseconds, read once per build: with it a device with no `state` is online when its
+ *   `last_seen` is under 10 minutes old (UNVERIFIED, from unifi-cli; a `last_seen` more than 10 minutes ahead of the clock is ignored);
+ *   without it `last_seen` is never read
  * @returns {object} the tree (see the file overview)
  */
-export function buildTopology({ devices: deviceInput, clients: clientInput, networks, sources, detailFailed = [] }) {
+export function buildTopology({ devices: deviceInput, clients: clientInput, networks, sources, detailFailed = [], now = null }) {
 	// Rows that share a MAC are chosen between by lowest id, never by the order they arrived in.
 	const devices = [...deviceInput].sort(compareRows);
 	const clients = [...clientInput].sort(compareRows);
 	const failed = new Set(detailFailed);
+	// The clock is read once for the whole build, so every device is judged against the same instant.
+	const nowMs = now ? now() : null;
 	// Each row's identity, with a fallback MAC dropped when any other row has the same MAC: a row never takes another row's place.
 	const identities = readIdentities([...devices, ...clients]);
 	const nets = readNetworks(networks).map((network) => ({ ...network, parsed: parseCidr(network.cidr) }));
@@ -380,13 +409,13 @@ export function buildTopology({ devices: deviceInput, clients: clientInput, netw
 		sourceRows.set(node, row);
 		nodes.push(node);
 	};
-	for (const row of devices) register(makeNode(row, classifyDevice(row, { fallbacks: true }).kind, null, identities.get(row)), row);
+	for (const row of devices) register(makeNode(row, classifyDevice(row, { fallbacks: true }).kind, null, identities.get(row), nowMs), row);
 
 	const clientRows = [];
 	const merged = mergeRows(devices, clients, (row) => identities.get(row).mac);
 	for (const row of merged.slice(devices.length)) {
 		const kind = classifyDevice(row, { fallbacks: true }).kind;
-		if (kind === "camera" || kind === "nvr") register(makeNode(row, kind, null, identities.get(row)), row);
+		if (kind === "camera" || kind === "nvr") register(makeNode(row, kind, null, identities.get(row), nowMs), row);
 		else if (identities.get(row).mac) clientRows.push(row);
 		else skipped++;
 	}

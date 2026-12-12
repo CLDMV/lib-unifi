@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T21:19:52-08:00 (1796879992)
+ *	@Last modified time: 2026-12-11T23:14:59-08:00 (1797059699)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -32,6 +32,15 @@ import { enrichEnabled, fillClientMacs } from "../../lib/enrich/index.mjs";
  * node (wired ones with their port, wireless ones with their SSID). A device whose uplink cannot be resolved is in `orphans`
  * with its reason (`no-uplink`, `uplink-unknown`, `loop`), never dropped and never guessed; an uplink cycle is cut, reported in
  * `loops`, and its members are orphans; a client that names no parent, or one that is not in the site, is in `unattachedClients`.
+ * Later fallbacks, all UNVERIFIED (unifi-cli read them; no recording has shown them), read only when the fields before them give nothing: a
+ * device no uplink field places is looked up in the switches' port tables (`uplink.source` is `port_table.last_connection`; trunk ports are
+ * skipped (every port a placed device hangs from; a switch is read only when its own uplink port is known and nothing hangs from it on an unreported port, and a table that is not read still counts as conflicting evidence), switches are placed before everything else, and when a switch is still left unplaced (bar the one root of a gateway-less site) nothing is placed from the tables at all, the first pass included, one match is used, else the one port that is up, else the device stays an orphan; a row that says it is wireless is not looked up;
+ * a device is never its own parent and a loop is never closed by it); `online` reads `state`, then `last_seen` under 10 minutes old (from
+ * the time of the call, and with `enrich: false` too; a `last_seen` more than 10 minutes ahead is ignored), then `status` `connected`, then the ucore
+ * `device_state`; a link with no `type` and no port on the parent is wireless when it carries `ptp_ap_mac` or `ptmp_ap_mac`; and a device's own
+ * uplink port is found by `uplink.ifname` in its port table when `port_idx` is missing (one port only). A row whose MAC comes only from a later
+ * field (`client_mac`, `system_mac`, `mac_address`) loses it when any other row has that MAC.
+ *
  * The tree is finite, has no functions or cycles, and is in a fixed order (kind, then name, then MAC), so it round-trips through JSON.
  *
  * Cameras and recorders are leaf nodes: the controller lists them as clients (`stat/sta`), and a client row that
@@ -111,7 +120,7 @@ export default async function build(options = {}) {
 			sources.networks = "unavailable";
 		}
 	}
-	return buildTopology({ devices, clients, networks, sources, detailFailed });
+	return buildTopology({ devices, clients, networks, sources, detailFailed, now: () => Date.now() });
 }
 
 /**
