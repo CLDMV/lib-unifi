@@ -416,6 +416,8 @@ export function createLegacyAuth(auth) {
 			});
 			const cookies = cookieHeader(setCookies(res));
 			const csrfToken = res.headers.get("x-csrf-token");
+			// Only the headers are used; the body is released unread.
+			dropBody(res);
 			if (res.ok && cookies) {
 				setSession(key, {
 					cookies,
@@ -462,11 +464,14 @@ export function createLegacyAuth(auth) {
 				redirect: "manual"
 			});
 			const cookies = setCookies(res);
+			// Only the headers are used; the body is released unread.
+			const csrf = res.headers.get("x-csrf-token");
+			dropBody(res);
 			if (res.ok && cookies.some((cookie) => cookie.toLowerCase().startsWith("unifises"))) {
 				const header = cookieHeader(cookies);
 				setSession(key, {
 					cookies: header,
-					csrfToken: res.headers.get("x-csrf-token") ?? null,
+					csrfToken: csrf ?? null,
 					loggedIn: true,
 					// The fallback origin — the classic controller answered on :8443,
 					// and every later legacy request must carry that port.
@@ -595,6 +600,8 @@ export function createLegacyAuth(auth) {
 		if (closed) throw shutdownRefusal({ dispatchedRoute: plan.routeId });
 
 		if (res.status === 401 && relogin) {
+			// The expired answer's body is never read.
+			dropBody(res);
 			// Session expired mid-flight: clear it, log in again, retry once.
 			sessions.delete(site);
 			await login(site);
@@ -780,7 +787,10 @@ export function createLegacyAuth(auth) {
 				signal: AbortSignal.timeout(auth.timeoutMs),
 				redirect: "manual"
 			});
-			if (!res.ok) return null;
+			if (!res.ok) {
+				dropBody(res);
+				return null;
+			}
 			const body = JSON.parse(await readBodyText(res, MAX_BODY_BYTES));
 			return { data: body?.data?.[0] ?? null, body };
 		} catch (err) {
