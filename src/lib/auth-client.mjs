@@ -599,6 +599,7 @@ export function createLegacyAuth(auth) {
 		// r7 M-1, the fetch boundary: nothing further — least of all a
 		// re-login with the credentials — runs once the instance is closed. The request was already dispatched, so the refusal says so.
 		if (closed) {
+			dropBody(res);
 			throw shutdownRefusal({ dispatchedRoute: plan.routeId });
 		}
 
@@ -1073,6 +1074,7 @@ export function createOfficialTransport(transport) {
 		// shutdown stops here — no page walk, site-id walk or retry continues
 		// on it (the same boundary the legacy send has had since r7). The request was already dispatched, so the refusal says so.
 		if (closed) {
+			dropBody(res);
 			throw shutdownRefusal({ dispatchedRoute: routeId });
 		}
 		const text = await readBodyText(res, MAX_BODY_BYTES);
