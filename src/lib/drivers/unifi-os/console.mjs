@@ -19,8 +19,8 @@
  * from the start page and `/api/system`; the probe's `detect.host` (src/lib/auth-client.mjs) decides `udm`/`nvr` from the application
  * answers; `discoverController` (#59) reuses the same rules for its applications. Everything known here was seen on real devices without a
  * login (lib-unifi#59: one console and one recorder, both on UniFi OS 6.0): the root start page carries `UNIFI_OS_MANIFEST` or
- * `<title>UniFi OS</title>`; `/api/system` answers JSON with a text `hardware.shortname`; an installed application answers
- * `/proxy/<app>/api` with 401 and a JSON `error` object, and one that is not installed answers with the start page, the same as a made-up
+ * `<title>UniFi OS</title>`; `/api/system` answers JSON with a text `hardware.shortname`; an application the console answers `found` gives
+ * `/proxy/<app>/api` with 401 and a JSON `error` object, and one it answers `not-found` gives the start page, the same as a made-up
  * name. One control request (`CONTROL_PATH`) asks for a name that cannot exist: an application is only judged `found` or `not-found` when
  * the control answered with the start page — otherwise this console behaves in a way that has not been seen, and the answer is `unknown`.
  */
@@ -77,7 +77,7 @@ export function isConsoleSystemInfo(status, text) {
 }
 
 /**
- * True when a body is JSON whose `error` value is an object — the shape an installed application's 401 answers with
+ * True when a body is JSON whose `error` value is an object — the shape the 401 of an application the console answers `found` carries
  * (`{ "error": { "code", "message" } }`). The status is the caller's to check.
  * @param {string} text the body, read through the caller's size limit
  * @returns {boolean}

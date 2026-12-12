@@ -977,8 +977,8 @@ const CLOSURE_ROWS = [
 		verified: true,
 		evidence: [answered()]
 	}),
-	// What these two paths answer without a login (lib-unifi#59): 401 with the JSON error object when the application is installed, the
-	// start page when it is not — the same as a made-up name. The old `Cannot GET /api` 404 unifi-cli's check matches is its own signal,
+	// What these two paths answer without a login (lib-unifi#59): 401 with the JSON error object when the console answers the application `found`, the
+	// start page when it answers it `not-found` — the same as a made-up name. The old `Cannot GET /api` 404 unifi-cli's check matches is its own signal,
 	// unchanged.
 	legacy({
 		id: "detect.host@legacy:proxy-network",

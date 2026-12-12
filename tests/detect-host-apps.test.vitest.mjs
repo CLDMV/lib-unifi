@@ -28,7 +28,7 @@ import { mockFetch, uniFiOsLoginResponse, CONTROLLER } from "./helpers/routes.mj
 const START_PAGE = "<!doctype html><html><head><title>UniFi OS</title></head><body></body></html>";
 /** A page that is not a console's. */
 const OTHER_PAGE = "<html><body><h1>Home gateway</h1></body></html>";
-/** The 401 body an installed application answers with. */
+/** The 401 body an application the console answers `found` comes with. */
 const APP_ERROR = { error: { code: "unauthorized", message: "no session" } };
 
 /** A route entry: `{ path, status, body, headers }`. */
@@ -70,7 +70,7 @@ describe("detect.host: the kind from the shared app rules", () => {
 		expect(paths(calls)).toEqual(["/proxy/network/api", "/proxy/no-such-app/api", "/proxy/protect/api"]);
 	});
 
-	test("both applications installed: Network is found first, so udm (Protect never asked)", async () => {
+	test("both applications found: Network is found first, so udm (Protect never asked)", async () => {
 		const { auth, calls } = closure([app401("/proxy/network/api"), startPage("/proxy/no-such-app/api"), app401("/proxy/protect/api")]);
 		expect(await auth.call("detect.host")).toBe("udm");
 		expect(paths(calls)).toEqual(["/proxy/network/api", "/proxy/no-such-app/api"]);

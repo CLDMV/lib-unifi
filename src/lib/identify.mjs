@@ -34,7 +34,7 @@
  *    console's own proxy paths decide: `GET /proxy/network/api`, then `GET /proxy/protect/api` only
  *    if the first did not match. A 404 whose body is `Cannot GET /api` (or Express's error page
  *    holding it in a `<pre>`) is a match: unifi-os. When neither matched — a console that has
- *    neither application installed answers both with its start page and carries no such mark —
+ *    a console that answers both applications `not-found` answers both proxy paths with its start page and carries no such mark —
  *    `GET /api/system` is asked last: a 2xx JSON body with a non-empty text `hardware.shortname` is
  *    a console (lib-unifi#59, seen without a login).
  * 3. Any other root answer (a redirect, a 404, a 4xx) gets `GET /status`, the status document a
@@ -434,7 +434,7 @@ async function identify({ fetchFn, origin, timeoutMs }) {
 				inconclusive = true;
 			}
 		}
-		// Neither proxy matched. A console that has neither Network nor Protect installed answers both with its start page and carries no
+		// Neither proxy matched. A console that answers both applications `not-found` answers both proxy paths with its start page and carries no
 		// `Cannot GET /api` mark, so the last word is its own system-info answer: a 2xx JSON body with a non-empty text `hardware.shortname`
 		// is a console (lib-unifi#59, seen without a login). A failure, a 401, a 403, a 429 or a 5xx there is inconclusive, like on the
 		// proxy paths.

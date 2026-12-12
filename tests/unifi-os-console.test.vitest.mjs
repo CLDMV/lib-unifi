@@ -37,7 +37,7 @@ const START_PAGE_MANIFEST =
 	'<!doctype html><html><head><script src="/app.manifest.js"></script></head><body>UNIFI_OS_MANIFEST</body></html>';
 /** A page that is not a console's: no mark anywhere. */
 const OTHER_PAGE = "<html><body><h1>Home gateway</h1></body></html>";
-/** The JSON an installed application's 401 answers with. */
+/** The JSON the 401 of an application the console answers `found` carries. */
 const APP_ERROR = JSON.stringify({ error: { code: "unauthorized", message: "no session" } });
 /** The JSON a console's /api/system answers with (made-up hardware name). */
 const SYSTEM_INFO = JSON.stringify({ name: "example console", hardware: { shortname: "example-console" } });
@@ -103,7 +103,7 @@ describe("the /api/system answer", () => {
 	});
 });
 
-describe("the JSON error body an installed application's 401 answers with", () => {
+describe("the JSON error body the 401 of an application the console answers `found` carries", () => {
 	test("an object error is one", () => {
 		expect(hasJsonError(APP_ERROR)).toBe(true);
 	});
@@ -214,7 +214,7 @@ describe("the design's case table", () => {
 		expect(network).toEqual({ state: "not-found", reason: null });
 	});
 
-	test("both applications installed: both found", () => {
+	test("both applications found: both found", () => {
 		expect(appState(answered(401, APP_ERROR), CONTROL_START, false)).toEqual({ state: "found", reason: null });
 		expect(appState(answered(401, APP_ERROR), CONTROL_START, true)).toEqual({ state: "found", reason: null });
 	});

@@ -862,7 +862,7 @@ export function createLegacyAuth(auth) {
 	 * the device kind is clear. The Network answer that is the console's own 404 (`Cannot GET /api`, unifi-cli's old signal) is `udm` at
 	 * once; Network `found` — a 401 with a JSON `error` object while the control answered the start page — is `udm` after the control.
 	 * Otherwise Protect is asked: its old 404 is `nvr`, as it always was, and Protect `found` beside a Network that is `not-found` (the
-	 * recorder pattern) is `nvr`. Anything else is `unknown`: a plain 2xx is no longer a match, because a console without the application
+	 * recorder pattern) is `nvr`. Anything else is `unknown`: a plain 2xx is no longer a match, because a console that answers the application `not-found`
 	 * answers its path with the start page, and a Network that answered a 401 without the JSON error, a 403, a redirect to a login page, a
 	 * 429, a 5xx, or nothing at all is never a match. The fetch and the timeout are the ones captured at compose time, like every other
 	 * request this closure sends; a call context cannot swap either. Only a controller's own failure (the fetch rejecting, the signal

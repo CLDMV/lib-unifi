@@ -15,7 +15,7 @@
 
 /**
  * @fileoverview `identifyController` decides `unifi-os` from the UniFi OS start page and `/api/system` (lib-unifi#61). Real consoles answer
- * their proxy paths with a 401 when the application is installed and with the start page when it is not — neither is the `Cannot GET /api`
+ * their proxy paths with a 401 when the console answers the application `found` and with the start page when it answers it `not-found` — neither is the `Cannot GET /api`
  * 404 the old match needs — so the console's own system-info answer is the last word. Every fixture is hand-written from the shapes
  * lib-unifi#59 records, with documentation addresses and made-up names; no page text beyond the two start-page marks.
  */
@@ -35,7 +35,7 @@ const START_PAGE_TITLE = "<!doctype html><html><head><title>UniFi OS</title></he
 const PLAIN_200 = "<!doctype html><html><head><title>Console</title></head><body></body></html>";
 /** A page that is not a console's. */
 const OTHER_PAGE = "<html><body><h1>Home gateway</h1></body></html>";
-/** The 401 an installed application answers with. */
+/** The 401 an application the console answers `found` answers with. */
 const APP_ERROR = { error: { code: "unauthorized", message: "no session" } };
 /** The 200 a console's /api/system answers with (made-up hardware name). */
 const SYSTEM_INFO = { name: "example console", hardware: { shortname: "example-console" } };
