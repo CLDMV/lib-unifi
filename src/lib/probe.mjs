@@ -7,14 +7,14 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T10:59:55-08:00 (1796929195)
+ *	@Last modified time: 2026-12-12T05:34:45-08:00 (1797082485)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 import { ipCapabilities } from "./ip-lane.mjs";
-import { adoptController, getProbeCache, setProbeCache } from "./session.mjs";
+import { adoptController, getProbeCache, previousVersions, setProbeCache } from "./session.mjs";
 import { buildController, versionReadings } from "./controller.mjs";
 import { OFFICIAL_BASE_PATH } from "./config.mjs";
 import { transports } from "./crud.mjs";
@@ -285,9 +285,137 @@ async function probeLegacy(siteKey, official = null) {
 	};
 }
 
+/** @type {Promise<object>|null} the probe that is running */
+let active = null;
+
+/** @type {Promise<object>|null} the one refresh waiting for it */
+let waiting = null;
+
+/** Whether the last refresh read no Network version although one had been read before, and nothing has retried that yet. */
+let retryDue = false;
+
+/** @type {Promise<void>|null} the retry that is running */
+let retrying = null;
+
+/** Runs `run` as the active probe. */
+function activate(run) {
+	const mine = run().finally(() => {
+		if (active === mine) active = null;
+	});
+	active = mine;
+	return mine;
+}
+
+/** Starts the probe a caller asked for. One that loses a version read earlier on this connection is owed one retry. */
+function startProbe() {
+	waiting = null;
+	return activate(async () => {
+		const report = await probe();
+		retryDue = report.controller.network.version === null && report.previousVersion.network !== null;
+		return report;
+	});
+}
+
 /**
- * Runs the full capability probe. Cached per instance;
- * `api.capabilities({ refresh: true })` re-runs it.
+ * The report after the retry. Nobody asked for the retry, so it may add to the report of the refresh and never takes anything away: a lane,
+ * a capability or an OS version the refresh had and the retry could not read (one 503 is enough) stays, and so does the official lane for a
+ * capability the retry only found on the legacy one. A retry that lost nothing is adopted whole. One that did gives only the versions it
+ * read (nothing at all without a Network version), and the DNS verdicts that depend on them when both probes found the same lanes open: a
+ * verdict must never name a lane the report says is closed. The lanes, their errors and `endpointVersion` stay the refresh's. Another
+ * surface is another controller, so there the retry's own report stands.
+ * @param {object} before the report of the refresh
+ * @param {object} retry the report the retry built
+ * @returns {object} `before` itself when the retry adds nothing
+ */
+function afterRetry(before, retry) {
+	const { surface } = before.controller;
+	if (surface !== null && retry.controller.surface !== null && retry.controller.surface !== surface) return retry;
+	const worse = (was, is) => was !== is && (was === "official" || is === "none");
+	const dnsLost = ["records", "forward"].some((key) => worse(before.dns[key], retry.dns[key]));
+	const sameLanes = before.official === retry.official && before.legacyLogin === retry.legacyLogin;
+	const lost =
+		dnsLost ||
+		["official", "legacyLogin"].some((lane) => before[lane] && !retry[lane]) ||
+		["networks", "clients", "devices", "fixedIp"].some((key) => worse(before[key], retry[key])) ||
+		(before.controller.os.version !== null && retry.controller.os.version === null);
+	if (!lost) return retry;
+	if (retry.controller.network.version === null) return before;
+	const merged = {
+		...before,
+		version: retry.version,
+		applicationVersion: retry.applicationVersion ?? before.applicationVersion,
+		updateAvailable: retry.updateAvailable ?? before.updateAvailable,
+		controller: {
+			...before.controller,
+			network: retry.controller.network,
+			os: retry.controller.os.version === null ? before.controller.os : retry.controller.os,
+			conflicts: [
+				...before.controller.conflicts.filter(({ field }) => field !== "network.version"),
+				...retry.controller.conflicts.filter(({ field }) => field === "network.version")
+			]
+		},
+		dns: sameLanes && !dnsLost ? retry.dns : before.dns
+	};
+	return { ...merged, ip: ipCapabilities(merged) };
+}
+
+/**
+ * The one retry after a refresh that read no version: the next ordinary call runs it, and calls that arrive meanwhile wait for it too.
+ * There is never a second one, whatever it answers, until a refresh loses the version again, so a controller that is down is not asked
+ * over and over. Its failure, a pin mismatch included, is nobody's error: the report of the refresh stays, and the call goes on as it would
+ * have without it (its own request then meets whatever is wrong).
+ */
+function startRetry(report) {
+	retryDue = false;
+	const mine = activate(() => probe(report))
+		.then(
+			() => {},
+			() => {}
+		)
+		.finally(() => {
+			if (retrying === mine) retrying = null;
+		});
+	retrying = mine;
+	return mine;
+}
+
+/**
+ * The capability probe, cached per instance; `api.capabilities({ refresh: true })` re-runs it. One probe runs at a time: a probe clears
+ * the legacy sessions, so two at once would break each other's reads. A call with nothing cached shares the probe that is running. A
+ * refresh never does, because some of its answers may be older than the request: it waits for the next probe, and every refresh that
+ * arrives meanwhile shares that one, so at most one probe is ever waiting.
+ *
+ * A refresh answers what it read, an unknown version included. After one that lost the version, the next ordinary call retries once.
+ * @param {{ refresh?: boolean }} [options]
+ * @returns {Promise<object>} the capability report
+ */
+export async function runProbe(options = {}) {
+	const refresh = Boolean(options.refresh);
+	if (!refresh) {
+		const cached = getProbeCache();
+		if (cached) {
+			if (retryDue && !active && !waiting) {
+				// A caller whose context names no registered instance is refused here: the one retry is not spent on it.
+				transports();
+				startRetry(cached);
+			}
+			if (retrying) await retrying;
+			return getProbeCache();
+		}
+	}
+	// The same refusal, before such a caller can start a probe others would share.
+	transports();
+	if (active && !refresh) return active;
+	// `active` is already null in the moment between one probe's end and the waiting one's start.
+	if (waiting) return waiting;
+	if (!active) return startProbe();
+	// The failure of the probe before it belongs to that probe's callers.
+	waiting = active.then(startProbe, startProbe);
+	return waiting;
+}
+
+/**
+ * Runs the full capability probe and caches its report.
  *
  * Every request the probe sends goes through the per-instance closures, so the
  * `fetch` and `timeoutMs` it uses are the settings `createUnifi` validated at
@@ -296,14 +424,10 @@ async function probeLegacy(siteKey, official = null) {
  * `hasLegacy`, `officialBase`, `tls`) come from the same compose-time snapshot (the `probe.inputs` entry read), so an override of
  * those does not change the cached report either. A pin mismatch rejects the probe
  * with the `TlsPinError` and nothing is cached.
- * @param {{ refresh?: boolean }} [options]
+ * @param {object|null} [retryOf] the cached report, when this probe is the one retry after a refresh that read no version
  * @returns {Promise<object>} the capability report
  */
-export async function runProbe(options = {}) {
-	if (!options.refresh) {
-		const cached = getProbeCache();
-		if (cached) return cached;
-	}
+async function probe(retryOf = null) {
 	// The compose-time snapshot, never the call context: a context override changes neither the report nor the site probed.
 	const config = await transports().call("probe.inputs");
 	const siteKey = config.site;
@@ -330,6 +454,8 @@ export async function runProbe(options = {}) {
 		// What the controller is: surface, Network and OS version, model, each with its source. Selection reads this, never
 		// `endpointVersion`.
 		controller: null,
+		// The Network and OS versions read before the ones in `controller` (`previousVersions` in session.mjs). Nothing selects from it.
+		previousVersion: { network: null, os: null },
 		// Legacy auth failure (both login attempts refused).
 		authError: null,
 		// Official surface failure (the API key refused, or the info/site list
@@ -407,7 +533,10 @@ export async function runProbe(options = {}) {
 	// Which API carries each address write (a table decision, see ip-lane.mjs).
 	result.ip = ipCapabilities(result);
 	// A refresh keeps the row cache when the controller is the same one; a different controller drops it (the epoch bumps).
-	adoptController(result, versionReadings(controllerInputs));
-	setProbeCache(result);
-	return result;
+	const report = retryOf === null ? result : afterRetry(retryOf, result);
+	if (report === retryOf) return report;
+	adoptController(report, versionReadings(controllerInputs));
+	report.previousVersion = previousVersions(report.controller);
+	setProbeCache(report);
+	return report;
 }

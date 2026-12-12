@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T21:19:52-08:00 (1796879992)
+ *	@Last modified time: 2026-12-12T05:34:40-08:00 (1797082480)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -389,6 +389,29 @@ export function createLegacyAuth(auth) {
 		sessions.set(key, { ...(sessions.get(key) ?? {}), ...patch });
 	}
 
+	/** The detection fields setMeta may write — everything else is refused. */
+	const DETECTION_FIELDS = ["endpointType", "endpointVersion", "version", "hostname", "name", "deviceType"];
+
+	/**
+	 * Ends a site's login and keeps what the probe detected about the controller: a re-login is the same connection, so the version read
+	 * before it still stands. The cookie, the CSRF token, the origin and the login type all go. `detectedAs` remembers the login type the
+	 * fields were detected under (see `startSession`).
+	 */
+	function endSession(key) {
+		const state = sessions.get(key);
+		if (!state) return;
+		const kept = Object.fromEntries(DETECTION_FIELDS.filter((field) => field in state).map((field) => [field, state[field]]));
+		if (Object.keys(kept).length === 0) sessions.delete(key);
+		else sessions.set(key, { ...kept, detectedAs: state.loginType ?? state.detectedAs });
+	}
+
+	/** Stores a new login. One of another type than the kept fields were detected under is a different controller, so those fields go. */
+	function startSession(key, patch) {
+		const detectedAs = sessions.get(key)?.detectedAs;
+		if (detectedAs !== undefined && detectedAs !== patch.loginType) sessions.delete(key);
+		setSession(key, { ...patch, detectedAs: undefined });
+	}
+
 	/**
 	 * Logs the legacy account in and stores the session for the site. The UniFi
 	 * OS attempt runs first (on the baseUrl's own port — 443 by default); on
@@ -439,7 +462,7 @@ export function createLegacyAuth(auth) {
 			// Only the headers are used; the body is released unread.
 			dropBody(res);
 			if (res.ok && cookies) {
-				setSession(key, {
+				startSession(key, {
 					cookies,
 					csrfToken: csrfToken ?? null,
 					loggedIn: true,
@@ -489,7 +512,7 @@ export function createLegacyAuth(auth) {
 			dropBody(res);
 			if (res.ok && cookies.some((cookie) => cookie.toLowerCase().startsWith("unifises"))) {
 				const header = cookieHeader(cookies);
-				setSession(key, {
+				startSession(key, {
 					cookies: header,
 					csrfToken: csrf ?? null,
 					loggedIn: true,
@@ -512,7 +535,7 @@ export function createLegacyAuth(auth) {
 			// legacy attempt was on the wire — the shutdown refusal (this very
 			// throw, or setSession's) is the answer, never AUTH_LOGIN_FAILED.
 			if (closed) throw shutdownRefusal();
-			sessions.delete(key);
+			endSession(key);
 			const pinFailure = osPinError ?? findTlsPinError(err);
 			if (pinFailure) throw pinFailure;
 			throw new AuthError("AUTH_LOGIN_FAILED", `login failed after ${Date.now() - startedAt}ms total (UniFi OS + legacy attempts)`, {
@@ -626,7 +649,7 @@ export function createLegacyAuth(auth) {
 			// The expired answer's body is never read.
 			dropBody(res);
 			// Session expired mid-flight: clear it, log in again, retry once.
-			sessions.delete(site);
+			endSession(site);
 			await login(site);
 			// r7 M-1, the re-login boundary: the retry (a Cookie GET) never
 			// goes out after a shutdown.
@@ -674,7 +697,7 @@ export function createLegacyAuth(auth) {
 			const { controllerCode, v2ErrorCode } = v2CodesOf(body);
 			// A v2 errorCode of 401 (or the LoginRequired code) is an expired session, like an HTTP 401: one re-login and one replay.
 			if ((v2ErrorCode === 401 || controllerCode === "api.err.LoginRequired") && relogin) {
-				sessions.delete(site);
+				endSession(site);
 				await login(site);
 				if (closed) throw shutdownRefusal();
 				return send(site, plan, args, false);
@@ -890,9 +913,6 @@ export function createLegacyAuth(auth) {
 			deviceType: state.deviceType ?? null
 		};
 	}
-
-	/** The detection fields setMeta may write — everything else is refused. */
-	const DETECTION_FIELDS = ["endpointType", "endpointVersion", "version", "hostname", "name", "deviceType"];
 
 	/**
 	 * Writes detection metadata into the site's session state. Only the

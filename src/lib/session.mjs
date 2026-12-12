@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T00:31:07-08:00 (1796891467)
+ *	@Last modified time: 2026-12-12T05:34:47-08:00 (1797082487)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -33,8 +33,8 @@
 /**
  * The instance-level connection epoch. It bumps only when a probe sees a different controller than the one before it (see
  * `adoptController`): a refresh against the same controller leaves it alone, and so does a 401 re-login (a re-login is the same
- * connection). A restart or reload gives a fresh copy of this module (so a fresh counter and an empty row cache); nothing bumps the epoch
- * for it. The row cache is keyed to the token built from it (`epochToken`): a cached route choice made for another controller is not
+ * connection). A restart() or a plain reload() gives a fresh copy of this module (so a fresh counter and an empty row cache); nothing
+ * bumps the epoch for it. `reload({ keepInstanceID: true })` keeps this copy, with the connection. The row cache is keyed to the token built from it (`epochToken`): a cached route choice made for another controller is not
  * trusted.
  * @type {number}
  */
@@ -99,6 +99,40 @@ export function controllerIdentity(report, readings = {}) {
 	};
 	const chosen = Object.fromEntries(Object.entries(read).filter(([, value]) => typeof value === "string" && value !== ""));
 	return { ...chosen, ...readings };
+}
+
+/**
+ * The versions read on this connection, newest first, for `previousVersions`: for the Network and the UniFi OS version, the last one really
+ * read and the different one read before it. Only a version that was read is ever stored.
+ */
+const noVersions = () => ({ network: [null, null], os: [null, null] });
+let versions = noVersions();
+
+/** @type {string|null} the surface those versions were read on */
+let versionsSurface = null;
+
+/**
+ * Records the versions a probe read and gives the ones before them. The current version is always what the probe read, null included: the
+ * previous one is reported beside it and nothing is decided from it. When this probe read a version, the previous one is the last
+ * different version read before it; when it read none, it is the last version that was read. Another surface is another controller, so
+ * the history starts over; a version that changed on the same surface is an update, so it does not.
+ * @param {object} controller the `controller` block built from this probe's reads
+ * @returns {{ network: object|null, os: object|null }} each `{ version, from }` (`raw` too for the Network version), or null
+ */
+export function previousVersions(controller) {
+	const surface = controller?.surface ?? null;
+	if (surface !== null) {
+		if (versionsSurface !== null && versionsSurface !== surface) versions = noVersions();
+		versionsSurface = surface;
+	}
+	const step = (key) => {
+		const read = controller?.[key] ?? null;
+		if ((read?.version ?? null) === null) return versions[key][0];
+		const [last, before] = versions[key];
+		versions[key] = last === null || last.version === read.version ? [{ ...read }, before] : [{ ...read }, last];
+		return versions[key][1];
+	};
+	return { network: step("network"), os: step("os") };
 }
 
 /**

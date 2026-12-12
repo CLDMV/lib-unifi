@@ -37,9 +37,16 @@ import { hasLegacySession } from "../lib/legacy-session.mjs";
  *   //   legacyLogin: boolean, // whether the legacy login worked at probe time; the lane topology.build reads by default
  *   //   endpointVersion: "unifi_os_v2" | "unifi_os_v1" | "legacy" | null, // DEPRECATED, see below
  *   //   controller: { surface, network: { version, from }, os: { version, from }, model, ... },
+ *   //   previousVersion: { network: { version, from, raw } | null, os: { version, from } | null }, // what was read before `controller`'s versions
  *   //   operations: { "<operation>": { status, row, reason, after, planned, attempts, skipped, error, at }, ... },
  *   //   enrich: { enabled, leaves: { "<leaf>": ["<derived field>", ...] }, sources: { "networks@official", "networks@legacy", "clientMacs@official" } }
  *   // }
+ *
+ * `capabilities({ refresh: true })` reports what it read, so a version it could not read is null. `previousVersion` holds the versions
+ * read before: `{ network: { version, from, raw } | null, os: { version, from } | null }`. It is the last different version when a
+ * version was read, and the last one read when it was not. It is for information only, and starts over on a new connection. After a
+ * refresh that lost the Network version, the next call probes once more; that retry only adds to the report, and fails silently. After updating the controller, call
+ * `capabilities({ refresh: true })`: the library does not notice an update by itself.
  *
  * `endpointVersion` is deprecated: it is kept, computed exactly as before, for callers that read it, but no call picks its lane
  * from it any more (`legacyLogin` says whether the legacy login worked). A saved RADIUS sync plan still carries it, and is refused on an
