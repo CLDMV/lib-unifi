@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T21:24:18-08:00 (1796880258)
+ *	@Last modified time: 2026-12-12T14:16:56-08:00 (1797113816)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -23,15 +23,20 @@
  * no `X-API-KEY`, no `Authorization`, no CSRF token. Response bodies are read through a size limit,
  * and the wait for the response and each body read are tied to the timeout. The fetch is injected (or, with `tls.spkiPins`, built here on `node:https` and closed when the check ends).
  *
- * Request order, fewest requests first:
+ * Request order, fewest requests first, at most four:
  *
- * 1. `GET /`. A UniFi OS console answers 200 with its single-page app; a standalone Network
- *    application answers a redirect to `/manage` (and, while it starts, a 200 status page whose
- *    `<base href="/manage/">` names it). A 200 with that base href ends the check: standalone.
- * 2. A 200 root without it could be anything (an ISP router answers 200 too), so the console's own
- *    proxy paths decide: `GET /proxy/network/api`, then `GET /proxy/protect/api` only if the first
- *    did not match. A 404 whose body is `Cannot GET /api` (or Express's error page holding it in a
- *    `<pre>`) is a match: unifi-os.
+ * 1. `GET /`. A UniFi OS console answers 200 with its start page, a page carrying `UNIFI_OS_MANIFEST`
+ *    or `<title>UniFi OS</title>` (seen without a login on a UniFi OS 6.0 console, lib-unifi#59);
+ *    that ends the check after one request: unifi-os. A standalone Network application answers a
+ *    redirect to `/manage` (and, while it starts, a 200 status page whose `<base href="/manage/">`
+ *    names it). A 200 with that base href ends the check: standalone.
+ * 2. A 200 root without either mark could be anything (an ISP router answers 200 too), so the
+ *    console's own proxy paths decide: `GET /proxy/network/api`, then `GET /proxy/protect/api` only
+ *    if the first did not match. A 404 whose body is `Cannot GET /api` (or Express's error page
+ *    holding it in a `<pre>`) is a match: unifi-os. When neither matched — a console that has
+ *    neither application installed answers both with its start page and carries no such mark —
+ *    `GET /api/system` is asked last: a 2xx JSON body with a non-empty text `hardware.shortname` is
+ *    a console (lib-unifi#59, seen without a login).
  * 3. Any other root answer (a redirect, a 404, a 4xx) gets `GET /status`, the status document a
  *    standalone Network application serves without a login: `{ "meta": { "up": ... } }`.
  *
@@ -40,18 +45,22 @@
  * unpoller/unifi `unifi.go` (`checkNewStyleAPI`: 200 for UniFi OS, 302 to /manage otherwise) and
  * `types.go` (`APIStatusPath`, `ServerStatus`: `meta.up`, `meta.server_version`, `meta.uuid`),
  * Art-of-WiFi/UniFi-API-client `Client.php` (`login`: a 200 at `/` means UniFi OS; `stat_status`:
- * `/status` needs no login on a standalone controller). The `Cannot GET /api` answer of the proxy
- * paths comes only from unifi-cli's own detection (`detectDeviceType`, the requests `capabilities()`
- * also makes after its login); no community client or Ubiquiti document was found that states it, so
- * those signals are reported as `verified: false` and listed in the result's `unverified`.
- * unifi-cli accepts any JSON body, or the text, at any status; without a login that would match any
- * catch-all site, so here only a 404 with the console's own text matches. A console whose proxy
- * answers these paths with a login wall (401/403) therefore reads as "unknown".
+ * `/status` needs no login on a standalone controller). The start page (`root-unifi-os`) and the
+ * `/api/system` answer (`system-info`) come from the devices seen for lib-unifi#59, so they are
+ * `verified: true`. The `Cannot GET /api` answer of the proxy paths comes only from unifi-cli's own
+ * detection (`detectDeviceType`, the requests `capabilities()` also makes after its login); no
+ * community client or Ubiquiti document was found that states it, so those signals are reported as
+ * `verified: false` and listed in the result's `unverified`. unifi-cli accepts any JSON body, or the
+ * text, at any status; without a login that would match any catch-all site, so here only a 404 with
+ * the console's own text matches. A console whose proxy answers these paths with a login wall
+ * (401/403) goes on to `/api/system`, and when that refuses too (401/403/429/5xx) or does not
+ * answer, the check reads as "unknown".
  *
  * Result kinds: "unifi-os" (a UniFi OS console), "standalone" (a standalone Network application),
  * "not-unifi" (the address answered over HTTP and nothing looked like UniFi), "unknown" (the answer
- * was inconclusive: a network failure or timeout, a server error, a 401/403 on the proxy paths, a
- * redirect to /manage that /status did not confirm, a fetch that followed a redirect anyway). A network failure is `kind: "unknown"`, never
+ * was inconclusive: a network failure or timeout, a server error, a 401/403/429 on the proxy paths
+ * or on `/api/system`, a redirect to /manage that /status did not confirm, a fetch that followed a
+ * redirect anyway). A network failure is `kind: "unknown"`, never
  * a throw; the only throws are typed configuration errors for bad input, before anything is sent, and, with `tls.spkiPins`, a `TlsPinError`
  * when the address's key matches none of the pins (a different host answering is not an answer about the address).
  * "not-unifi" is a judgement from absence: a console that is mid-restart answers 5xx and lands on
@@ -60,16 +69,13 @@
 
 import { resolveConfig } from "./config.mjs";
 import { findTlsPinError } from "./errors.mjs";
+import { isConsoleSystemInfo, isProxyNotFound, isStartPage } from "./drivers/unifi-os/console.mjs";
 import { pinnedFetchFor } from "./tls/pinned-fetch.mjs";
 
 /** The most bytes read from any one response body. */
 const MAX_BODY_BYTES = 65536;
 /** The page a standalone Network application serves: its pages live below /manage/. */
 const MANAGE_BASE = /<base\s+href=["']\/manage\/["']/i;
-/** The text the console's proxy answers for an unknown path below its own prefix. */
-const CANNOT_GET_API = "Cannot GET /api";
-/** The same text inside the `<pre>` element of Express's own HTML 404 page. */
-const CANNOT_GET_API_PAGE = `<pre>${CANNOT_GET_API}</pre>`;
 /** A failure name is echoed only when it is plain letters (it comes from the injected fetch, not the server). */
 const SAFE_NAME = /^[A-Za-z]{1,64}$/;
 
@@ -81,18 +87,6 @@ const SAFE_NAME = /^[A-Za-z]{1,64}$/;
 function failureName(err) {
 	const name = err?.name;
 	return typeof name === "string" && SAFE_NAME.test(name) ? name : "Error";
-}
-
-/**
- * True when a response is the console's own 404 for an unknown path below its proxy prefix: status 404
- * (Express's not-found handler) and a body that is exactly the text, or that holds it in the `<pre>` of
- * Express's error page. A 200 page, or a longer page that merely mentions the text, is not a match.
- * @param {number} status
- * @param {string} text the body, read through the size limit
- * @returns {boolean}
- */
-function isProxyNotFound(status, text) {
-	return status === 404 && (text.trim() === CANNOT_GET_API || text.includes(CANNOT_GET_API_PAGE));
 }
 
 /**
@@ -404,6 +398,11 @@ async function identify({ fetchFn, origin, timeoutMs }) {
 			evidence.push({ signal: "root-manage-page", path: rootPath, status: rootStatus, matched: true, verified: true });
 			return finish("standalone");
 		}
+		// The console's start page (lib-unifi#59): either mark ends the check after one request.
+		if (isStartPage(rootStatus, read.text)) {
+			evidence.push({ signal: "root-unifi-os", path: rootPath, status: rootStatus, matched: true, verified: true });
+			return finish("unifi-os");
+		}
 		rootIsOk = true;
 		evidence.push({ signal: "root-ok", path: rootPath, status: rootStatus, matched: true, verified: true });
 	} else {
@@ -421,7 +420,7 @@ async function identify({ fetchFn, origin, timeoutMs }) {
 		});
 	}
 
-	// 2. A 200 root: the console's own proxy paths decide.
+	// 2. A 200 root: the console's own proxy paths decide, then, when neither matched, /api/system (#61).
 	if (rootIsOk) {
 		let inconclusive = false;
 		for (const [signal, path] of [
@@ -430,8 +429,19 @@ async function identify({ fetchFn, origin, timeoutMs }) {
 		]) {
 			const outcome = await check(signal, path, false, (text, status) => isProxyNotFound(status, text));
 			if (outcome.matched) return finish("unifi-os");
-			// A failure, a server error, or a login wall says nothing either way.
-			if (outcome.failed || outcome.status >= 500 || outcome.status === 401 || outcome.status === 403) inconclusive = true;
+			// A failure, a server error, or a login wall says nothing either way; a 429 counts the same from now on.
+			if (outcome.failed || outcome.status >= 500 || outcome.status === 401 || outcome.status === 403 || outcome.status === 429) {
+				inconclusive = true;
+			}
+		}
+		// Neither proxy matched. A console that has neither Network nor Protect installed answers both with its start page and carries no
+		// `Cannot GET /api` mark, so the last word is its own system-info answer: a 2xx JSON body with a non-empty text `hardware.shortname`
+		// is a console (lib-unifi#59, seen without a login). A failure, a 401, a 403, a 429 or a 5xx there is inconclusive, like on the
+		// proxy paths.
+		const system = await check("system-info", "/api/system", true, (text, status) => isConsoleSystemInfo(status, text));
+		if (system.matched) return finish("unifi-os");
+		if (system.failed || system.status >= 500 || system.status === 401 || system.status === 403 || system.status === 429) {
+			inconclusive = true;
 		}
 		return finish(inconclusive ? "unknown" : "not-unifi");
 	}
