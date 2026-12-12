@@ -73,7 +73,12 @@ const LEGACY_PATTERNS = [
 	"v2/api/site/{site}/user/{id}",
 	"api/s/{site}/rest/admin",
 	"api/stat/admin",
-	"api/bootstrap"
+	"api/bootstrap",
+	"v2/api/site/{site}/devices",
+	"v2/api/site/{site}/clients/active",
+	"v2/api/site/{site}/clients/history",
+	"api/s/{site}/stat/alluser",
+	"status"
 ];
 const OFFICIAL_TOP_PATTERNS = ["info", "sites", "pending-devices", "dpi/applications", "dpi/categories", "countries"];
 const OFFICIAL_SITE_PATTERNS = [
