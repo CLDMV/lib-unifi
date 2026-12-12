@@ -33,10 +33,10 @@
  * 2. A 200 root without either mark could be anything (an ISP router answers 200 too), so the
  *    console's own proxy paths decide: `GET /proxy/network/api`, then `GET /proxy/protect/api` only
  *    if the first did not match. A 404 whose body is `Cannot GET /api` (or Express's error page
- *    holding it in a `<pre>`) is a match: unifi-os. When neither matched — a console that has
- *    a console that answers both applications `not-found` answers both proxy paths with its start page and carries no such mark —
- *    `GET /api/system` is asked last: a 2xx JSON body with a non-empty text `hardware.shortname` is
- *    a console (lib-unifi#59, seen without a login).
+ *    holding it in a `<pre>`) is a match: unifi-os. When neither matched — a console that answers
+ *    both applications `not-found` answers both proxy paths with its start page and carries no such
+ *    mark — `GET /api/system` is asked last: a 2xx JSON body with a non-empty text
+ *    `hardware.shortname` is a console (lib-unifi#59, seen without a login).
  * 3. Any other root answer (a redirect, a 404, a 4xx) gets `GET /status`, the status document a
  *    standalone Network application serves without a login: `{ "meta": { "up": ... } }`.
  *
