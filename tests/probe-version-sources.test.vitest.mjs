@@ -234,7 +234,10 @@ describe("the report's version and Forward Domain read the controller block", ()
 	});
 
 	test("a Protect bootstrap version never supplies the Network version or Forward Domain when /status is refused", async () => {
-		const bootstrap = { path: `${LEGACY_ROOT}/bootstrap`, body: { meta: { rc: "ok" }, data: [], nvr: { version: "9.5.1", name: "nvr" } } };
+		const bootstrap = {
+			path: "/proxy/protect/api/bootstrap",
+			body: { meta: { rc: "ok" }, data: [], nvr: { version: "9.5.1", name: "nvr" } }
+		};
 		const { caps, unifi } = await probe([bootstrap, ...routesOf(OS, { status: { status: 403, body: {} } })]);
 		await unifi.slothlet.shutdown();
 		expect(caps.controller.network).toEqual({ version: null, from: null, raw: null });
@@ -254,7 +257,10 @@ describe("the report's version and Forward Domain read the controller block", ()
 	});
 
 	test("a Protect bootstrap version beside a readable /status version: the Network version is the /status one", async () => {
-		const bootstrap = { path: `${LEGACY_ROOT}/bootstrap`, body: { meta: { rc: "ok" }, data: [], nvr: { version: "5.1.2", name: "nvr" } } };
+		const bootstrap = {
+			path: "/proxy/protect/api/bootstrap",
+			body: { meta: { rc: "ok" }, data: [], nvr: { version: "5.1.2", name: "nvr" } }
+		};
 		const { caps, unifi } = await probe([bootstrap, ...routesOf(OS, { status: statusBody("10.3.1") })]);
 		await unifi.slothlet.shutdown();
 		expect(caps.controller.network).toMatchObject({ version: "10.3.1", from: "status.server_version" });

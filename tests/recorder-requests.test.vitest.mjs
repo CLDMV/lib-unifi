@@ -377,7 +377,9 @@ describe("the recorder's request list", () => {
 			expect(url.search).toBe(
 				request.pattern === ORDERING_PATTERN ? `?sourceFirewallZoneId=${P.uuid}&destinationFirewallZoneId=${P.uuid}` : ""
 			);
-			expect(url.pathname.startsWith(request.lane === "legacy" ? "/proxy/network/" : "/proxy/network/integration/v1/")).toBe(true);
+			// The Protect bootstrap is the one legacy read that is served by the Protect application (lib-unifi#57).
+			const legacyPrefix = request.pattern === "api/bootstrap" ? "/proxy/protect/" : "/proxy/network/";
+			expect(url.pathname.startsWith(request.lane === "legacy" ? legacyPrefix : "/proxy/network/integration/v1/")).toBe(true);
 		}
 		// Every pattern in the table is actually read when the controller answers the lists.
 		const seen = new Set(requests.filter((r) => r.method === "GET").map((r) => `${r.lane}:${r.pattern}`));

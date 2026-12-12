@@ -103,7 +103,7 @@ describe("an explicit refresh reports what it read, with the previous version be
 		],
 		[
 			"only the Protect bootstrap answers",
-			[{ path: "/proxy/network/api/bootstrap", body: { nvr: { version: "5.1.2" } } }, ...sysinfoDown],
+			[{ path: "/proxy/protect/api/bootstrap", body: { nvr: { version: "5.1.2" } } }, ...sysinfoDown],
 			"5.1.2"
 		]
 	])("nothing read (%s): null, and the last version that was read stays the previous one", async (_name, second, version) => {

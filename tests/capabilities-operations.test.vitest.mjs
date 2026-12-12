@@ -328,9 +328,9 @@ describe("capabilities().operations on a composed instance", () => {
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch: mockFetch(legacyRoutes()), credentials: LEGACY_CREDS });
 		const { operations } = await unifi.capabilities();
 		expect(operations["devices.list"].skipped).toContainEqual({
-			row: "devices.list@legacy:v2-device",
+			row: "devices.list@legacy:v2-devices",
 			why: "not-ready",
-			blockedBy: "lib-unifi#38"
+			blockedBy: "answered 404 in the recording; the singular v2-device row serves this read"
 		});
 		// The derived row is computed by the real call, so the plan lists it (it is not skipped).
 		expect(operations["admins.get"].skipped).not.toContainEqual(expect.objectContaining({ row: "admins.get@legacy:from-list" }));

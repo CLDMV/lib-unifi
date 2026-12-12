@@ -253,14 +253,17 @@ describe("row table: seed content", () => {
 
 	test("the rows the design marks not ready are held back with their blocker", () => {
 		for (const id of [
-			"clients.list@legacy:v2-clients-active",
-			"devices.list@legacy:v2-device",
+			"clients.records@legacy:v2-clients-history",
+			"clients.records@legacy:stat-alluser",
+			"devices.list@legacy:v2-devices",
 			"clients.fixed.ip.set@legacy:v2-client-patch",
 			"admins.list@legacy:console-users"
 		]) {
 			expect(ROWS_BY_ID[id].ready, id).toBe(false);
 		}
-		expect(ROWS_BY_ID["devices.list@legacy:v2-device"].blockedBy).toBe("lib-unifi#38");
+		expect(ROWS_BY_ID["devices.list@legacy:v2-devices"].blockedBy).toBe(
+			"answered 404 in the recording; the singular v2-device row serves this read"
+		);
 		expect(ROWS_BY_ID["admins.list@legacy:console-users"].blockedBy).toBe("lib-unifi#32");
 		expect(ROWS_BY_ID["session.login@legacy:body-token"].blockedBy).toBe("lib-unifi#39");
 	});

@@ -93,7 +93,7 @@ describe("a row id of another operation is refused", () => {
 
 	test("a row that is held back (not ready) or computed (derived) is refused", async () => {
 		const { auth, fetch } = legacyClosure();
-		await expect(auth.call("clients.list", { row: "clients.list@legacy:v2-clients-active" })).rejects.toMatchObject({
+		await expect(auth.call("clients.records", { row: "clients.records@legacy:stat-alluser" })).rejects.toMatchObject({
 			code: "VALIDATION_ROW"
 		});
 		await expect(auth.call("admins.get", { row: "admins.get@legacy:from-list", id: "x" })).rejects.toMatchObject({
