@@ -14,15 +14,19 @@
  */
 
 import { officialOnlyGet } from "../../../../lib/crud.mjs";
+import { zonePair } from "../../../../lib/zone-pair.mjs";
 
 /**
- * @fileoverview `firewall.policies.ordering.get()` — the user-defined firewall
- * policies' evaluation order (`{ orderedFirewallPolicyIds: { beforeSystemDefined,
- * afterSystemDefined } }`). Official-only.
+ * @fileoverview `firewall.policies.ordering.get(zones)` — the user-defined firewall
+ * policies' evaluation order for one zone pair (`{ orderedFirewallPolicyIds: { beforeSystemDefined,
+ * afterSystemDefined } }`). The Integration API takes the pair as two required query parameters. Official-only.
  *
+ * @param {{ sourceFirewallZoneId: string, destinationFirewallZoneId: string }} zones the zone pair, both ids required
  * @returns {Promise<object>} the ordering as the API answers it
+ * @throws {ValidationError} on a missing or malformed zone id (nothing is sent)
  * @throws {CapabilityError} when the official surface is unavailable
  */
-export default async function get() {
-	return officialOnlyGet("firewall.policies.ordering.get");
+export default async function get(zones) {
+	const pair = zonePair(zones);
+	return officialOnlyGet("firewall.policies.ordering.get", pair);
 }

@@ -105,6 +105,8 @@ Ported from unifi-cli's device layer (`lib/api/device/detect.mjs`, `calc.mjs`, `
 | `PUT /v1/sites/{siteId}/traffic-matching-lists/{trafficMatchingListId}`    | `firewall.matching.update`       | done   |
 | `DELETE /v1/sites/{siteId}/traffic-matching-lists/{trafficMatchingListId}` | `firewall.matching.delete`       | done   |
 
+The firewall policy ordering is per zone pair: `GET` and `PUT /v1/sites/{siteId}/firewall/policies/ordering` both require the query parameters `sourceFirewallZoneId` and `destinationFirewallZoneId`, so `firewall.policies.ordering.get({ sourceFirewallZoneId, destinationFirewallZoneId })` and `firewall.policies.ordering.set(ordering, { sourceFirewallZoneId, destinationFirewallZoneId, dryRun })` take both ids and refuse a call without them before anything is sent. The ACL rule ordering takes no query.
+
 ## DNS
 
 | official path                                          | lib-unifi leaf       | status |
@@ -380,8 +382,8 @@ Every route the library can send, one row per operation, lane and route: 142 row
 | `firewall.policies.update` | 1 | `firewall.policies.update@official:firewall-policies-id` | `PUT firewall/policies/{id}` | official | any | >=9.0 | yes | doc | no |
 | `firewall.policies.patch` | 1 | `firewall.policies.patch@official:firewall-policies-id` | `PATCH firewall/policies/{id}` | official | any | >=9.0 | yes | doc | no |
 | `firewall.policies.delete` | 1 | `firewall.policies.delete@official:firewall-policies-id` | `DELETE firewall/policies/{id}` | official | any | >=9.0 | yes | doc | no |
-| `firewall.policies.ordering.get` | 1 | `firewall.policies.ordering.get@official:firewall-policies-ordering` | `GET firewall/policies/ordering` | official | any | >=9.0 | yes | doc | no |
-| `firewall.policies.ordering.set` | 1 | `firewall.policies.ordering.set@official:firewall-policies-ordering` | `PUT firewall/policies/ordering` | official | any | >=9.0 | yes | doc | no |
+| `firewall.policies.ordering.get` | 1 | `firewall.policies.ordering.get@official:firewall-policies-ordering` | `GET firewall/policies/ordering?sourceFirewallZoneId&destinationFirewallZoneId` | official | any | >=9.0 | yes | doc | no |
+| `firewall.policies.ordering.set` | 1 | `firewall.policies.ordering.set@official:firewall-policies-ordering` | `PUT firewall/policies/ordering?sourceFirewallZoneId&destinationFirewallZoneId` | official | any | >=9.0 | yes | doc | no |
 | `firewall.zones.list` | 1 | `firewall.zones.list@official:firewall-zones` | `GET firewall/zones` | official | any | >=9.0 | yes | doc | yes |
 | `firewall.zones.create` | 1 | `firewall.zones.create@official:firewall-zones` | `POST firewall/zones` | official | any | >=9.0 | yes | doc | no |
 | `firewall.zones.get` | 1 | `firewall.zones.get@official:firewall-zones-id` | `GET firewall/zones/{id}` | official | any | >=9.0 | yes | doc | no |

@@ -57,6 +57,19 @@ export const LEGACY_PLAN_OPS = Object.freeze([
 ]);
 
 /**
+ * The query parameters an official route REQUIRES, by operation: the names of its slots, nothing else. The closure fills each from the
+ * dispatch's argument of the same name, coerces it to a string once, validates it like an id slot and encodes it. A route not listed
+ * here takes no query from the caller, and no route takes an open `query` argument (null-prototype: a prototype name is never a route).
+ * @type {Readonly<Record<string, readonly string[]>>}
+ */
+export const OFFICIAL_QUERY_SLOTS = Object.freeze(
+	Object.assign(Object.create(null), {
+		"firewall.policies.ordering.get": Object.freeze(["sourceFirewallZoneId", "destinationFirewallZoneId"]),
+		"firewall.policies.ordering.set": Object.freeze(["sourceFirewallZoneId", "destinationFirewallZoneId"])
+	})
+);
+
+/**
  * The official plans, one per official row.
  * @param {ReadonlyArray<import("./table.mjs").Row>} rows
  * @returns {Record<string, { relative: string, method: string, topLevel?: true, needsId?: true, needsPort?: true }>}

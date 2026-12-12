@@ -266,12 +266,13 @@ export async function officialOnlyRead(op, options = {}) {
 /**
  * Reads one official-only resource through the walk (a detail read, or a single answer such as an ordering).
  * @param {string} op the route-table leaf name, e.g. "wlans.get"
- * @param {{ id?: string|number, portIdx?: string|number }} [vars] the route's id slots
+ * @param {{ id?: string|number, portIdx?: string|number, sourceFirewallZoneId?: string, destinationFirewallZoneId?: string }} [vars] the
+ *   route's id slots and required query slots
  * @returns {Promise<any>} the resource as the API answers it
  */
 export async function officialOnlyGet(op, vars = {}) {
 	const result = await walkRead(op, {
-		vars: { id: vars?.id, portIdx: vars?.portIdx },
+		vars: slotsOf(vars),
 		confine: { lane: "official" },
 		paged: false,
 		unavailable: officialOnlyRefusal(op)
@@ -284,7 +285,7 @@ export async function officialOnlyGet(op, vars = {}) {
  * caller's options (review S-2) and sends nothing. An answer carries `row` and `attempts` on top of `{ ok, capability, response }`; a dry
  * run adds `row` and `candidates` to the closure's plan; a failure carries `attempts` and `writeState`.
  * @param {string} op the route-table leaf name, e.g. "wlans.create"
- * @param {{ id?: string|number, portIdx?: string|number, body?: object|null }} [vars]
+ * @param {{ id?: string|number, portIdx?: string|number, sourceFirewallZoneId?: string, destinationFirewallZoneId?: string, body?: object|null }} [vars]
  * @param {{ dryRun?: boolean }} [options]
  * @returns {Promise<object>}
  */
@@ -293,7 +294,7 @@ export async function officialOnlyWrite(op, vars = {}, options = {}) {
 	return walkWrite(
 		op,
 		{
-			vars: { id: vars?.id, portIdx: vars?.portIdx },
+			vars: slotsOf(vars),
 			input: vars?.body ?? null,
 			confine: { lane: "official" },
 			unavailable: officialOnlyRefusal(op)
@@ -475,7 +476,12 @@ async function walkContext(op, { ignoreVerdict = false } = {}) {
 }
 
 /** The slots a row dispatch takes from the caller's vars. */
-const slotsOf = (vars) => ({ id: vars?.id, portIdx: vars?.portIdx });
+const slotsOf = (vars) => ({
+	id: vars?.id,
+	portIdx: vars?.portIdx,
+	sourceFirewallZoneId: vars?.sourceFirewallZoneId,
+	destinationFirewallZoneId: vars?.destinationFirewallZoneId
+});
 
 /**
  * Runs one read through the refusal walk: the rows of the operation in order, each sent through the instance's bound transport by row id,

@@ -24,6 +24,7 @@ await unifi.devices.list(); // APs, switches, gateways (legacy stat/device or th
 await unifi.devices.classify(row); // { kind: "ap" | "switch" | "gateway" | "camera" | "nvr" | "other" | "unknown", source, product, … } — pure, no request
 await unifi.topology.build(); // the site as a data tree: gateways -> switches -> APs -> clients, with orphans, loops and ports (reads only)
 await unifi.firewall.policies.list(); // the Integration API's firewall surface (zones, ACL rules, traffic matching lists)
+await unifi.firewall.policies.ordering.get({ sourceFirewallZoneId, destinationFirewallZoneId }); // the policy order is per zone pair; both ids (from firewall.zones.list) are required
 await unifi.radius.users.list(); // RADIUS user accounts (legacy surface; profiles on the official one)
 await unifi.admins.list(); // controller login accounts (legacy surface)
 await unifi.sites.list(); // every site, normalized

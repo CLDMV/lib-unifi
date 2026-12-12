@@ -24,6 +24,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { ROWS } from "../src/lib/rows/table.mjs";
+import { OFFICIAL_QUERY_SLOTS } from "../src/lib/rows/plans.mjs";
 
 /** The marker that opens the generated section. */
 export const BEGIN =
@@ -58,12 +59,13 @@ function rangeOf(range) {
 	return [range.min !== null ? `>=${range.min}` : null, range.max !== null ? `<${range.max}` : null].filter(Boolean).join(" ");
 }
 
-/** A row's request as text: the method and the path template, and where the path starts when it is not the session's. */
+/** A row's request as text: the method and the path template (with the names of its required query parameters), and where the path starts when it is not the session's. */
 function requestOf(row) {
 	if (row.derived) return "derived from the list read";
 	if (row.path === null || row.path === undefined) return "no route known yet";
 	const prefix = row.prefix === "official-root" ? "root " : "";
-	return `\`${row.method} ${prefix}${row.path}\``;
+	const slots = row.lane === "official" ? (OFFICIAL_QUERY_SLOTS[row.op] ?? []) : [];
+	return `\`${row.method} ${prefix}${row.path}${slots.length > 0 ? `?${slots.join("&")}` : ""}\``;
 }
 
 /** The first segment of an operation's name: the group its rows are listed under. */

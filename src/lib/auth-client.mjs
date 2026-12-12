@@ -19,7 +19,7 @@ import { joinSiteUrl, resolveUrl } from "./url.mjs";
 import { fillTemplate } from "./endpoints.mjs";
 import { v2CodesOf } from "./classify.mjs";
 import { ROWS } from "./rows/table.mjs";
-import { deriveLegacyPlans, deriveOfficialPlans } from "./rows/plans.mjs";
+import { deriveLegacyPlans, deriveOfficialPlans, OFFICIAL_QUERY_SLOTS } from "./rows/plans.mjs";
 
 /**
  * @fileoverview The auth transports — where the credentials live. The factory
@@ -140,6 +140,21 @@ function requireId(leafName, slot, value) {
 			`the ${slot} path segment is required for ${leafName} ("." and ".." would target the parent resource — refused)`
 		);
 	}
+}
+
+/**
+ * The query string of an official request (no leading `?`): every defined value percent-encoded, in key order. One encoder serves the
+ * paged reads, the required query slots and the dry-run plan, so a plan shows the exact string a send would carry.
+ * @param {Record<string, unknown>|null|undefined} query
+ * @returns {string}
+ */
+function encodeQuery(query) {
+	return query
+		? Object.entries(query)
+				.filter(([, v]) => v !== undefined && v !== null)
+				.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
+				.join("&")
+		: "";
 }
 
 /**
@@ -1040,12 +1055,7 @@ export function createOfficialTransport(transport) {
 		// code in between (the tailscale r3 member-read lesson: the fetch
 		// reference itself is read at the last caller-code-free point, after
 		// the serialization, not before it).
-		const qs = query
-			? Object.entries(query)
-					.filter(([, v]) => v !== undefined && v !== null)
-					.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
-					.join("&")
-			: "";
+		const qs = encodeQuery(query);
 		const bodyText = body !== null && body !== undefined ? JSON.stringify(body) : undefined;
 		if (closed) throw shutdownRefusal();
 		if (!transport.apiKey) {
@@ -1163,7 +1173,10 @@ export function createOfficialTransport(transport) {
 	 * @param {{ id?: unknown, portIdx?: unknown, body?: object|null, dryRun?: boolean }} [args]
 	 *   No `query` — the official routes take none from the caller (r6 S-2: the
 	 *   last caller-chosen input on the entry; the paged reads take offset and
-	 *   limit through `page`).
+	 *   limit through `page`). A route that REQUIRES query parameters names them in
+	 *   `OFFICIAL_QUERY_SLOTS` (`rows/plans.mjs`) and the dispatch carries each as an
+	 *   argument of that name (`sourceFirewallZoneId`, ...): the closure builds the
+	 *   query from the route's own names, never from keys the caller chose.
 	 * @returns {Promise<any>} the dry-run plan, or the parsed response body
 	 */
 	async function call(leafName, args = {}) {
@@ -1176,12 +1189,21 @@ export function createOfficialTransport(transport) {
 		// the wire as another.
 		const id = coerceId(args?.id);
 		const portIdx = coerceId(args?.portIdx);
+		// The route's required query slots: each coerced ONCE and validated like an id slot, before the site lookup, so a missing or
+		// bad value sends nothing. The query is built from the route's own slot names, never from keys the caller passed.
+		const query = {};
+		for (const slot of OFFICIAL_QUERY_SLOTS[name] ?? []) {
+			const value = coerceId(args?.[slot]);
+			requireSlot(name, slot, value);
+			query[slot] = value;
+		}
+		const hasQuery = Object.keys(query).length > 0;
 		const path = await resolvePath(name, plan, { id, portIdx });
 		if (dryRun) {
-			const url = `${transport.baseUrl}${transport.officialBase}${path}`;
+			const url = `${transport.baseUrl}${transport.officialBase}${path}${hasQuery ? `?${encodeQuery(query)}` : ""}`;
 			return { dryRun: true, capability: "official", request: { method: plan.method, url, body } };
 		}
-		return send(plan.method, path, null, body, plan.routeId ?? null);
+		return send(plan.method, path, hasQuery ? query : null, body, plan.routeId ?? null);
 	}
 
 	/**
