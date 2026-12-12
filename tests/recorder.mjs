@@ -17,7 +17,7 @@
  * @fileoverview The fixture recorder (PLAN §6.2, "Fixtures") — MAINTAINER ONLY.
  *
  * It reads the controller endpoints the committed fixtures document (plus the ones the open "verify against a capture"
- * issues need: the v2 devices, clients/active, clients/history and stat/alluser reads #49, the pre-v2 static-dns collection #10, the admin reads #11, the version fields #12, the forward-domain
+ * issues need: the v2 devices, device, clients/active, clients/history and stat/alluser reads #49, the pre-v2 static-dns collection #10, the admin reads #11, the version fields #12, the forward-domain
  * records #13 and the gateway rows #25), scrubs every name, MAC, IP, id and token out of each answer
  * (tests/helpers/scrub.mjs, against that endpoint's allow-list) and writes the scrubbed JSON to `tmp/fixtures-recorded/`,
  * a gitignored scratch directory. Nothing recorded is ever committed: the committed fixtures stay hand-written; the
@@ -292,6 +292,8 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 		// The reads of the rows that are not ready yet (lib-unifi#49): GET only, no query string, each under its own name. A refusal
 		// is one more failed read, like any other. The v2 client PATCH (the fixed-IP write) is never sent: it is captured from the UI.
 		await legacy("legacy-v2-devices", "v2/api/site/{site}/devices");
+		// The same table's other row is the singular `device` (the plural answered 404 on a real console); asked for under its own name.
+		await legacy("legacy-v2-device", "v2/api/site/{site}/device");
 		await legacy("legacy-v2-clients-active", "v2/api/site/{site}/clients/active");
 		await legacy("legacy-v2-clients-history", "v2/api/site/{site}/clients/history");
 		await legacy("legacy-clients-alluser", "api/s/{site}/stat/alluser");
@@ -345,8 +347,33 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 		await official("official-device-tags", "sites/{siteId}/device-tags", siteId);
 		await official("official-dns-policies", "sites/{siteId}/dns/policies", siteId);
 		await official("official-firewall-policies", "sites/{siteId}/firewall/policies", siteId);
-		await official("official-firewall-policy-ordering", "sites/{siteId}/firewall/policies/ordering", siteId);
-		await official("official-firewall-zones", "sites/{siteId}/firewall/zones", siteId);
+		const zones = await official("official-firewall-zones", "sites/{siteId}/firewall/zones", siteId);
+		// The policy ordering is per zone pair: both ids are required query parameters. The pair is the first two zones, or the same zone
+		// twice when there is only one. The ids ride in the request only: the pattern (index.json, console lines) carries placeholders.
+		const zoneIds = rowsOf(zones)
+			.map((row) => segment(row?.id))
+			.filter(Boolean);
+		const orderingPattern =
+			"sites/{siteId}/firewall/policies/ordering?sourceFirewallZoneId={sourceZoneId}&destinationFirewallZoneId={destinationZoneId}";
+		if (zoneIds.length > 0) {
+			const [sourceZone, destinationZone = sourceZone] = zoneIds;
+			await read(
+				"official-firewall-policy-ordering",
+				"official",
+				orderingPattern,
+				`/proxy/network/integration/v1/sites/${siteId}/firewall/policies/ordering?sourceFirewallZoneId=${encodeURIComponent(sourceZone)}&destinationFirewallZoneId=${encodeURIComponent(destinationZone)}`
+			);
+		} else {
+			index.push({
+				name: "official-firewall-policy-ordering",
+				method: "GET",
+				lane: "official",
+				pattern: orderingPattern,
+				status: "skipped",
+				reason: "no firewall zones"
+			});
+			log("no firewall zones: the firewall policy ordering read is skipped");
+		}
 		await official("official-acl-rules", "sites/{siteId}/acl-rules", siteId);
 		await official("official-acl-ordering", "sites/{siteId}/acl-rules/ordering", siteId);
 		await official("official-traffic-matching-lists", "sites/{siteId}/traffic-matching-lists", siteId);

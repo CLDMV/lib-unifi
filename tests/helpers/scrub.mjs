@@ -646,6 +646,8 @@ ALLOWED_KEYS["legacy-v2-devices"] = [
 	"unifi_device",
 	"version"
 ];
+// The singular `device` read (lib-unifi#56) is scrubbed exactly as the plural one.
+ALLOWED_KEYS["legacy-v2-device"] = ALLOWED_KEYS["legacy-v2-devices"];
 
 // The version question (lib-unifi#54): the proxied /status document (`meta.up`, `meta.server_version`, `meta.uuid`) and the
 // version fields a stat/sites row may carry. Names, descriptions, host names, uuids and anonymous ids are scrubbed by the
@@ -664,6 +666,7 @@ const SHAPE_CHECKED = new Set([
 	"official-devices",
 	"official-device-detail",
 	"legacy-v2-devices",
+	"legacy-v2-device",
 	"legacy-v2-clients-active",
 	"legacy-v2-clients-history",
 	"legacy-clients-alluser",
@@ -671,7 +674,7 @@ const SHAPE_CHECKED = new Set([
 	"legacy-sites"
 ]);
 /** The captures whose answer may group devices or clients under top-level keys (`network_devices`, `protect_devices`, and so on). */
-const GROUPED = new Set(["legacy-v2-devices", "legacy-v2-clients-active", "legacy-v2-clients-history"]);
+const GROUPED = new Set(["legacy-v2-devices", "legacy-v2-device", "legacy-v2-clients-active", "legacy-v2-clients-history"]);
 /**
  * The only top-level names a grouped answer may keep as a key: the key is written to the file, so it must not be able to carry an
  * identifier. Every other group is renamed `group_1`, `group_2`, ... in answer order and its contents are captured as usual.
@@ -691,7 +694,8 @@ const DEFAULT_SHAPE = new Set([
 	"legacy-device-detail",
 	"official-devices",
 	"official-device-detail",
-	"legacy-v2-devices"
+	"legacy-v2-devices",
+	"legacy-v2-device"
 ]);
 /** Keys whose value is one catalogue or enum word (WIRED, ONLINE, 802.11ax): one token, no spaces. */
 const ENUM_KEYS = new Set(["type", "status", "state", "standard", "txPowerMode", "wlanStandard"]);
