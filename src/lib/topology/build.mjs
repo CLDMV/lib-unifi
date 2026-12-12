@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T17:18:08-08:00 (1796865488)
+ *	@Last modified time: 2026-12-11T23:15:05-08:00 (1797059705)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -47,7 +47,7 @@ import { networkByAddress, parseCidr } from "../normalize/network.mjs";
 import { readOnline } from "../enrich/rules.mjs";
 import { classifyDevice } from "../devices/classify.mjs";
 import { mergeRows } from "../devices/ip-plan.mjs";
-import { readDevice } from "../devices/row.mjs";
+import { readDevice, readIdentities } from "../devices/row.mjs";
 
 export const TOPOLOGY_VERSION = 1;
 const KIND_RANK = ["gateway", "switch", "ap", "nvr", "camera", "other", "unknown"];
@@ -217,8 +217,7 @@ const ensurePort = (node, idx) => {
 };
 
 /** Builds a working node from a device row (or a camera / recorder client row). */
-function makeNode(row, kind, parent) {
-	const fields = readDevice(row);
+function makeNode(row, kind, parent, fields) {
 	return {
 		id: fields.id,
 		mac: fields.mac,
@@ -313,6 +312,8 @@ export function buildTopology({ devices: deviceInput, clients: clientInput, netw
 	const devices = [...deviceInput].sort(compareRows);
 	const clients = [...clientInput].sort(compareRows);
 	const failed = new Set(detailFailed);
+	// Each row's identity, with a fallback MAC dropped when any other row has the same MAC: a row never takes another row's place.
+	const identities = readIdentities([...devices, ...clients]);
 	const nets = readNetworks(networks).map((network) => ({ ...network, parsed: parseCidr(network.cidr) }));
 	let skipped = 0;
 
@@ -335,14 +336,14 @@ export function buildTopology({ devices: deviceInput, clients: clientInput, netw
 		sourceRows.set(node, row);
 		nodes.push(node);
 	};
-	for (const row of devices) register(makeNode(row, classifyDevice(row).kind, null), row);
+	for (const row of devices) register(makeNode(row, classifyDevice(row, { fallbacks: true }).kind, null, identities.get(row)), row);
 
 	const clientRows = [];
-	const merged = mergeRows(devices, clients);
+	const merged = mergeRows(devices, clients, (row) => identities.get(row).mac);
 	for (const row of merged.slice(devices.length)) {
-		const kind = classifyDevice(row).kind;
-		if (kind === "camera" || kind === "nvr") register(makeNode(row, kind, null), row);
-		else if (readDevice(row).mac) clientRows.push(row);
+		const kind = classifyDevice(row, { fallbacks: true }).kind;
+		if (kind === "camera" || kind === "nvr") register(makeNode(row, kind, null, identities.get(row)), row);
+		else if (identities.get(row).mac) clientRows.push(row);
 		else skipped++;
 	}
 
@@ -424,7 +425,7 @@ export function buildTopology({ devices: deviceInput, clients: clientInput, netw
 	// Clients.
 	const unattached = [];
 	for (const row of clientRows) {
-		const fields = readDevice(row);
+		const fields = identities.get(row);
 		const attachment = clientAttachment(row);
 		const entry = {
 			mac: fields.mac,

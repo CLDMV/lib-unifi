@@ -6,8 +6,8 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-12-09T09:20:00-08:00 (1796836800)
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-11T22:55:16-08:00 (1797058516)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -50,6 +50,9 @@ import { readDevice } from "./row.mjs";
  *      UXG not yet in the table) advertises `switching` and would otherwise be
  *      classified as a switch.
  *
+ *   6. `product_line` (the ucore block's, UNVERIFIED, read last): a row it calls Protect whose model names a recorder or carries a camera
+ *      token as a whole word (`UVC`..., `G3`-`G6`) is `nvr` / `camera`, `source: "product-line"`. Only rows nothing above placed get here.
+ *
  * Anything else is `unknown`. A row with no model, type, features or modelKey
  * (a client row, say) is `unknown`; this is a device classifier, not a
  * client-vs-device test.
@@ -88,6 +91,15 @@ const PATTERNS = [
 	["gateway", /^(USG|UGW|UDM|UDR|UDW|UXG|UCG|EFG)/i]
 ];
 
+/**
+ * For a row whose ucore `product_line` says Protect (a late, unverified fallback): a model naming a recorder, or a camera token as a whole
+ * word. A Protect model that names an accessory (a chime, a reader, a doorbell chime, a hub, a sensor, a drive and the like) is neither,
+ * even when it carries a camera token (`Chime G4`); a doorbell camera has no such word and stays a camera.
+ */
+const PROTECT_NVR = /\b(UNVR\w*|ENVR\w*|NVR|NETWORK VIDEO RECORDER)\b/i;
+const PROTECT_CAMERA = /\b(UVC\w*|G[3-6])\b/i;
+const PROTECT_ACCESSORY = /\b(chime|reader|access|hub|sensor|lock|light|speaker|siren|keypad|bridge|drive|dock|mount|adapter|extender)\b/i;
+
 /** Matches a model-like string against the patterns. */
 function byPattern(value) {
 	if (typeof value !== "string") return null;
@@ -101,10 +113,11 @@ function byPattern(value) {
 /**
  * Classifies one device row.
  * @param {object} row a device row (either lane)
- * @returns {{ kind: "ap"|"switch"|"gateway"|"camera"|"nvr"|"other"|"unknown", source: "type"|"model-key"|"model-table"|"model-pattern"|"features"|null, id: string|null, product: string|null, model: string|null, lane: "official"|"legacy"|"unknown", mac: string|null, ip: string|null, name: string|null }}
+ * @param {{ fallbacks?: boolean }} [options] `fallbacks: true` also reads the later, unverified fields: the MAC and IP fallbacks (`macFrom: "fallback"` marks a borrowed MAC) and the Protect `product_line` step. `devices.classify` and `topology.build` turn it on. It is off by default and stays off everywhere a write is planned (the device IP plan, section naming, the gateway check of device config), so the answer there is what it was.
+ * @returns {{ kind: "ap"|"switch"|"gateway"|"camera"|"nvr"|"other"|"unknown", source: "type"|"model-key"|"model-table"|"model-pattern"|"features"|"product-line"|null, id: string|null, product: string|null, model: string|null, lane: "official"|"legacy"|"unknown", mac: string|null, ip: string|null, name: string|null, serial?: string, macFrom?: "fallback" }} `serial` only when the row has its own
  */
-export function classifyDevice(row) {
-	const fields = readDevice(row);
+export function classifyDevice(row, { fallbacks = false } = {}) {
+	const fields = readDevice(row, { fallbacks });
 	// Each model candidate is tried in turn, so a row.model that misses the table does not hide a ucore name that hits.
 	let entry = null;
 	for (const candidate of fields.models) {
@@ -118,7 +131,11 @@ export function classifyDevice(row) {
 		lane: fields.lane,
 		mac: fields.mac,
 		ip: fields.ip,
-		name: fields.name
+		name: fields.name,
+		// UNVERIFIED (unifi-cli; no recording yet): only the row's own `serial` or ucore `serial`; the key is left out when the row has none.
+		...(fields.serial ? { serial: fields.serial } : {}),
+		// A MAC that came from a later, unverified field (`client_mac`, `system_mac`, `mac_address`) is marked, so it can be told from a read one; it is for display, not for writes.
+		...(fields.macFrom === "fallback" ? { macFrom: "fallback" } : {})
 	};
 	const answer = (kind, source) => ({ kind, source, ...base });
 
@@ -142,6 +159,16 @@ export function classifyDevice(row) {
 	if (has("gateway")) return answer("gateway", "features");
 	if (has("switching") && !has("accessPoint")) return answer("switch", "features");
 	if (has("accessPoint") && !has("switching")) return answer("ap", "features");
+
+	// Last fallback, UNVERIFIED (unifi-cli read `product_line`; no recording has shown it): a row whose ucore `product_line` says Protect
+	// and that nothing above could place is a recorder when its model names one, a camera when its model carries a camera token as a whole word.
+	if (fallbacks && fields.productLine && /protect/i.test(fields.productLine)) {
+		const models = [...fields.models, fields.type].filter(
+			(candidate) => typeof candidate === "string" && !PROTECT_ACCESSORY.test(candidate)
+		);
+		if (models.some((candidate) => PROTECT_NVR.test(candidate))) return answer("nvr", "product-line");
+		if (models.some((candidate) => PROTECT_CAMERA.test(candidate))) return answer("camera", "product-line");
+	}
 
 	return answer("unknown", null);
 }

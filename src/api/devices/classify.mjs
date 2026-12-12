@@ -6,8 +6,8 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-12-09T09:20:00-08:00 (1796836800)
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-11T22:55:08-08:00 (1797058508)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -32,7 +32,11 @@ import { classifyDevice } from "../../lib/devices/classify.mjs";
  * actions stay deferred).
  *
  * @param {object} row a device row (either lane)
- * @returns {{ kind: string, source: string|null, id: string|null, product: string|null, model: string|null, lane: string, mac: string|null, ip: string|null, name: string|null }}
+ * @returns {{ kind: string, source: string|null, id: string|null, product: string|null, model: string|null, lane: string, mac: string|null, ip: string|null, name: string|null, serial?: string }}
+
+ *   `macFrom: "fallback"` is present when `mac` came from a later, unverified field (`mac_address`, `system_mac`, `client_mac`) instead of the
+ *   row's own MAC fields, and the key is absent otherwise; such a MAC is for display, not for writes (it can be another device's, and one
+ *   row cannot tell). `serial` is the row's own `serial` or the ucore block's, and is left out when the row has neither (the MAC is never a serial);
  *   `product` is the model table's product name when the model is in it; `mac`
  *   is the lowercase colon form, `ip` the canonical IPv4 address (a padded or zero-led one is repaired), the value as sent when it is not IPv4, null when the row has none
  * @throws {ValidationError} when the row is not an object
@@ -41,5 +45,5 @@ export default async function classify(row) {
 	if (!row || typeof row !== "object" || Array.isArray(row)) {
 		throw new ValidationError("VALIDATION_ROW_REQUIRED", "devices.classify needs a device row (an object)");
 	}
-	return classifyDevice(row);
+	return classifyDevice(row, { fallbacks: true });
 }

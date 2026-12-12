@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T18:30:11-08:00 (1797042611)
+ *	@Last modified time: 2026-12-11T22:43:12-08:00 (1797057792)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -121,14 +121,15 @@ export function reservationIndex(records) {
  * row has is appended (cameras and recorders are listed as clients, not in the device list).
  * @param {object[]} deviceRows
  * @param {object[]} clientRows
+ * @param {(row: object) => string|null} [macOf] a row's MAC; default today's fields only (`readDevice`)
  * @returns {object[]}
  */
-export function mergeRows(deviceRows, clientRows) {
-	const known = new Set(deviceRows.map((row) => readDevice(row).mac).filter(Boolean));
+export function mergeRows(deviceRows, clientRows, macOf = (row) => readDevice(row).mac) {
+	const known = new Set(deviceRows.map(macOf).filter(Boolean));
 	const extra = [];
 	for (const row of clientRows) {
 		if (!row || typeof row !== "object" || Array.isArray(row)) continue;
-		const mac = readDevice(row).mac;
+		const mac = macOf(row);
 		if (mac && known.has(mac)) continue;
 		if (mac) known.add(mac);
 		extra.push(row);
