@@ -36,7 +36,8 @@ import { dropNetworks } from "../../lib/enrich/sources.mjs";
  * @param {string} id the network id (`network.id` from `networks.list()`)
  * @param {{ dns?: string[]|null, domain?: string|null }} patch
  * @param {{ dryRun?: boolean }} [options]
- * @returns {Promise<object>} `{ ok: true, capability, id, changed }`, or the dry-run
+ * @returns {Promise<object>} `{ ok: true, capability, id, changed, response }` — `response`
+ *   is the console's own answer, on both paths — or the dry-run
  *   request description
  * @throws {CapabilityError} when neither path can serve the write
  * @throws {ValidationError} on a bad id or patch
@@ -105,6 +106,6 @@ export default async function update(id, patch = {}, options = {}) {
 	// A failed write threw in the transport, so a returned one succeeded.
 	const { row, attempts } = done;
 	return lane === "official"
-		? { ok: true, capability: "official", id, changed, row, attempts }
+		? { ok: true, capability: "official", id, changed, response: done.response, row, attempts }
 		: { ok: true, capability: "legacy", id, changed, response: done.response, row, attempts };
 }
