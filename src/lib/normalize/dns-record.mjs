@@ -102,15 +102,21 @@ export function officialPolicyFromRow(policy) {
  */
 export function legacyStaticDnsFromRow(row) {
 	if (!row || typeof row !== "object") return null;
+	const data = {
+		value: row.record_type === "A" || row.record_type === LEGACY_FORWARD_TYPE ? repairedIpv4(row.value ?? null) : (row.value ?? null)
+	};
+	// The controller's own extra fields (an MX or SRV row's port, priority and weight) go through as they were sent; an absent one is not
+	// added as null.
+	for (const field of ["port", "priority", "weight"]) {
+		if (row[field] !== undefined) data[field] = row[field];
+	}
 	return {
 		id: row._id ?? null,
 		type: row.record_type ?? null,
 		enabled: row.enabled === true,
 		domain: row.key ?? null,
 		ttl: Number.isFinite(row.ttl) ? row.ttl : null,
-		data: {
-			value: row.record_type === "A" || row.record_type === LEGACY_FORWARD_TYPE ? repairedIpv4(row.value ?? null) : (row.value ?? null)
-		},
+		data,
 		origin: null
 	};
 }
