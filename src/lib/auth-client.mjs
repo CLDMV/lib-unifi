@@ -7,13 +7,14 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T05:34:40-08:00 (1797082480)
+ *	@Last modified time: 2026-12-12T14:16:55-08:00 (1797113815)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 import { ApiError, AuthError, CapabilityError, TransportError, ValidationError, findTlsPinError } from "./errors.mjs";
+import { CONTROL_PATH, appState, isLoginRedirect, isProxyNotFound } from "./drivers/unifi-os/console.mjs";
 import { LEGACY_PREFIX, PROTECT_PREFIX, UNIFI_OS_PREFIX } from "./config.mjs";
 import { joinSiteUrl, resolveUrl } from "./url.mjs";
 import { fillTemplate } from "./endpoints.mjs";
@@ -74,7 +75,7 @@ import { deriveLegacyPlans, deriveOfficialPlans, OFFICIAL_QUERY_SLOTS } from "./
  * mid-dispatch half, r8 N-1 the detection half): `login`, `send`, `call`,
  * `setSession`, `detectCheck` and `detectHost` check it at EVERY await
  * boundary (and `detectCheck` right after its fixed path is built — it has no
- * await of its own before the fetch; `detectHost` before each of its two
+ * await of its own before the fetch; `detectHost` before each of its three
  * requests), so a login or 401 re-login already on the wire when
  * the shutdown lands is refused at the next boundary — no `setSession`
  * refill, no step-2 password POST, no re-login, no retry, and a detect
@@ -855,24 +856,28 @@ export function createLegacyAuth(auth) {
 	}
 
 	/**
-	 * unifi-cli's `detectDeviceType`: two uncredentialed GETs on FIXED paths of
-	 * the session origin (or the configured origin before a login) — a UniFi
-	 * OS console answers `/proxy/network/api`, a Protect NVR
-	 * `/proxy/protect/api`. The fetch and the timeout are the ones captured at
-	 * compose time, like every other request this closure sends; a call
-	 * context cannot swap either. Only a controller's own failure (the fetch
-	 * rejecting, the signal firing, an unreadable body) counts as "not that
-	 * device"; the shutdown refusal is thrown, never swallowed.
+	 * unifi-cli's `detectDeviceType`, reshaped onto the shared UniFi OS application rules (lib-unifi#62, the rules of #59): three
+	 * uncredentialed GETs on FIXED paths of the session origin (or the configured origin before a login) — `/proxy/network/api`, the
+	 * control (`/proxy/no-such-app/api`, a name that cannot exist), then `/proxy/protect/api` — one after the other, stopping as soon as
+	 * the device kind is clear. The Network answer that is the console's own 404 (`Cannot GET /api`, unifi-cli's old signal) is `udm` at
+	 * once; Network `found` — a 401 with a JSON `error` object while the control answered the start page — is `udm` after the control.
+	 * Otherwise Protect is asked: its old 404 is `nvr`, as it always was, and Protect `found` beside a Network that is `not-found` (the
+	 * recorder pattern) is `nvr`. Anything else is `unknown`: a plain 2xx is no longer a match, because a console without the application
+	 * answers its path with the start page, and a Network that answered a 401 without the JSON error, a 403, a redirect to a login page, a
+	 * 429, a 5xx, or nothing at all is never a match. The fetch and the timeout are the ones captured at compose time, like every other
+	 * request this closure sends; a call context cannot swap either. Only a controller's own failure (the fetch rejecting, the signal
+	 * firing, an unreadable body) counts as "not that device"; the shutdown refusal is thrown, never swallowed.
 	 * @param {string|undefined|null} siteKey
 	 * @returns {Promise<"udm"|"nvr"|"unknown">}
 	 */
 	async function detectHost(siteKey) {
 		const state = session(siteKey) ?? {};
 		const hostUrl = String(state.hostUrl ?? auth.baseUrl).replace(/\/$/, "");
-		for (const [path, kind] of [
-			["/proxy/network/api", "udm"],
-			["/proxy/protect/api", "nvr"]
-		]) {
+		/**
+		 * One detection answer, in the shape the shared rules read. The body is read up to the limit and the rest dropped; a fetch that
+		 * rejected, a fired signal or an unreadable body is a failed answer.
+		 */
+		const answerOf = async (path) => {
 			if (closed) throw shutdownRefusal();
 			// Built outside the try: the timeout was validated at compose time, so
 			// this cannot throw — and if it ever did, that is a bug to see, not a
@@ -882,20 +887,27 @@ export function createLegacyAuth(auth) {
 				// Detection fetches carry no credentials, and a redirect must not be
 				// followed off the controller either.
 				const res = await auth.fetch(`${hostUrl}${path}`, { signal, redirect: "manual" });
-				// A 2xx answer is the device's; its body is not needed, so it is released unread.
-				if (res.ok) {
-					dropBody(res);
-					return kind;
-				}
-				// Read up to the limit and scan that; the rest is dropped.
 				const text = await readBodyText(res, MAX_DETECT_BODY_BYTES, { truncate: true });
-				if (text.includes("Cannot GET /api")) return kind;
+				return {
+					failed: false,
+					status: res.status,
+					text,
+					loginRedirect: isLoginRedirect(res.status, res.headers?.get?.("location"))
+				};
 			} catch (err) {
 				// A pin mismatch ends the detection; any other failure only means "not this device type".
 				const pinFailure = findTlsPinError(err);
 				if (pinFailure) throw pinFailure;
+				return { failed: true, status: null, text: "", loginRedirect: false };
 			}
-		}
+		};
+		const network = await answerOf("/proxy/network/api");
+		if (!network.failed && isProxyNotFound(network.status, network.text)) return "udm";
+		const control = await answerOf(CONTROL_PATH);
+		if (appState(network, control, false).state === "found") return "udm";
+		const protect = await answerOf("/proxy/protect/api");
+		if (!protect.failed && isProxyNotFound(protect.status, protect.text)) return "nvr";
+		if (appState(protect, control, false).state === "found" && appState(network, control, true).state === "not-found") return "nvr";
 		return "unknown";
 	}
 
