@@ -25,7 +25,8 @@ import { ValidationError } from "./errors.mjs";
 const SLOTS = Object.freeze(["sourceFirewallZoneId", "destinationFirewallZoneId"]);
 
 /**
- * Validates the pair like the library's other id slots: a string that is not empty, blank, `.` or `..`. Each value is read once.
+ * Validates the pair like the library's other id slots: a string that is not empty, blank, `.` or `..`, and that is well-formed Unicode (a lone
+ * surrogate would make `encodeURIComponent` throw mid-dispatch, so it is refused here with the same error). Each value is read once.
  * @param {{ sourceFirewallZoneId?: unknown, destinationFirewallZoneId?: unknown }|null|undefined} zones
  * @returns {{ sourceFirewallZoneId: string, destinationFirewallZoneId: string }}
  * @throws {ValidationError} VALIDATION_ID_REQUIRED when either id is missing or not a plain id string
@@ -34,7 +35,7 @@ export function zonePair(zones) {
 	const pair = {};
 	for (const slot of SLOTS) {
 		const value = zones !== null && typeof zones === "object" ? zones[slot] : undefined;
-		if (typeof value !== "string" || value.trim() === "" || value === "." || value === "..") {
+		if (typeof value !== "string" || value.trim() === "" || value === "." || value === ".." || !value.isWellFormed()) {
 			throw new ValidationError("VALIDATION_ID_REQUIRED", `${slot} is required: the firewall policy ordering is per zone pair`);
 		}
 		pair[slot] = value;

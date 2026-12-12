@@ -48,6 +48,8 @@ const BAD = [
 	["a blank string", "   "],
 	["a dot", "."],
 	["two dots", ".."],
+	["a lone surrogate", "zone-\uD800-id"],
+	["a trailing lone surrogate", "zone-id-\uDFFF"],
 	["a number", 12345],
 	["an object", { id: SOURCE }],
 	["an array", [SOURCE]]
@@ -257,6 +259,19 @@ describe("firewall.policies.ordering.set(ordering, zones)", () => {
 		await expect(
 			unifi.firewall.policies.ordering.set(ORDERING, { sourceFirewallZoneId: "", destinationFirewallZoneId: DESTINATION, dryRun: true })
 		).rejects.toMatchObject({ code: "VALIDATION_ID_REQUIRED" });
+		await unifi.slothlet.shutdown();
+	});
+});
+
+describe("the dry-run url is the sent url", () => {
+	test("for an id that needs encoding, on set", async () => {
+		const { unifi, fetch } = await official();
+		const zones = { sourceFirewallZoneId: "zone a&b=c#d/é+%", destinationFirewallZoneId: DESTINATION };
+		const plan = await unifi.firewall.policies.ordering.set(ORDERING, { ...zones, dryRun: true });
+		await unifi.firewall.policies.ordering.set(ORDERING, zones);
+		const sent = orderingCalls(fetch).find((call) => call.method === "PUT");
+		expect(plan.request.url).toBe(sent.url);
+		expect(plan.request.url).toContain("sourceFirewallZoneId=zone%20a%26b%3Dc%23d%2F%C3%A9%2B%25");
 		await unifi.slothlet.shutdown();
 	});
 });

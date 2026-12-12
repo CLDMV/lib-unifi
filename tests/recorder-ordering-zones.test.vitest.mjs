@@ -24,6 +24,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as recorder from "./recorder.mjs";
+import { createScrubber, scrub } from "./helpers/scrub.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const BASE = "https://192.0.2.1";
@@ -36,6 +37,7 @@ const CREDENTIALS = { username: "planted-login-user", password: "planted-passwor
 const OFFICIAL = "/proxy/network/integration/v1";
 const DEVICE_PATH = `/proxy/network/v2/api/site/${SITE}/device`;
 const ORDERING_PATH = `${OFFICIAL}/sites/${SITE_UUID}/firewall/policies/ordering`;
+const NO_ZONE_REASON = "no usable zone id from the zones read";
 const ORDERING_PATTERN =
 	"sites/{siteId}/firewall/policies/ordering?sourceFirewallZoneId={sourceZoneId}&destinationFirewallZoneId={destinationZoneId}";
 
@@ -51,7 +53,7 @@ const plantedRow = () => ({ mac: P.mac, ip: P.ip, hostname: P.host, name: P.pers
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 /** A mock console: the login, the v2 device read, the official sites and zones reads and the ordering read; everything else is a 404. */
-function mockFetch({ zones = [ZONE_1, ZONE_2], deviceAnswer } = {}) {
+function mockFetch({ zones = [ZONE_1, ZONE_2], deviceAnswer, ordering } = {}) {
 	const calls = [];
 	const fetchMock = async (url, init = {}) => {
 		const method = init.method ?? "GET";
@@ -68,6 +70,9 @@ function mockFetch({ zones = [ZONE_1, ZONE_2], deviceAnswer } = {}) {
 		if (parsed.pathname === `${OFFICIAL}/sites/${SITE_UUID}/firewall/zones`) {
 			return json({ data: zones.map((id) => ({ id, name: P.person, networkIds: [] })) });
 		}
+		if (parsed.pathname === ORDERING_PATH && ordering === "400") return json({ message: `bad request ${String(url)}` }, 400);
+		// A transport failure whose message holds the full URL, as undici's can.
+		if (parsed.pathname === ORDERING_PATH && ordering === "throw") throw new TypeError(`fetch failed for ${String(url)}`);
 		if (parsed.pathname === ORDERING_PATH) {
 			return json({ orderedFirewallPolicyIds: { beforeSystemDefined: [ZONE_3], afterSystemDefined: [] } });
 		}
@@ -159,6 +164,46 @@ describe("the v2 device read (singular)", () => {
 	});
 });
 
+describe("the v2 device capture is scrubbed as the plural one is", () => {
+	const PLANT = "planted free text zzz";
+	/** One hostile row: free text under enum, flag, id and unruled keys, an unknown key, and a secret. */
+	const hostileRow = () => ({
+		_id: PLANT,
+		mac: P.mac,
+		ip: P.ip,
+		hostname: P.host,
+		name: P.person,
+		type: PLANT,
+		state: PLANT,
+		blocked: PLANT,
+		media: PLANT,
+		latency: PLANT,
+		version: PLANT,
+		x_unknown_key: PLANT,
+		x_secret: PLANT
+	});
+	const answers = () => [
+		[hostileRow()],
+		{ network_devices: [hostileRow()], "Planted Group Name Zzz": [hostileRow()], site_hostname: PLANT }
+	];
+
+	test.each([0, 1])("answer %i: both names give equal output with none of the planted text", (n) => {
+		const single = scrub(answers()[n], createScrubber(), "legacy-v2-device");
+		const plural = scrub(answers()[n], createScrubber(), "legacy-v2-devices");
+		expect(single).toEqual(plural);
+		const text = JSON.stringify(single);
+		for (const planted of [PLANT, P.mac, P.ip, P.host, P.person, "Planted Group Name"]) expect(text.includes(planted), planted).toBe(false);
+		expect(text).not.toContain("x_unknown_key");
+		expect(text).not.toContain("site_hostname");
+	});
+
+	test("an unknown group name is renamed group_1 and a known one is kept", () => {
+		const out = scrub(answers()[1], createScrubber(), "legacy-v2-device");
+		expect(Object.keys(out)).toEqual(["network_devices", "group_1"]);
+		expect(out.group_1).toHaveLength(1);
+	});
+});
+
 describe("the firewall policy ordering read", () => {
 	test("is asked for with the first two zones of the zones read", async () => {
 		const { requests, calls } = await run({ zones: [ZONE_1, ZONE_2, ZONE_3] });
@@ -207,9 +252,8 @@ describe("the firewall policy ordering read", () => {
 		const index = readJson(outDir, "index.json");
 		const entry = index.reads.find((r) => r.name === "official-firewall-policy-ordering");
 		expect(entry).toMatchObject({ method: "GET", lane: "official", pattern: ORDERING_PATTERN, status: "skipped" });
-		expect(typeof entry.reason).toBe("string");
-		expect(entry.reason.length).toBeGreaterThan(0);
-		expect(lines.join("\n")).toMatch(/skipped/);
+		expect(entry.reason).toBe(NO_ZONE_REASON);
+		expect(lines.join("\n")).toContain(`${NO_ZONE_REASON}: the firewall policy ordering read is skipped`);
 		// The run still reaches the reads after it.
 		expect(index.reads.find((r) => r.name === "official-wans")).toBeTruthy();
 	});
@@ -222,7 +266,19 @@ describe("the firewall policy ordering read", () => {
 		await recorder.record({ fetch: refusing, baseUrl: BASE, site: SITE, credentials: CREDENTIALS, outDir, log: () => {} });
 		const index = readJson(outDir, "index.json");
 		expect(index.reads.find((r) => r.name === "official-firewall-zones")).toMatchObject({ status: "failed" });
-		expect(index.reads.find((r) => r.name === "official-firewall-policy-ordering")).toMatchObject({ status: "skipped" });
+		expect(index.reads.find((r) => r.name === "official-firewall-policy-ordering")).toMatchObject({
+			status: "skipped",
+			reason: NO_ZONE_REASON
+		});
+	});
+
+	test("zone rows with no usable id also skip it, with the same reason", async () => {
+		const { requests, outDir } = await run({ zones: ["bad/zone?x=1", "also bad"] });
+		expect(orderingRequests(requests)).toEqual([]);
+		expect(readJson(outDir, "index.json").reads.find((r) => r.name === "official-firewall-policy-ordering")).toMatchObject({
+			status: "skipped",
+			reason: NO_ZONE_REASON
+		});
 	});
 
 	test("a zone id that is not a plain segment is never put on the wire", async () => {
@@ -233,6 +289,32 @@ describe("the firewall policy ordering read", () => {
 			["destinationFirewallZoneId", ZONE_2]
 		]);
 	});
+
+	test.each([
+		["a 400", "400"],
+		["a thrown error whose message holds the URL", "throw"]
+	])(
+		"the ordering read answering with %s is one failed read: no zone id, site id or host in index.json or the console",
+		async (_label, ordering) => {
+			const { requests, outDir, lines } = await run({ ordering });
+			expect(orderingRequests(requests)).toHaveLength(1);
+			const index = readJson(outDir, "index.json");
+			const entry = index.reads.find((r) => r.name === "official-firewall-policy-ordering");
+			expect(entry).toMatchObject({ status: "failed", pattern: ORDERING_PATTERN });
+			expect(entry.reason).toBe(ordering === "400" ? "http 400" : "error TypeError");
+			// The run went on.
+			expect(index.reads.find((r) => r.name === "official-wans")).toBeTruthy();
+			const output = [
+				["index.json", JSON.stringify(index)],
+				["console", lines.join("\n")]
+			];
+			expect(lines.some((line) => line.startsWith("read failed"))).toBe(true);
+			for (const [name, text] of output) {
+				for (const secret of [ZONE_1, ZONE_2, ZONE_3, SITE_UUID, "192.0.2.1"])
+					expect(text.includes(secret), `${name} carries ${secret}`).toBe(false);
+			}
+		}
+	);
 
 	test.each([
 		["two zones", [ZONE_1, ZONE_2]],

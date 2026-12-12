@@ -370,9 +370,9 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 				lane: "official",
 				pattern: orderingPattern,
 				status: "skipped",
-				reason: "no firewall zones"
+				reason: "no usable zone id from the zones read"
 			});
-			log("no firewall zones: the firewall policy ordering read is skipped");
+			log("no usable zone id from the zones read: the firewall policy ordering read is skipped");
 		}
 		await official("official-acl-rules", "sites/{siteId}/acl-rules", siteId);
 		await official("official-acl-ordering", "sites/{siteId}/acl-rules/ordering", siteId);
