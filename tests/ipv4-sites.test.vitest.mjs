@@ -348,8 +348,8 @@ describe("devices.ip.target reads the topology prefix through the one reader", (
 
 	test("an explicit ip.prefix is trimmed and read as decimal", async () => {
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch: mockFetch(officialRoutes()), credentials: API_KEY });
-		const rules = { ...RULES, ip: { prefix: " 203.000 " } };
-		expect(await unifi.devices.ip.target(row({ ip: undefined }), rules)).toMatchObject({ ip: "203.0.100.47" });
+		const rules = { ...RULES, ip: { prefix: " 198.051 " } };
+		expect(await unifi.devices.ip.target(row({ ip: undefined }), rules)).toMatchObject({ ip: "198.51.100.47" });
 		await expect(unifi.devices.ip.target(row(), { ...RULES, ip: { prefix: "203.0.113" } })).rejects.toMatchObject({
 			code: "VALIDATION_RULES_INVALID"
 		});
