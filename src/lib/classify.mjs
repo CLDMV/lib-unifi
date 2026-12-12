@@ -111,10 +111,13 @@ export function envelopeError(body, row) {
 	else if (typeof row.path === "string" && row.path.startsWith("v2/api/") && !Array.isArray(body) && body.errorCode != null)
 		({ controllerCode: code, v2ErrorCode } = v2CodesOf(body));
 	else return null;
-	return Object.assign(new ApiError(200, code, `${row.id} answered 200 with an error ${body.meta?.rc === "error" ? "envelope" : "code"}`), {
-		route: row.id,
-		v2ErrorCode
-	});
+	return Object.assign(
+		new ApiError(200, code, `${row.id} answered 200 with an error ${body.meta?.rc === "error" ? "envelope" : "code"}`, { body }),
+		{
+			route: row.id,
+			v2ErrorCode
+		}
+	);
 }
 
 /** Builds a classification. */

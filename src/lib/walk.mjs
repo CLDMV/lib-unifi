@@ -376,24 +376,28 @@ async function runWalk(op, options = {}) {
 				if (!(row.batch && batchSize)) return { data: body, ...result, attempts };
 				// The first request answered: the row is pinned for the rest of the batch. A later failure never switches collection.
 				const bodies = [body];
+				// The console's answer to each request sent, in order, the failed one included (nulls when no answer arrived). It rides the
+				// BatchError non-enumerably: the bodies can echo passwords, and a message or a log of the error must not.
+				const answers = [{ status: c.status, body }];
 				for (let index = 1; index < batchSize; index += 1) {
 					const next = await once(row, form, index, reason);
 					if (next.c.outcome !== "answered" && next.c.outcome !== "empty") {
+						answers.push({ status: next.error?.status ?? null, body: next.error?.body ?? null });
 						const created = bodies.map((b, i) => ({ index: i, ...(options.batch.summarize?.(b, i) ?? {}) }));
 						const named = created.map((entry) => entry.name ?? `#${entry.index + 1}`).join(", ");
 						const label = options.batch.label ?? "batch";
-						const batchError = new BatchError(
-							`${label} stopped at row ${index + 1} of ${batchSize} (${next.error?.message ?? next.error}); created before it: ${named}`,
-							{
-								created,
-								failedIndex: index,
-								total: batchSize,
-								cause: next.error
-							}
-						);
+						// The console's own text is never quoted here (it can echo passwords): it stays on `cause.message` and `cause.body`.
+						const batchError = new BatchError(`${label} stopped at row ${index + 1} of ${batchSize}; created before it: ${named}`, {
+							created,
+							failedIndex: index,
+							total: batchSize,
+							answers,
+							cause: next.error
+						});
 						throw annotate(batchError, { attempts, skipped, writeState: next.c.writeState });
 					}
 					bodies.push(next.body);
+					answers.push({ status: next.c.status, body: next.body });
 				}
 				return { data: bodies, ...result, attempts };
 			}

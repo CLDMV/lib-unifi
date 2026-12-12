@@ -16,6 +16,7 @@
 import { legacyOnly, requireLegacy, walkRead, walkWrite } from "../crud.mjs";
 import { ROWS } from "../rows/table.mjs";
 import { ValidationError } from "../errors.mjs";
+import { CONTROLLER_CODE } from "./sync.mjs";
 import { radiusRows } from "../normalize/radius.mjs";
 
 /**
@@ -24,6 +25,32 @@ import { radiusRows } from "../normalize/radius.mjs";
  * `rest/account`) by the controller's surface and version and moves on only after a clear refusal. A plan-based apply passes `family`, the
  * collection its plan was read from, and then never walks: the call is pinned to that collection's row.
  */
+
+/**
+ * The fixed message an error from a RADIUS call carries: what was asked and what came back, never the console's own text. The console's
+ * answer to a RADIUS write can echo the password in any form, and a message is what gets printed and logged, so the text stays on
+ * `error.body` (kept off the enumerable surface) and the message names only the request.
+ * @param {unknown} error
+ * @returns {unknown} the same error, with its (and its cause's) message fixed when it is an ApiError
+ */
+function withoutConsoleText(error) {
+	const fixed = (apiError) => {
+		const where = apiError.method ? `${apiError.method} ${apiError.url ?? ""}`.trim() : (apiError.route ?? "the request");
+		apiError.message = `${where} answered ${apiError.status ?? "with no status"}`;
+		// The controller's own text can echo a password, and `controllerCode` is enumerable: only a token-shaped code stays on the error,
+		// the rest stays on `body`.
+		if (typeof apiError.controllerCode === "string" && !CONTROLLER_CODE.test(apiError.controllerCode)) apiError.controllerCode = null;
+	};
+	// By name, not instanceof: the slothlet instance boundary does not keep class identity (see `isUnifiError`).
+	if (error?.name === "ApiError") fixed(error);
+	if (error?.cause?.name === "ApiError") fixed(error.cause);
+	return error;
+}
+
+/** Rethrows the error with its message fixed: a `.catch` that returned it would resolve instead. */
+const rethrow = (error) => {
+	throw withoutConsoleText(error);
+};
 
 /** The legacy lane only: the official Integration API carries RADIUS profiles, not user accounts. */
 const CONFINE = Object.freeze({ lane: "legacy" });
@@ -62,7 +89,7 @@ export async function listUsers(options = {}) {
 		paged: false,
 		unavailable,
 		pin: pinOf("radius.users.list", options.family)
-	});
+	}).catch(rethrow);
 	if (!options.withRow) return result.data;
 	return { data: result.data, row: result.row, family: ROWS.find((row) => row.id === result.row.id).family };
 }
@@ -91,7 +118,7 @@ export async function createUsers(data, options = {}) {
 			}
 		},
 		{ dryRun: options?.dryRun === true }
-	);
+	).catch(rethrow);
 }
 
 /**
@@ -107,7 +134,7 @@ export async function updateUser(id, data, options = {}) {
 		"radius.users.update",
 		{ vars: { id }, input: radiusRows(data), confine: CONFINE, unavailable, pin: pinOf("radius.users.update", options.family) },
 		{ dryRun: options?.dryRun === true }
-	);
+	).catch(rethrow);
 }
 
 /**
@@ -122,5 +149,5 @@ export async function deleteUser(id, options = {}) {
 		"radius.users.delete",
 		{ vars: { id }, confine: CONFINE, unavailable, pin: pinOf("radius.users.delete", options.family) },
 		{ dryRun: options?.dryRun === true }
-	);
+	).catch(rethrow);
 }

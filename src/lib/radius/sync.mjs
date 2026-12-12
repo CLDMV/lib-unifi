@@ -46,7 +46,6 @@ import { ValidationError } from "../errors.mjs";
 export const SYNC_PLAN_VERSION = 1;
 export const DEFAULT_SYNC_BATCH_SIZE = 25;
 export const MAX_SYNC_BATCH_SIZE = 100;
-export const REDACTED = "[redacted]";
 
 const ACTIONS = new Set(["create", "update", "unchanged", "delete", "extra", "skip"]);
 const SKIP_REASONS = new Set(["duplicate-existing", "no-id", "name-case-differs", "name-invalid"]);
@@ -57,7 +56,7 @@ const PLAN_OPTION_KEYS = new Set(["defaults", "prune", "rewriteUnknownPasswords"
 /** A controller user name (go-unifi account schema: `^[^"' ]+$`). */
 const NAME = /^[^"' ]+$/;
 /** The only controller error codes an apply result carries (`api.err.Invalid` and the like). */
-const CONTROLLER_CODE = /^api\.err\.[A-Za-z0-9_.]{1,80}$/;
+export const CONTROLLER_CODE = /^api\.err\.[A-Za-z0-9_.]{1,80}$/;
 
 const badInput = (message) => new ValidationError("VALIDATION_SYNC_INPUT", `radius.users.sync: ${message}`);
 const badOptions = (message) => new ValidationError("VALIDATION_SYNC_OPTIONS", `radius.users.sync.plan options: ${message}`);
@@ -487,15 +486,4 @@ export function safeError(error, passwords = []) {
 		controllerCode,
 		message: `${name}${code ? ` ${code}` : ""}${status === undefined ? "" : ` (status ${status})`}`
 	};
-}
-
-/**
- * Deep-copies a request description with every `x_password` replaced.
- * @param {unknown} value
- * @returns {unknown}
- */
-export function redactRequest(value) {
-	if (Array.isArray(value)) return value.map(redactRequest);
-	if (!isObject(value)) return value;
-	return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, key === "x_password" ? REDACTED : redactRequest(item)]));
 }

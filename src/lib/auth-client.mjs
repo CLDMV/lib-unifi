@@ -668,7 +668,8 @@ export function createLegacyAuth(auth) {
 				Object.assign(
 					new ApiError(res.status, body?.meta?.msg ?? shaped, `${plan.method} ${requestUrl} answered ${res.status}: ${message}`, {
 						method: plan.method,
-						url: requestUrl
+						url: requestUrl,
+						body
 					}),
 					{ v2ErrorCode: v2.v2ErrorCode }
 				),
@@ -686,7 +687,8 @@ export function createLegacyAuth(auth) {
 					`${plan.method} ${requestUrl} answered ${res.status} with meta.rc error: ${message}`,
 					{
 						method: plan.method,
-						url: requestUrl
+						url: requestUrl,
+						body
 					}
 				),
 				plan.routeId
@@ -709,7 +711,7 @@ export function createLegacyAuth(auth) {
 						res.status,
 						controllerCode,
 						`${plan.method} ${requestUrl} answered ${res.status} with errorCode ${body.errorCode}: ${body.message ?? ""}`.trimEnd(),
-						{ method: plan.method, url: requestUrl }
+						{ method: plan.method, url: requestUrl, body }
 					),
 					{ v2ErrorCode }
 				),

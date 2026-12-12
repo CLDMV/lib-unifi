@@ -53,6 +53,9 @@ export class ApiError extends UnifiError {
 	 * @param {number|null} status HTTP status, null when the request never got one
 	 * @param {string|null} controllerCode the controller's own error code
 	 *   (Integration API `code`, legacy `meta.msg`, a v2 `errorCode`, or null)
+	 * @param {unknown} [options.body] the console's parsed answer. It is kept off the enumerable surface (a field on the error holds
+	 *   whatever the console echoed, passwords included), so printing the error, `JSON.stringify` and a plain `util.inspect` never show
+	 *   it; `error.body` reads it.
 	 */
 	constructor(status, controllerCode, message, options = {}) {
 		super("API_ERROR", message, options);
@@ -60,6 +63,8 @@ export class ApiError extends UnifiError {
 		this.controllerCode = controllerCode ?? null;
 		this.method = options.method ?? null;
 		this.url = options.url ?? null;
+		const body = options.body === undefined ? null : options.body;
+		Object.defineProperty(this, "body", { value: body, enumerable: false, writable: true, configurable: true });
 	}
 }
 
@@ -99,13 +104,18 @@ export class DetectError extends UnifiError {}
 export class BatchError extends UnifiError {
 	/**
 	 * @param {string} message
-	 * @param {{ created: object[], failedIndex: number, total: number, cause?: unknown }} options
+	 * @param {{ created: object[], failedIndex: number, total: number, answers?: { status: number|null, body: unknown }[], cause?: unknown }} options
+	 *   `answers` is the console's answer to each request that was sent, in order, the failed one included (its `status` and `body` are
+	 *   null when no answer arrived). It is kept off the enumerable surface — those bodies can echo passwords — so printing the error,
+	 *   `JSON.stringify` and a plain `util.inspect` never show them; `error.answers` reads them.
 	 */
 	constructor(message, options) {
 		super("BATCH_PARTIAL", message, { cause: options.cause });
 		this.created = options.created;
 		this.failedIndex = options.failedIndex;
 		this.total = options.total;
+		const answers = options.answers ?? [];
+		Object.defineProperty(this, "answers", { value: answers, enumerable: false, writable: true, configurable: true });
 	}
 }
 

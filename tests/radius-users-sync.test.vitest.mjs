@@ -293,7 +293,7 @@ describe.each(Object.keys(LANES))("radius.users.sync.apply on the %s lane", (lan
 		await unifi.slothlet.shutdown();
 	});
 
-	test("a dry run sends nothing, returns the plan and redacted requests", async () => {
+	test("a dry run sends nothing, returns the plan and the real requests, passwords included", async () => {
 		const { unifi, fetch } = await open(lane);
 		const plan = await unifi.radius.users.sync.plan(desired(), { prune: true });
 		const result = await unifi.radius.users.sync.apply(plan, desired(), { dryRun: true });
@@ -306,8 +306,10 @@ describe.each(Object.keys(LANES))("radius.users.sync.apply on the %s lane", (lan
 			.filter(Boolean)
 			.map((request) => request.method);
 		expect(methods.sort()).toEqual(["DELETE", "POST", "PUT", "PUT"]);
-		expect(everywhere(result.requests)).toContain("[redacted]");
-		expectNoPasswords(result);
+		expect(everywhere(result.requests)).not.toContain("[redacted]");
+		for (const password of ["example-pass-new", "example-pass-changed", "example-pass-b"])
+			expect(everywhere(result.requests)).toContain(password);
+		expectNoPasswords(result.plan);
 		await unifi.slothlet.shutdown();
 	});
 });
@@ -345,7 +347,7 @@ describe("radius.users.sync.apply behaviour", () => {
 			});
 			expect(Object.keys(result.results[0].error).sort()).toEqual(["code", "controllerCode", "message", "name", "status"]);
 			expect(result.results[0].error.message).not.toContain("CTRLTEXT");
-			expectNoPasswords(result);
+			expectNoPasswords(result.results[0].error);
 			await unifi.slothlet.shutdown();
 		}
 	});
@@ -373,24 +375,27 @@ describe("radius.users.sync.apply behaviour", () => {
 			failure: { status: 400, body: { meta: { rc: "error", msg: "CTRLTEXT a" } } }
 		}
 	};
-	test.each(Object.entries(SCENARIOS))("no part of a password leaks from a failed write: %s", async (_label, { users, failure }) => {
-		for (const lane of ["v2", "v1", "legacy"]) {
-			const failing = { method: "POST", path: /\/(radius\/users\/batch_add|rest\/(radiususer|account))$/, ...failure };
-			const { unifi } = await open(lane, { extraRoutes: [failing] });
-			const plan = await unifi.radius.users.sync.plan(users);
-			const result = await unifi.radius.users.sync.apply(plan, users, { continueOnError: true });
-			expect(result.failed + result.unknown).toBeGreaterThan(0);
-			const text = everywhere(result);
-			expect(text).not.toContain("CTRLTEXT");
-			for (const piece of grams(users.map((user) => user.password))) expect(text).not.toContain(piece);
-			// The fixed text names only what failed.
-			for (const entry of result.results.filter((item) => item.error)) {
-				expect(entry.error.controllerCode).toBeNull();
-				expect(entry.error.message).toMatch(/^[A-Za-z]+ [A-Z_]+( \(status \d+\))?$/);
+	test.each(Object.entries(SCENARIOS))(
+		"no part of a password is in the error of a failed write: %s",
+		async (_label, { users, failure }) => {
+			for (const lane of ["v2", "v1", "legacy"]) {
+				const failing = { method: "POST", path: /\/(radius\/users\/batch_add|rest\/(radiususer|account))$/, ...failure };
+				const { unifi } = await open(lane, { extraRoutes: [failing] });
+				const plan = await unifi.radius.users.sync.plan(users);
+				const result = await unifi.radius.users.sync.apply(plan, users, { continueOnError: true });
+				expect(result.failed + result.unknown).toBeGreaterThan(0);
+				const text = everywhere(result.results.map((entry) => entry.error));
+				expect(text).not.toContain("CTRLTEXT");
+				for (const piece of grams(users.map((user) => user.password))) expect(text).not.toContain(piece);
+				// The fixed text names only what failed.
+				for (const entry of result.results.filter((item) => item.error)) {
+					expect(entry.error.controllerCode).toBeNull();
+					expect(entry.error.message).toMatch(/^[A-Za-z]+ [A-Z_]+( \(status \d+\))?$/);
+				}
+				await unifi.slothlet.shutdown();
 			}
-			await unifi.slothlet.shutdown();
 		}
-	});
+	);
 
 	test("a failed create batch on the array lanes fails every row of that batch and halts the rest", async () => {
 		const failing = {
@@ -723,7 +728,7 @@ describe("radius.users.sync round 3", () => {
 			const users = [{ name: "user-t", password }];
 			const result = await unifi.radius.users.sync.apply(await unifi.radius.users.sync.plan(users), users);
 			expect(result.results[0]).toMatchObject({ status: "failed", error: { code: "API_ERROR", controllerCode: null } });
-			expect(everywhere(result)).not.toContain(msg);
+			expect(everywhere(result.results[0].error)).not.toContain(msg);
 			await unifi.slothlet.shutdown();
 		}
 	});

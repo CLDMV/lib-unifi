@@ -21,7 +21,6 @@ import {
 	currentOf,
 	passwordsFor,
 	readSyncApplyOptions,
-	redactRequest,
 	safeError,
 	validateSyncPlan
 } from "../../../../lib/radius/sync.mjs";
@@ -47,12 +46,13 @@ import {
  * may or may not have happened and it is never retried here; list the users again before trying that entry again.
  * A controller rejection is `failed`; on the UniFi OS lanes a rejected create batch fails every row of that batch,
  * because the controller answers the array as one request. Nothing a single entry does throws out of the call.
- * No password appears in the answer. A failed write is reported as `error: { name, code, status, controllerCode, message }` and nothing
- * else: no controller text, no response body excerpt, no `cause`. `controllerCode` is kept only when it has the shape
- * `api.err.<token>` (otherwise null), and any of `name`, `code` and `controllerCode` that holds one of the run's passwords (a substring for
- * 4 or more characters, a whole dot-separated segment for fewer) is replaced by `Error` or null and `message` is fixed text built from `name`, `code` and `status`. (Replacing a password inside
- * the controller's text cannot be made reliable: it can come back cut off, escaped or encoded.) A dry run's requests carry
- * `x_password: "[redacted]"`. With `{ dryRun: true }` nothing with a side effect is sent: the
+ * These results contain passwords — the dry run's requests are the real ones, and a written or failed entry carries `answer:
+ * { status, body }`, the console's own answer, which can echo a password back — so they should not be logged whole. A failed write is
+ * reported as `error: { name, code, status, controllerCode, message }` and nothing else: no console text in the message, no `cause`.
+ * `controllerCode` is kept only when it has the shape `api.err.<token>` (otherwise null), and any of `name`, `code` and `controllerCode`
+ * that holds one of the run's passwords (a substring for 4 or more characters, a whole dot-separated segment for fewer) is replaced by
+ * `Error` or null and `message` is fixed text built from `name`, `code` and `status`. (Replacing a password inside the console's text
+ * cannot be made reliable: it can come back cut off, escaped or encoded.) With `{ dryRun: true }` nothing with a side effect is sent: the
  * answer is `{ dryRun: true, plan, requests }` (`plan` is the plan you passed; `requests` holds each leaf's dry-run answer
  * for the entries a real run would write; stale entries are not checked and nothing is ordered or halted).
  * The plan is also refused when it was made on another lane than this instance uses (`endpointVersion`), when `users` repeats a name
@@ -64,7 +64,8 @@ import {
  * @param {{ dryRun?: boolean, batchSize?: number, continueOnError?: boolean }} [options]
  * @returns {Promise<object>} the dry-run answer above, or
  *   `{ ok, created, updated, deleted, failed, stale, unknown, notAttempted, results }` where each result (in the plan's order)
- *   is `{ name, action, id, status: "applied"|"failed"|"stale"|"unknown"|"not-attempted", reason?, error? }`;
+ *   is `{ name, action, id, status: "applied"|"failed"|"stale"|"unknown"|"not-attempted", reason?, error?, answer? }` — `answer` is
+ *   `{ status, body }`, the console's own answer, on every entry whose write was answered;
  *   `ok` is true only when every written entry applied
  * @throws {ValidationError} VALIDATION_PLAN_INVALID, VALIDATION_PLAN_OPTIONS or VALIDATION_SYNC_INPUT
  * @throws {CapabilityError} when the legacy path is unavailable
@@ -129,7 +130,7 @@ export default async function apply(plan, users, options = {}) {
 		const requests = [];
 		const ask = async (run) => {
 			try {
-				requests.push(redactRequest(await run()));
+				requests.push(await run());
 			} catch (error) {
 				requests.push({ dryRun: true, error: safeError(error, secrets) });
 			}
@@ -157,7 +158,14 @@ export default async function apply(plan, users, options = {}) {
 	// it halts the run whatever `continueOnError` says, since every later request would meet the same key.
 	const outcome = (error) => {
 		if (findTlsPinError(error)) halted = true;
-		return { status: error?.name === "TransportError" ? "unknown" : "failed", error: safeError(error, secrets) };
+		// The console's own answer rides the entry when one arrived (an ApiError carries it on its non-enumerable `body`); a request that
+		// got no answer (a timeout, a refused key) carries none.
+		const answer = error?.name === "ApiError" ? { status: error.status ?? null, body: error.body ?? null } : null;
+		return {
+			status: error?.name === "TransportError" ? "unknown" : "failed",
+			error: safeError(error, secrets),
+			...(answer ? { answer } : {})
+		};
 	};
 	const bad = (entry) => ["failed", "unknown"].includes(results.get(entry.name)?.status);
 
@@ -185,7 +193,13 @@ export default async function apply(plan, users, options = {}) {
 				const made = Array.isArray(rowsBack)
 					? (rowsBack.find((row) => row?.name === entry.name) ?? (chunk.length === 1 ? rowsBack[0] : null))
 					: null;
-				settle(entry, { status: "applied", ...(typeof made?._id === "string" ? { id: made._id } : {}) });
+				// The console answered the write with 2xx (its answers are 200): the answer is the console's own body, one per request on a
+				// one-request-per-row lane and the same one for every entry of an array write.
+				settle(entry, {
+					status: "applied",
+					answer: { status: 200, body: answered ?? null },
+					...(typeof made?._id === "string" ? { id: made._id } : {})
+				});
 			});
 		} catch (error) {
 			if (error?.code === "BATCH_PARTIAL") {
@@ -194,6 +208,8 @@ export default async function apply(plan, users, options = {}) {
 					if (index < failedAt)
 						settle(entry, {
 							status: "applied",
+							// The console's answer to that row's own request (the BatchError carries one per request sent).
+							...(error.answers?.[index] ? { answer: error.answers[index] } : {}),
 							...(typeof error.created?.[index]?._id === "string" ? { id: error.created[index]._id } : {})
 						});
 					else if (index === failedAt) settle(entry, outcome(error.cause ?? error));
@@ -217,8 +233,8 @@ export default async function apply(plan, users, options = {}) {
 			continue;
 		}
 		try {
-			await updateUser(entry.id, [updateBody(entry, byId.get(entry.id))], { dryRun: false, family });
-			settle(entry, { status: "applied" });
+			const done = await updateUser(entry.id, [updateBody(entry, byId.get(entry.id))], { dryRun: false, family });
+			settle(entry, { status: "applied", answer: { status: 200, body: done.response ?? null } });
 		} catch (error) {
 			settle(entry, outcome(error));
 			if (!continueOnError) halted = true;
@@ -231,8 +247,8 @@ export default async function apply(plan, users, options = {}) {
 			continue;
 		}
 		try {
-			await deleteUser(entry.id, { dryRun: false, family });
-			settle(entry, { status: "applied" });
+			const done = await deleteUser(entry.id, { dryRun: false, family });
+			settle(entry, { status: "applied", answer: { status: 200, body: done.response ?? null } });
 		} catch (error) {
 			settle(entry, outcome(error));
 			if (!continueOnError) halted = true;
