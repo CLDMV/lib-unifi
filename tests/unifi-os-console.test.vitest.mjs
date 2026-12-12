@@ -38,7 +38,7 @@ const START_PAGE_MANIFEST =
 	'<!doctype html><html><head><script src="/app.manifest.js"></script></head><body>UNIFI_OS_MANIFEST</body></html>';
 /** A page that is not a console's: no mark anywhere. */
 const OTHER_PAGE = "<html><body><h1>Home gateway</h1></body></html>";
-/** The JSON an installed application's 401 answers with. */
+/** The JSON the 401 of an application the console answers `found` carries. */
 const APP_ERROR = JSON.stringify({ error: { code: "unauthorized", message: "no session" } });
 /** The JSON a console's /api/system answers with (made-up hardware name). */
 const SYSTEM_INFO = JSON.stringify({ name: "example console", hardware: { shortname: "example-console" } });
