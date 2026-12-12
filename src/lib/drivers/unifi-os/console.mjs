@@ -32,7 +32,7 @@ export const CONTROL_PATH = "/proxy/no-such-app/api";
 const UNIFI_OS_MANIFEST = /UNIFI_OS_MANIFEST/;
 const UNIFI_OS_TITLE = /<title>UniFi OS<\/title>/;
 
-/** The text unifi-cli answers for an unknown path below its proxy prefix: the 404 this rule matches comes from unifi-cli, not from the devices. */
+/** The text unifi-cli looks for in the proxy's 404 for an unknown path below its own prefix. It comes from unifi-cli's check, not from the devices seen for lib-unifi#59. */
 const CANNOT_GET_API = "Cannot GET /api";
 /** The same text inside the `<pre>` element of Express's own HTML 404 page. */
 const CANNOT_GET_API_PAGE = `<pre>${CANNOT_GET_API}</pre>`;

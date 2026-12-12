@@ -207,7 +207,7 @@ Not a controller endpoint: an opt-in helper that guesses the controller's addres
 
 ## Credential-free controller identification (no unifi-cli source)
 
-Not ported from unifi-cli: a check that runs before `createUnifi` and sends no credential. It asks the two application paths the probe asks after login (`/proxy/network/api` and `/proxy/protect/api`, `redirect: "manual"`) and never the control, and when neither answered as an application it asks `/api/system` as its own request; the unauthenticated root and `/status` answers are its own too.
+Not ported from unifi-cli: a check that runs before `createUnifi` and sends no credential. It asks the two application paths the probe asks after login (`/proxy/network/api` and `/proxy/protect/api`, `redirect: "manual"`) and never the control, and when neither gave the `Cannot GET /api` 404, it asks `/api/system` as its own request; the unauthenticated root and `/status` answers are its own too.
 
 | request                                                                                             | lib-unifi export                                            | status                                                                                                                                                                                                                           |
 | --------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
