@@ -17,7 +17,7 @@ import { self } from "@cldmv/slothlet/runtime";
 import { CapabilityError, TransportError, ValidationError, findTlsPinError } from "../../../lib/errors.mjs";
 import { resolveWritableLane } from "../../../lib/ip-lane.mjs";
 import { writeDeviceConfig } from "../../../lib/device-config.mjs";
-import { canonicalIpv4, repairedIpv4 } from "../../../lib/ipv4.mjs";
+import { canonicalIpv4, isIpv4, repairedIpv4 } from "../../../lib/ipv4.mjs";
 import { normalizeMac } from "../../../lib/normalize/client.mjs";
 import { walkLegacyRows } from "../../../lib/crud.mjs";
 import { hasLegacySession } from "../../../lib/legacy-session.mjs";
@@ -229,7 +229,10 @@ export default async function apply(plan, options = {}) {
 		const row = deviceRows.get(entry.mac);
 		if (row) {
 			const own = addressesOf(row);
-			if (own.live !== entry.ip || (own.configured !== null && own.configured !== entry.ip)) return "current-changed";
+			// A static address that is not IPv4 (a hostname, say) says nothing about a device live on an IPv4 address: it is ignored, as it was
+			// before non-IPv4 addresses were planned. Any other difference is a change.
+			const configured = isIpv4(own.live) && !isIpv4(own.configured) ? null : own.configured;
+			if (own.live !== entry.ip || (configured !== null && configured !== entry.ip)) return "current-changed";
 		}
 		// The `applied` clause is a guard: an entry whose `after` holder did not apply is settled `dependency-failed` before this check runs.
 		const taken = holders.some(
