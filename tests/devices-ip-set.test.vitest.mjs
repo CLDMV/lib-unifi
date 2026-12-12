@@ -254,9 +254,6 @@ describe("devices.ip.set", () => {
 	});
 
 	test.each([
-		["leading zeros", "192.0.2.050"],
-		["leading whitespace", " 192.0.2.50"],
-		["trailing whitespace", "192.0.2.50 "],
 		["octet above 255", "192.0.2.256"],
 		["not an address", "doc-host"],
 		["a number", 3232235777],
@@ -266,6 +263,17 @@ describe("devices.ip.set", () => {
 		await expect(unifi.devices.ip.set(MAC, ip)).rejects.toMatchObject({ code: "VALIDATION_IP" });
 		expect(fetch.calls.filter((call) => /\/stat\/device$/.test(call.pathname))).toHaveLength(0);
 		expect(writeCalls(fetch)).toHaveLength(0);
+		await unifi.slothlet.shutdown();
+	});
+
+	test.each([
+		["leading zeros", "192.0.2.050"],
+		["leading whitespace", " 192.0.2.50"],
+		["trailing whitespace", "192.0.2.50 "]
+	])("repairs an address that is not canonical and writes the canonical form: %s", async (_label, ip) => {
+		const { unifi, fetch } = await open();
+		await expect(unifi.devices.ip.set(MAC, ip)).resolves.toMatchObject({ ok: true, ip: "192.0.2.50" });
+		expect(bodyOf(putCalls(fetch)[0]).config_network.ip).toBe("192.0.2.50");
 		await unifi.slothlet.shutdown();
 	});
 

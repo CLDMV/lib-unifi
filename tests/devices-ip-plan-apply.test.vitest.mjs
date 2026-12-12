@@ -842,8 +842,6 @@ describe("devices.ip.apply", () => {
 				"a target held by a skipped entry whose current has a space",
 				withTwo({ action: "skip", reason: "no-section", target: null, current: ` ${T(45)}` })
 			],
-			["a target with a leading zero", withEntry({ target: "198.51.100.045" })],
-			["a target with a space", withEntry({ target: " 198.51.100.45" })],
 			["a set entry whose target is its own current", withEntry({ current: T(45) })],
 			["two set entries with the same MAC in different case", withTwo({ mac: mac(1).toUpperCase() })],
 			["two set entries with the same target", withTwo({ target: T(45) })],
@@ -860,6 +858,17 @@ describe("devices.ip.apply", () => {
 			await expect(unifi.devices.ip.apply(plan)).rejects.toMatchObject({ code: "VALIDATION_PLAN_INVALID" });
 			await expect(unifi.devices.ip.apply(plan, { dryRun: true })).rejects.toMatchObject({ code: "VALIDATION_PLAN_INVALID" });
 			expect(writeCalls(fetch)).toHaveLength(0);
+			await unifi.slothlet.shutdown();
+		});
+
+		test.each([
+			["a leading zero", "198.51.100.045"],
+			["a space", " 198.51.100.45"]
+		])("repairs a target with %s and sends the canonical address", async (_label, target) => {
+			const { unifi, fetch } = await open({ devices: [device(1, "R05 a")], records: [record(1)], put: [OK_PUT] });
+			const result = await unifi.devices.ip.apply(withEntry({ target }));
+			expect(result).toMatchObject({ ok: true, applied: 1 });
+			expect(bodyOf(putCalls(fetch)[0]).fixed_ip).toBe(T(45));
 			await unifi.slothlet.shutdown();
 		});
 

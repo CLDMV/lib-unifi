@@ -236,7 +236,7 @@
 			"name": null,
 			"vlan": null,
 			"cidr": "192.0.2.0/24",
-			"gateway": "192.000.002.010",
+			"gateway": "192.0.2.10",
 			"dhcp": {
 				"range": null,
 				"leaseSec": null
