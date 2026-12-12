@@ -59,11 +59,20 @@ function firstReadable(sources) {
 	return { chosen: first && { version: first.value, from: first.from, raw: first.raw }, readable };
 }
 
-/** The places a Network version can be read from, best first. */
-const networkSources = (sysinfo, official) => [
+/** A plain object, else an empty one: what a probe read can be anything, a version field is only read from an object. */
+const plain = (value) => (value !== null && typeof value === "object" && !Array.isArray(value) ? value : {});
+
+/**
+ * The places a Network version can be read from, best first: the official `/info`, sysinfo, the `stat/sites` row (read only when sysinfo
+ * gave no version), and last the `/status` document's `meta` (read only when nothing before it gave a version).
+ */
+const networkSources = (sysinfo, official, sites, status) => [
 	{ from: "official.applicationVersion", value: official?.applicationVersion },
 	{ from: "sysinfo.version", value: sysinfo.version },
-	{ from: "sysinfo.server_version", value: sysinfo.server_version }
+	{ from: "sysinfo.server_version", value: sysinfo.server_version },
+	{ from: "sites.version", value: sites.version },
+	{ from: "sites.server_version", value: sites.server_version },
+	{ from: "status.server_version", value: status.server_version }
 ];
 
 /** The places a UniFi OS version can be read from, best first. */
@@ -79,9 +88,11 @@ const osSources = (sysinfo) => [
  * @returns {Record<string, string>} `network@<source>` / `os@<source>` to the numeric version
  */
 export function versionReadings(inputs = {}) {
-	const sysinfo = inputs.sysinfo && typeof inputs.sysinfo === "object" ? inputs.sysinfo : {};
+	const sysinfo = plain(inputs.sysinfo);
 	const out = {};
-	for (const { from, value } of firstReadable(networkSources(sysinfo, inputs.official ?? null)).readable) out[`network@${from}`] = value;
+	for (const { from, value } of firstReadable(networkSources(sysinfo, inputs.official ?? null, plain(inputs.sites), plain(inputs.status)))
+		.readable)
+		out[`network@${from}`] = value;
 	for (const { from, value } of firstReadable(osSources(sysinfo)).readable) out[`os@${from}`] = value;
 	return out;
 }
@@ -91,11 +102,14 @@ export function versionReadings(inputs = {}) {
  * @param {{
  *   loginType?: string|null,
  *   sysinfo?: Record<string, unknown>|null,
+ *   sites?: Record<string, unknown>|null,
+ *   status?: Record<string, unknown>|null,
  *   hostKind?: string|null,
  *   official?: { applicationVersion?: string|null, defaultBase?: boolean }|null
  * }} inputs
- *   `loginType` is "unifi-os" or "standalone" (anything else is ignored); `sysinfo` the `stat/sysinfo` row; `hostKind` what the
- *   host detection answered ("udm" when `/proxy/network/api` did); `official` is set when the Integration API `info` answered.
+ *   `loginType` is "unifi-os" or "standalone" (anything else is ignored); `sysinfo` the `stat/sysinfo` row; `sites` the `stat/sites` row and
+ *   `status` the `/status` document's `meta`, each only when the probe read it (a version is read from either only when it is a plain object);
+ *   `hostKind` what the host detection answered ("udm" when `/proxy/network/api` did); `official` is set when the Integration API `info` answered.
  * @returns {{
  *   surface: "unifi-os"|"standalone"|null,
  *   surfaceFrom: string[],
@@ -106,7 +120,7 @@ export function versionReadings(inputs = {}) {
  * }}
  */
 export function buildController(inputs = {}) {
-	const sysinfo = inputs.sysinfo && typeof inputs.sysinfo === "object" ? inputs.sysinfo : {};
+	const sysinfo = plain(inputs.sysinfo);
 	const official = inputs.official ?? null;
 	const conflicts = [];
 
@@ -127,8 +141,8 @@ export function buildController(inputs = {}) {
 		conflicts.push({ field: "surface", values: signals.map((s) => ({ from: s.from, value: s.surface })) });
 	}
 
-	// --- Network version: official info, then sysinfo.version, then sysinfo.server_version ---
-	const network = firstReadable(networkSources(sysinfo, official));
+	// --- Network version: official info, sysinfo (version, server_version), the stat/sites row (version, server_version), then /status ---
+	const network = firstReadable(networkSources(sysinfo, official, plain(inputs.sites), plain(inputs.status)));
 	if (network.readable.some((r) => r.value !== network.chosen.version)) {
 		conflicts.push({ field: "network.version", values: network.readable.map(({ from, value }) => ({ from, value })) });
 	}

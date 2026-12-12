@@ -42,7 +42,7 @@ let epoch = 0;
 
 /**
  * What the probes have read of the controller so far, one entry per thing read: `surface`, `network@<source>` and `os@<source>`, where
- * the source is the field the version came from (the official `/info`, each sysinfo field). A version is only compared with an earlier one from the
+ * the source is the field the version came from (the official `/info`, each sysinfo field, the `stat/sites` row's fields, `/status`). A version is only compared with an earlier one from the
  * same source: when the official lane is down the Network version comes from sysinfo, which can differ from the official one on the same
  * controller, and that is not a change.
  * @type {Record<string, string>}

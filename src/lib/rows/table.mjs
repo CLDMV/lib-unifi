@@ -893,7 +893,9 @@ const CLOSURE_ROWS = [
 		ready: false,
 		blockedBy: "lib-unifi#39"
 	}),
-	// `identifyController` runs before `createUnifi`, with no credential: these two routes are for the record only, nothing walks them.
+	// `identifyController` runs before `createUnifi`, with no credential: the root and status routes below are for the record only,
+	// nothing walks them. (The probe's own `/status` read, with the session, sends the `detect.status@legacy:status` row on a standalone
+	// controller and the `detect.status@legacy:proxy-status` row below on a UniFi OS console.)
 	legacy({
 		id: "detect.root@legacy:origin-root",
 		op: "detect.root",
@@ -917,6 +919,20 @@ const CLOSURE_ROWS = [
 		path: "/status",
 		prefix: "origin-root",
 		surface: "standalone",
+		confidence: "doc",
+		sources: ["unpoller/unifi types.go (APIStatusPath, ServerStatus)", `${AOW} Client.php (stat_status)`],
+		verified: false
+	}),
+	// The probe's last Network version source, sent through the legacy closure once a session exists (`detect.status` is a reserved route:
+	// the session's prefix picks this row's path or the one above).
+	legacy({
+		id: "detect.status@legacy:proxy-status",
+		op: "detect.status",
+		family: "detect",
+		method: "GET",
+		path: "/proxy/network/status",
+		prefix: "origin-root",
+		surface: "unifi-os",
 		confidence: "doc",
 		sources: ["unpoller/unifi types.go (APIStatusPath, ServerStatus)", `${AOW} Client.php (stat_status)`],
 		verified: false

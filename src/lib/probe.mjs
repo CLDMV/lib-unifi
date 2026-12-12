@@ -46,6 +46,9 @@ import { classify, envelopeError } from "./classify.mjs";
  *    `api/s/{site}/rest/static-dns` (older). Each ready family is tried in the walk's order and the first to answer is named in
  *    `dns.family`; a reachable static-dns collection classifies `dns.records: "legacy"`, and classifies `dns.forward: "legacy"` only
  *    when the Network application version is known to carry Forward Domain (>= 9), else `"none"`.
+ *    The Network version the `controller` block reports is read from the first source that has one: the official `/info`, sysinfo,
+ *    the `stat/sites` row (read only when sysinfo had none) and, last, the `/status` document's `meta.server_version` (one GET, sent
+ *    only when no source before it gave a version). The Protect bootstrap never feeds it.
  * 3. **None**: neither surface answered, or no credentials were given.
  */
 
@@ -177,6 +180,8 @@ async function probeLegacy(siteKey, official = null) {
 	}
 
 	let version = null;
+	// True when `version` came from the Protect bootstrap: a Protect NVR version is not a Network version and never counts for Forward Domain.
+	let versionIsProtect = false;
 	let updateAvailable = null;
 	let hostname = null;
 	let name = null;
@@ -194,10 +199,13 @@ async function probeLegacy(siteKey, official = null) {
 		endpointVersion = classifyEndpointVersion(version);
 	}
 
-	// 2. stat/sites (keeps unifi-cli's original assumption: unifi_os_v2).
+	// 2. stat/sites (keeps unifi-cli's original assumption: unifi_os_v2). The row it answers is also a Network version source for the
+	// `controller` block (#54), so what this read already returned is kept; nothing is requested for that.
+	let sitesRow = null;
 	if (version === null) {
 		const sites = await legacyCheck("detect.sites", siteKey);
 		if (sites?.data) {
+			sitesRow = sites.data;
 			version = sites.data.version ?? sites.data.server_version ?? null;
 			endpointVersion = "unifi_os_v2";
 		}
@@ -210,11 +218,24 @@ async function probeLegacy(siteKey, official = null) {
 		const bootstrap = await legacyCheck("detect.bootstrap", siteKey);
 		if (bootstrap?.body?.nvr) {
 			version = bootstrap.body.nvr.version ?? null;
+			versionIsProtect = version !== null;
 			deviceType = "nvr";
 			endpointVersion = "unifi_os_v2";
 		}
 	}
 	// 4. Nothing answered: unifi-cli's final fallback — legacy endpoints, no version.
+
+	// The Network version the `controller` block reads from what is known so far (the official `/info`, sysinfo, the sites row). The
+	// Protect bootstrap above is not a Network version and never feeds it.
+	const known = { loginType, sysinfo: sysinfo?.data ?? null, sites: sitesRow, official };
+	// 5. The status document, the last Network version source: sent once, only when nothing before it gave a Network version. A refusal or
+	// a body without a readable `meta.server_version` leaves the version unknown and never fails the probe; a pin mismatch still rejects.
+	let statusMeta = null;
+	if (buildController(known).network.version === null) {
+		const status = await legacyCheck("detect.status", siteKey);
+		const meta = status?.body?.meta;
+		if (meta !== null && typeof meta === "object" && !Array.isArray(meta)) statusMeta = meta;
+	}
 
 	await entry.call("session.setMeta", {
 		table: "legacy",
@@ -229,18 +250,23 @@ async function probeLegacy(siteKey, official = null) {
 	if (detectedType !== "unknown") await entry.call("session.setMeta", { table: "legacy", siteKey, patch: { deviceType: detectedType } });
 
 	// --- legacy capability reads ---
+	// The controller block, built once from everything the probe read: the static-DNS check and the Forward Domain check read this one
+	// block. The report's `version` is its own field and can differ from it: it keeps what sysinfo, sites or the Protect bootstrap gave
+	// (a bootstrap 5.1.2 beside a `/status` 10.3.1 reports `version: "5.1.2"` while the block says 10.3.1).
+	const controller = buildController({ ...known, status: statusMeta, hostKind: detectedType });
+	// The report's `version` takes a `/status` value only when the block could read it (an unreadable one stays unknown, as on dev).
+	if (version === null && controller.network.from === "status.server_version") version = controller.network.raw;
+	// The Network version the Forward Domain check reads: the block's, else the sysinfo/sites `version` as before. A Protect version never counts.
+	const networkVersion = controller.network.version ?? (versionIsProtect ? null : version);
 	// The static-DNS collection is tried family by family in the walk's order for the controller read so far.
-	const staticDnsFamily = await legacyStaticDns(
-		siteKey,
-		buildController({ loginType, sysinfo: sysinfo?.data ?? null, hostKind: detectedType, official })
-	);
+	const staticDnsFamily = await legacyStaticDns(siteKey, controller);
 	const staticDnsReachable = staticDnsFamily !== null;
 	return {
 		endpointVersion,
 		version,
 		updateAvailable,
 		// What the report's `controller` block is built from. The sysinfo row is the same one the version came from.
-		controllerInputs: { loginType, sysinfo: sysinfo?.data ?? null, hostKind: detectedType },
+		controllerInputs: { loginType, sysinfo: sysinfo?.data ?? null, sites: sitesRow, status: statusMeta, hostKind: detectedType },
 		legacy: {
 			networks: await legacyProbe("networks.list", siteKey),
 			clients: await legacyProbe("clients.list", siteKey),
@@ -253,7 +279,7 @@ async function probeLegacy(siteKey, official = null) {
 				records: staticDnsReachable,
 				// Forward Domain needs a 9.x Network application (plan §1); when the
 				// version is unreadable the probe refuses to claim it.
-				forward: staticDnsReachable && versionNumber(version) >= 9
+				forward: staticDnsReachable && versionNumber(networkVersion) >= 9
 			}
 		}
 	};
@@ -315,7 +341,7 @@ export async function runProbe(options = {}) {
 	};
 
 	// What the `controller` block is built from; each probe half fills in its part.
-	const controllerInputs = { loginType: null, sysinfo: null, hostKind: null, official: null };
+	const controllerInputs = { loginType: null, sysinfo: null, sites: null, status: null, hostKind: null, official: null };
 
 	if (config.hasApiKey) {
 		try {

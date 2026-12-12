@@ -336,7 +336,7 @@ async function readBodyText(res, limit, { truncate = false } = {}) {
  *   `call` answers the LEGACY_PLANS route-table names plus the reserved
  *   session/detection routes (`session.login`, `session.meta`,
  *   `session.setMeta`, `session.clearAll`, `detect.sysinfo`, `detect.sites`,
- *   `detect.bootstrap`, `detect.host`). Everything else — the credentials, the session
+ *   `detect.bootstrap`, `detect.status`, `detect.host`). Everything else — the credentials, the session
  *   state, the login — is behind those route names inside this closure; the
  *   registered entry (src/lib/registry.mjs) carries the dispatches only.
  *   `close` is the shutdown's terminal step: the credentials and every
@@ -706,6 +706,8 @@ export function createLegacyAuth(auth) {
 		"detect.sysinfo": ({ siteKey } = {}) => detectCheck(`api/s/${siteSegment(siteKey)}/stat/sysinfo`, siteKey),
 		"detect.sites": ({ siteKey } = {}) => detectCheck("api/stat/sites", siteKey),
 		"detect.bootstrap": ({ siteKey } = {}) => detectCheck("api/bootstrap", siteKey),
+		// The status document: `/status` on a standalone controller, `/proxy/network/status` on a UniFi OS console (the session's prefix decides).
+		"detect.status": ({ siteKey } = {}) => detectCheck("status", siteKey),
 		"detect.host": ({ siteKey } = {}) => detectHost(siteKey)
 	});
 
