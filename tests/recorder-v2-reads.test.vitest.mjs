@@ -88,7 +88,7 @@ const plantedRow = () => ({
 	is_wired: false,
 	blocked: false
 });
-/** The proxied status document (the form identify.mjs uses on a UniFi OS console) and the sites read the detect.sites row names. */
+/** The proxied status document (#54 adds its table row; there is none yet) and the sites read the detect.sites row names. */
 const STATUS_PATH = "/proxy/network/status";
 const SITES_PATH = "/proxy/network/api/stat/sites";
 const plantedStatus = () => ({
@@ -337,5 +337,195 @@ describe("the status document and the sites read, for the version question (#54)
 			const text = JSON.stringify(out);
 			for (const value of [P.host, P.person, P.uuid, P.hex24]) expect(text.includes(value), `kept ${value}`).toBe(false);
 		}
+	});
+});
+
+describe("identifiers under uuid, anonymous_id, oui and the fingerprint never survive, in any value type (#49 r2)", () => {
+	const HEX32 = "9F8E7D6C5B4A43218ABC0123456789AB";
+	const SHAPES = [HEX32, HEX32.toLowerCase(), "planted-console-uuid-xyz", "anon:PLANTED42", 123456789, "123456789"];
+	const wrap = (endpoint, fields) => (endpoint === "legacy-status" ? { meta: { rc: "ok", ...fields }, data: [] } : { data: [fields] });
+
+	test.each(["legacy-status", "legacy-sites"])("%s: uuid and anonymous_id are replaced whatever their shape or type", (endpoint) => {
+		for (const shape of SHAPES) {
+			for (const key of ["uuid", "anonymous_id"]) {
+				const out = scrub(wrap(endpoint, { [key]: shape }), createScrubber(), endpoint);
+				const text = JSON.stringify(out);
+				expect(text.includes(String(shape)), `${endpoint} kept ${key}=${shape}`).toBe(false);
+				expect(text, `${endpoint} dropped ${key}`).toContain(`"${key}"`);
+			}
+		}
+	});
+
+	const CLIENT_ENDPOINTS = ["legacy-v2-clients-active", "legacy-v2-clients-history", "legacy-clients-alluser", "legacy-v2-devices"];
+	test.each(CLIENT_ENDPOINTS)("%s: uuid and anonymous_id are replaced whatever their shape or type", (endpoint) => {
+		for (const shape of SHAPES) {
+			const out = scrub([{ uuid: shape, anonymous_id: shape }], createScrubber(), endpoint);
+			expect(JSON.stringify(out).includes(String(shape)), `${endpoint} kept ${shape}`).toBe(false);
+		}
+	});
+
+	test.each(CLIENT_ENDPOINTS)("%s: fingerprint strings go through the name scrubber, numbers are catalogue ids and stay", (endpoint) => {
+		const out = scrub(
+			[
+				{ fingerprint: "Planted Persons iPhone" },
+				{
+					fingerprint: {
+						dev_vendor: "Planted Vendor",
+						dev_family: "Planted Family",
+						dev_cat: "Planted Cat",
+						computed_engine: "Planted Free",
+						os_name: "Planted OS",
+						dev_cat_x: "dropped"
+					}
+				},
+				{ fingerprint: { dev_cat: 9, dev_family: 8, computed_engine: 1, confidence: 60, dev_vendor: 6 } }
+			],
+			createScrubber(),
+			endpoint
+		);
+		const text = JSON.stringify(out);
+		for (const planted of ["Planted Persons iPhone", "Planted Vendor", "Planted Family", "Planted Cat", "Planted Free", "Planted OS"]) {
+			expect(text.includes(planted), `${endpoint} kept ${planted}`).toBe(false);
+		}
+		expect(out[2].fingerprint).toMatchObject({ dev_cat: 9, dev_family: 8, computed_engine: 1, confidence: 60, dev_vendor: 6 });
+	});
+
+	test.each(CLIENT_ENDPOINTS)("%s: a numeric oui is replaced, the key stays", (endpoint) => {
+		const out = scrub([{ oui: 1234567, mac: P.mac }], createScrubber(), endpoint);
+		expect(JSON.stringify(out).includes("1234567")).toBe(false);
+		expect(out[0]).toHaveProperty("oui");
+	});
+
+	test.each(CLIENT_ENDPOINTS)("%s: every kept key is replaced when its value is not of the shape the key carries", (endpoint) => {
+		const out = scrub(
+			[
+				{
+					_id: "planted-client-id",
+					id: "plantedmac-ish",
+					site_id: "planted-site",
+					network_id: "planted-net",
+					user_id: "planted-user",
+					last_connection_network_id: "planted-lastnet",
+					mac: "AABB.CCDD.EEFF",
+					ap_mac: "planted ap",
+					ip: "planted host.lan",
+					last_ip: "planted-last",
+					fixed_ip: "planted fixed",
+					type: "planted laptop",
+					status: "planted box online",
+					state: "planted state",
+					version: "planted host",
+					displayable_version: "planted v",
+					channel: "planted chan",
+					sw_port: "planted port",
+					uptime: "planted up",
+					first_seen: "planted fs",
+					last_seen: "planted lastseen text",
+					blocked: "planted blk",
+					is_guest: "Planted Guest",
+					is_wired: "planted wired",
+					noted: "planted noted",
+					use_fixedip: "planted fixedip",
+					local_dns_record_enabled: "planted dnsflag"
+				}
+			],
+			createScrubber(),
+			endpoint
+		);
+		const text = JSON.stringify(out);
+		for (const planted of [
+			"planted-client-id",
+			"plantedmac-ish",
+			"planted-site",
+			"planted-net",
+			"planted-user",
+			"planted-lastnet",
+			"AABB.CCDD.EEFF",
+			"planted ap",
+			"planted host",
+			"planted-last",
+			"planted fixed",
+			"planted laptop",
+			"planted box",
+			"planted state",
+			"planted v",
+			"planted chan",
+			"planted port",
+			"planted up",
+			"planted fs",
+			"planted lastseen",
+			"planted blk",
+			"Planted Guest",
+			"planted wired",
+			"planted noted",
+			"planted fixedip",
+			"planted dnsflag"
+		]) {
+			expect(text.includes(planted), `${endpoint} kept ${planted}`).toBe(false);
+		}
+	});
+
+	test.each(CLIENT_ENDPOINTS)("%s: real-shaped values for those keys are kept", (endpoint) => {
+		const row = {
+			type: "WIRED",
+			status: "ONLINE",
+			version: "9.3.43",
+			channel: 36,
+			sw_port: 4,
+			uptime: 86400,
+			first_seen: 1795870053,
+			last_seen: "2026-11-28T04:45:30-08:00",
+			blocked: false,
+			is_guest: false,
+			is_wired: true,
+			use_fixedip: true,
+			fixed_ip: "192.0.2.10",
+			_id: "abcdef0123456789abcdef01"
+		};
+		const out = scrub([row], createScrubber(), endpoint)[0];
+		expect(out).toMatchObject({
+			type: "WIRED",
+			status: "ONLINE",
+			version: "9.3.43",
+			channel: 36,
+			blocked: false,
+			is_wired: true,
+			use_fixedip: true,
+			last_seen: "2026-11-28T12:45:30Z"
+		});
+		expect(out.fixed_ip).toMatch(/^(192\.0\.2|198\.51\.100|203\.0\.113)\./);
+		expect(out._id).not.toBe(row._id);
+	});
+});
+
+describe("a read that never answers stops at a timeout and the run goes on (#49 r2)", () => {
+	test("a fetch that never resolves is recorded as an error and the later reads still go out", async () => {
+		const calls = [];
+		const hang = `/proxy/network/v2/api/site/${SITE}/clients/active`;
+		const send = (url, init = {}) => {
+			calls.push(new URL(String(url)).pathname);
+			if ((init.method ?? "GET") === "POST") {
+				return Promise.resolve(new Response("{}", { status: 200, headers: { "x-csrf-token": "planted-csrf-token" } }));
+			}
+			if (new URL(String(url)).pathname === hang) return new Promise(() => {});
+			return Promise.resolve(new Response("not found", { status: 404 }));
+		};
+		const outDir = join(scratch, "out");
+		await recorder.record({
+			fetch: send,
+			baseUrl: BASE,
+			site: SITE,
+			credentials: { ...CREDENTIALS },
+			outDir,
+			timeoutMs: 50,
+			log: () => {}
+		});
+		const index = readJson(outDir, "index.json");
+		expect(index.reads.find((r) => r.name === "legacy-v2-clients-active")).toMatchObject({
+			status: "failed",
+			reason: "error TimeoutError"
+		});
+		expect(calls).toContain(`/proxy/network/api/s/${SITE}/stat/alluser`);
+		expect(index.reads.find((r) => r.name === "legacy-status")).toMatchObject({ status: "failed", reason: "http 404" });
 	});
 });
