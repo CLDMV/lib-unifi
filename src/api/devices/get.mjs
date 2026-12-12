@@ -17,6 +17,7 @@ import { self } from "@cldmv/slothlet/runtime";
 import { ValidationError } from "../../lib/errors.mjs";
 import { laneForId, noSurface, walkRead } from "../../lib/crud.mjs";
 import { normalizeMac } from "../../lib/normalize/client.mjs";
+import { hasLegacySession } from "../../lib/legacy-session.mjs";
 
 /**
  * @fileoverview `devices.get(id)` — one device's full row: the Integration
@@ -44,7 +45,7 @@ export default async function get(id) {
 	const caps = await self.capabilities();
 	const unavailable = () =>
 		noSurface("devices", "no device detail surface: neither the official Integration API nor the legacy controller API answered the probe");
-	const lane = await laneForId("devices.list", caps.devices, id, { legacySession: caps.endpointVersion !== null });
+	const lane = await laneForId("devices.list", caps.devices, id, { legacySession: hasLegacySession(caps, true) });
 	// No lane named and no legacy login: refuse before any request.
 	if (lane === null) throw unavailable();
 	let target = id;

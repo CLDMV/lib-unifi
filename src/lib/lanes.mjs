@@ -29,6 +29,8 @@
  *   login worked.
  */
 
+import { hasLegacySession } from "./legacy-session.mjs";
+
 /** @type {Readonly<Record<string, { cap: string, strict: boolean }>>} `cap` is a dotted path into the report: "networks", "dns.records" */
 const VERDICTS = Object.freeze(
 	Object.assign(Object.create(null), {
@@ -47,12 +49,12 @@ const VERDICTS = Object.freeze(
 
 /**
  * The lanes an operation may use.
- * @param {{ official?: boolean, endpointVersion?: string|null, networks?: string, clients?: string, devices?: string, dns?: { records?: string, forward?: string } }} report the probed report
+ * @param {{ official?: boolean, legacyLogin?: boolean, endpointVersion?: string|null, networks?: string, clients?: string, devices?: string, dns?: { records?: string, forward?: string } }} report the probed report
  * @param {string} op the route-table leaf name
  * @returns {{ official: boolean, legacy: boolean }}
  */
 export function lanesForOp(report, op) {
-	const session = report?.endpointVersion !== null && report?.endpointVersion !== undefined;
+	const session = hasLegacySession(report);
 	const official = report?.official === true;
 	const rule = VERDICTS[op];
 	if (!rule) return { official, legacy: session };

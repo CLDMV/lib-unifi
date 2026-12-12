@@ -20,6 +20,7 @@ import { writeDeviceConfig } from "../../../lib/device-config.mjs";
 import { canonicalIpv4, repairedIpv4 } from "../../../lib/ipv4.mjs";
 import { normalizeMac } from "../../../lib/normalize/client.mjs";
 import { walkLegacyRows } from "../../../lib/crud.mjs";
+import { hasLegacySession } from "../../../lib/legacy-session.mjs";
 import { fixedIpUnavailable, resolveWriteTarget, writeFixedIp } from "../../../lib/fixed-ip.mjs";
 import { describeError, readApplyOptions, reservationIndex, validatePlan } from "../../../lib/devices/ip-plan.mjs";
 
@@ -94,7 +95,7 @@ export default async function apply(plan, options = {}) {
 	const caps = await self.capabilities();
 	const lane = resolveWritableLane(writeKind === "device-config" ? "device" : "client", caps, via);
 	const route = { write: writeKind, lane };
-	if (writeKind === "device-config" && caps.endpointVersion === null) {
+	if (writeKind === "device-config" && !hasLegacySession(caps, true)) {
 		// Named for the write: without this the first thing to fail is the stat/sta read, which blames the clients surface.
 		throw new CapabilityError(
 			"CAPABILITY_UNAVAILABLE",

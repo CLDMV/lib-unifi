@@ -18,6 +18,7 @@ import { buildOperations } from "../lib/operations.mjs";
 import { epochToken } from "../lib/session.mjs";
 import { composedSettings, laneOf } from "../lib/crud.mjs";
 import { enrichReport } from "../lib/enrich/index.mjs";
+import { hasLegacySession } from "../lib/legacy-session.mjs";
 
 /**
  * @fileoverview The capability probe as a leaf: which of the two API paths
@@ -67,7 +68,7 @@ export async function capabilities(options = {}) {
 	const { site, enrich } = composedSettings();
 	const report = await runProbe(options);
 	// An id-bearing operation is confined to the lane its ids came from; the plan says what the call would do, so it follows the same lane.
-	const session = report.endpointVersion !== null && report.endpointVersion !== undefined;
+	const session = hasLegacySession(report);
 	const idOps = {
 		"networks.get": ["networks.list", report.networks, false],
 		"networks.update": ["networks.list", report.networks, false],

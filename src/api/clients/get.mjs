@@ -17,6 +17,7 @@ import { self } from "@cldmv/slothlet/runtime";
 import { ValidationError } from "../../lib/errors.mjs";
 import { laneForId, noSurface, walkRead } from "../../lib/crud.mjs";
 import { normalizeMac } from "../../lib/normalize/client.mjs";
+import { hasLegacySession } from "../../lib/legacy-session.mjs";
 
 /**
  * @fileoverview `clients.get(id)` — one client's full row: the Integration
@@ -46,7 +47,7 @@ export default async function get(id) {
 	const caps = await self.capabilities();
 	const unavailable = () =>
 		noSurface("clients", "no client detail surface: neither the official Integration API nor the legacy controller API answered the probe");
-	const lane = await laneForId("clients.list", caps.clients, id, { legacySession: caps.endpointVersion !== null });
+	const lane = await laneForId("clients.list", caps.clients, id, { legacySession: hasLegacySession(caps, true) });
 	// No lane named and no legacy login: refuse before any request.
 	if (lane === null) throw unavailable();
 	const { data } = await walkRead("clients.get", {

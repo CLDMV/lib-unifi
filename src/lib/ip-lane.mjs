@@ -27,6 +27,7 @@
  */
 
 import { CapabilityError, ValidationError } from "./errors.mjs";
+import { hasLegacySession } from "./legacy-session.mjs";
 
 /** First application version whose Integration API sets this address (null: none published). */
 export const OFFICIAL_IP_SINCE = Object.freeze({ device: null, client: null });
@@ -62,14 +63,14 @@ function versionAtLeast(version, floor) {
 
 /**
  * The capability report's `ip` block.
- * @param {{ official: boolean, applicationVersion: string|null, endpointVersion: string|null, fixedIp: string }} report
+ * @param {{ official: boolean, applicationVersion: string|null, legacyLogin?: boolean, endpointVersion?: string|null, fixedIp: string }} report
  * @param {{ device: string|null, client: string|null }} [since] the official table (injectable for tests)
  * @returns {{ device: "official"|"legacy"|"none", client: "official"|"legacy"|"none" }}
  */
 export function ipCapabilities(report, since = OFFICIAL_IP_SINCE) {
 	const official = (kind) => report.official === true && since[kind] !== null && versionAtLeast(report.applicationVersion, since[kind]);
 	return {
-		device: official("device") ? "official" : report.endpointVersion !== null ? "legacy" : "none",
+		device: official("device") ? "official" : hasLegacySession(report, true) ? "legacy" : "none",
 		client: official("client") ? "official" : report.fixedIp === "legacy" ? "legacy" : "none"
 	};
 }
