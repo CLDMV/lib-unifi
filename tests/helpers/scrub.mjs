@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T20:59:03-08:00 (1796878743)
+ *	@Last modified time: 2026-12-11T19:36:21-08:00 (1797046581)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -580,6 +580,73 @@ ALLOWED_KEYS["legacy-device-detail"] = [
 	"radio_table"
 ];
 
+// The not-ready v2 reads (lib-unifi#49). A client row (v2 clients/active, clients/history, legacy stat/alluser) shares one list:
+// the identifying fields (mac, ip, hostname, names, oui, essid, notes, DNS record) are scrubbed by the passes and name rules
+// below, and the fingerprint's numeric ids stay so the shape can be read.
+const V2_CLIENT_KEYS = [
+	"_id",
+	"ap_mac",
+	"blocked",
+	"bssid",
+	"channel",
+	"display_name",
+	"essid",
+	"first_seen",
+	"fingerprint",
+	"fixed_ip",
+	"hostname",
+	"id",
+	"ip",
+	"is_guest",
+	"is_wired",
+	"last_connection_network_id",
+	"last_connection_network_name",
+	"last_ip",
+	"last_seen",
+	"last_uplink_mac",
+	"last_uplink_name",
+	"local_dns_record",
+	"local_dns_record_enabled",
+	"mac",
+	"name",
+	"network",
+	"network_id",
+	"network_name",
+	"note",
+	"noted",
+	"oui",
+	"site_id",
+	"status",
+	"sw_mac",
+	"sw_port",
+	"type",
+	"uptime",
+	"use_fixedip",
+	"user_id",
+	"usergroup_id",
+	"computed_engine",
+	"confidence",
+	"dev_cat",
+	"dev_family",
+	"dev_id",
+	"dev_vendor",
+	"os_name"
+];
+ALLOWED_KEYS["legacy-v2-clients-active"] = V2_CLIENT_KEYS;
+ALLOWED_KEYS["legacy-v2-clients-history"] = V2_CLIENT_KEYS;
+ALLOWED_KEYS["legacy-clients-alluser"] = V2_CLIENT_KEYS;
+// v2 devices: the stat/device row's keys plus the names the v2 list is known to add.
+ALLOWED_KEYS["legacy-v2-devices"] = [
+	...ALLOWED_KEYS["legacy-devices"],
+	...V2_CLIENT_KEYS,
+	"connection_network_id",
+	"connection_network_name",
+	"displayable_version",
+	"state",
+	"unifi_device",
+	"version"
+];
+
 /** The allow-list per endpoint, with the envelope keys merged in, as Sets. */
 const ALLOWED = new Map(Object.entries(ALLOWED_KEYS).map(([endpoint, keys]) => [endpoint, new Set([...BASE_KEYS, ...keys])]));
 
@@ -858,7 +925,7 @@ export function scrub(value, scrubber = createScrubber(), endpoint = "") {
 			if (/(?:^|_)netmask$/.test(key) && isNetmask(out)) return out;
 			// A bare `network` string (stat/sta rows) is the network's NAME and a TXT record's `text` is free text.
 			// `networkId`-style keys are ids and keep the pattern pass.
-			if ((key === "network" || key === "text") && out.trim() !== "") return scrubber.name(key, out);
+			if ((key === "network" || key === "text" || key === "oui") && out.trim() !== "") return scrubber.name(key, out);
 			// The console's IANA zone says where it is; a fixed stand-in keeps the field's presence.
 			if (key === "timezone") return "Etc/UTC";
 			out = out.replace(UUID_PATTERN, (uuid) => scrubber.uuid(uuid));

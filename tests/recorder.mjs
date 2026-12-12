@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T20:59:04-08:00 (1796878744)
+ *	@Last modified time: 2026-12-11T19:36:25-08:00 (1797046585)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,7 +17,7 @@
  * @fileoverview The fixture recorder (PLAN §6.2, "Fixtures") — MAINTAINER ONLY.
  *
  * It reads the controller endpoints the committed fixtures document (plus the ones the open "verify against a capture"
- * issues need: the pre-v2 static-dns collection #10, the admin reads #11, the version fields #12, the forward-domain
+ * issues need: the v2 devices, clients/active, clients/history and stat/alluser reads #49, the pre-v2 static-dns collection #10, the admin reads #11, the version fields #12, the forward-domain
  * records #13 and the gateway rows #25), scrubs every name, MAC, IP, id and token out of each answer
  * (tests/helpers/scrub.mjs, against that endpoint's allow-list) and writes the scrubbed JSON to `tmp/fixtures-recorded/`,
  * a gitignored scratch directory. Nothing recorded is ever committed: the committed fixtures stay hand-written; the
@@ -237,6 +237,12 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 		await legacy("legacy-admins-rest", "api/s/{site}/rest/admin");
 		await legacy("legacy-admins-stat", "api/stat/admin");
 		await legacy("legacy-bootstrap", "api/bootstrap");
+		// The reads of the rows that are not ready yet (lib-unifi#49): GET only, no query string, each under its own name. A refusal
+		// is one more failed read, like any other. The v2 client PATCH (the fixed-IP write) is never sent: it is captured from the UI.
+		await legacy("legacy-v2-devices", "v2/api/site/{site}/devices");
+		await legacy("legacy-v2-clients-active", "v2/api/site/{site}/clients/active");
+		await legacy("legacy-v2-clients-history", "v2/api/site/{site}/clients/history");
+		await legacy("legacy-clients-alluser", "api/s/{site}/stat/alluser");
 
 		// --- official reads (X-API-KEY) ---
 		if (!credentials.apiKey) {
