@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T14:37:37-08:00 (1797115057)
+ *	@Last modified time: 2026-12-12T14:56:15-08:00 (1797116175)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -32,7 +32,7 @@ export const CONTROL_PATH = "/proxy/no-such-app/api";
 const UNIFI_OS_MANIFEST = /UNIFI_OS_MANIFEST/;
 const UNIFI_OS_TITLE = /<title>UniFi OS<\/title>/;
 
-/** The text the console's proxy answers for an unknown path below its own prefix. */
+/** The text unifi-cli answers for an unknown path below its proxy prefix: the 404 this rule matches comes from unifi-cli, not from the devices. */
 const CANNOT_GET_API = "Cannot GET /api";
 /** The same text inside the `<pre>` element of Express's own HTML 404 page. */
 const CANNOT_GET_API_PAGE = `<pre>${CANNOT_GET_API}</pre>`;
@@ -50,10 +50,11 @@ const CANNOT_GET_API_PAGE = `<pre>${CANNOT_GET_API}</pre>`;
 
 /**
  * True when an answer is the console's start page: 200, HTML, and either mark in the body. The answer has to be HTML: with a Content-Type
- * header, it must name text/html (parameters such as a charset allowed, case ignored); a headerless answer counts as HTML only when its
- * trimmed body starts with `<` — the case a fetch-like that sends no headers leaves to the body.
+ * header, its first type must be text/html (parameters and further types such as `text/html, text/html` allowed, case ignored); a
+ * headerless answer counts as HTML only when its trimmed body starts with `<` — the case a fetch-like that sends no headers leaves to the
+ * body. Whatever odd shape a caller's headers hand over is read as text, never thrown on.
  * @param {number} status
- * @param {string|null|undefined} contentType the answer's Content-Type header, when it has one
+ * @param {unknown} contentType the answer's Content-Type header, in whatever shape the caller's headers give it
  * @param {string} text the body, read through the caller's size limit
  * @returns {boolean}
  */
@@ -61,7 +62,7 @@ export function isStartPage(status, contentType, text) {
 	if (status !== 200) return false;
 	const isHtml =
 		contentType !== null && contentType !== undefined && contentType !== ""
-			? contentType.split(";")[0].trim().toLowerCase() === "text/html"
+			? String(contentType).split(/[;,]/)[0].trim().toLowerCase() === "text/html"
 			: text.trimStart().startsWith("<");
 	return isHtml && (UNIFI_OS_MANIFEST.test(text) || UNIFI_OS_TITLE.test(text));
 }
@@ -108,9 +109,10 @@ export function hasJsonError(text) {
 }
 
 /**
- * True when a 3xx answer's Location names a login page: the redirect half of the login-required rule. Only the path of the Location counts,
- * resolved against the request's own address — a login-named host, or a login-named query on another path, is not a login page. A redirect
- * anywhere else (a standalone controller's `/manage`, another host) says nothing about an application, so it is not one.
+ * True when a 3xx answer's Location names a login page: the redirect half of the login-required rule. A login path on another host does
+ * count — only the host name and the query don't. The path of the Location is what is read, resolved against the request's own address;
+ * a login-named host, or a login-named query on another path, is not a login page. A redirect whose path is not a login's (a standalone
+ * controller's `/manage`, say) says nothing about a login, so it is not one.
  * @param {number} status
  * @param {string|undefined|null} location the answer's Location header, when it has one
  * @param {string} requestUrl the address the request was sent to, which a relative Location resolves against
@@ -138,8 +140,9 @@ export function isProxyNotFound(status, text) {
 
 /**
  * The old probe's form of the same 404, kept for `detect.host` so it keeps every 404 it accepted before: status 404 and the text anywhere in
- * the body — a JSON error, a plain HTML page, a trailing slash. `identifyController` keeps the strict `isProxyNotFound`; the probe's signal
- * is only ever one input to the shared rules beside the control, so the looser form is safe there, and the text anywhere in a 404 body is what unifi-cli's own check matched.
+ * the body — a JSON error, a plain HTML page, a trailing slash. The match decides alone: on Network it gives `udm` before the control is
+ * asked, and on Protect it gives `nvr` whatever the control said. The reason for the loose form is that the probe accepted it before;
+ * `identifyController` keeps the strict `isProxyNotFound`.
  * @param {number} status
  * @param {string} text the body, read through the caller's size limit
  * @returns {boolean}
