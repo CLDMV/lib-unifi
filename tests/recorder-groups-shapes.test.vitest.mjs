@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T20:52:51-08:00 (1797051171)
+ *	@Last modified time: 2026-12-11T21:33:33-08:00 (1797053613)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -70,7 +70,7 @@ describe("grouped answers: top-level keys holding arrays of objects pass as grou
 		expect(stats.droppedTopLevelKeys).toBe(0);
 	});
 
-	test.each(GROUPED)("%s: other top-level keys are dropped and counted, never named", (endpoint) => {
+	test.each(GROUPED)("%s: other top-level keys are dropped and counted, never named; unknown group names are renamed", (endpoint) => {
 		const stats = {};
 		const out = scrub(
 			{
@@ -85,9 +85,10 @@ describe("grouped answers: top-level keys holding arrays of objects pass as grou
 			endpoint,
 			stats
 		);
-		expect(Object.keys(out)).toEqual(["network_devices"]);
-		expect(stats.droppedTopLevelKeys).toBe(5);
+		expect(Object.keys(out)).toEqual(["network_devices", "group_1", "group_2"]);
+		expect(stats.droppedTopLevelKeys).toBe(3);
 		expect(JSON.stringify(out)).not.toContain("site_hostname");
+		expect(JSON.stringify(out)).not.toContain("Planted Group Name");
 	});
 
 	test("a bare array and a data envelope drop no top-level key", () => {
