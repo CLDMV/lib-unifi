@@ -41,8 +41,9 @@ import { hasLegacySession } from "../lib/legacy-session.mjs";
  *   //   enrich: { enabled, leaves: { "<leaf>": ["<derived field>", ...] }, sources: { "networks@official", "networks@legacy", "clientMacs@official" } }
  *   // }
  *
- * `endpointVersion` is deprecated: it is kept, computed exactly as before, for callers that read it, but nothing in the library selects
- * a route from it any more. Read `controller` (the surface and the Network and OS versions, each with the field it came from) instead.
+ * `endpointVersion` is deprecated: it is kept, computed exactly as before, for callers that read it, but no call picks its lane
+ * from it any more (`legacyLogin` says whether the legacy login worked). A saved RADIUS sync plan still carries it, and is refused on an
+ * instance with a different one. Read `controller` (the surface and the Network and OS versions, each with the field it came from) instead.
  * It goes away in the next major.
  *
  * `operations` has one entry per operation the library walks (the route table's rows tried newest first, a refusal moving to the next
