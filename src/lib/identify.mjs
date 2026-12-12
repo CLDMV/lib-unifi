@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T14:37:37-08:00 (1797115057)
+ *	@Last modified time: 2026-12-12T14:56:15-08:00 (1797116175)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -25,8 +25,9 @@
  *
  * Request order, fewest requests first, at most four:
  *
- * 1. `GET /`. A UniFi OS console answers 200 with its start page, a page carrying `UNIFI_OS_MANIFEST`
- *    or `<title>UniFi OS</title>` (seen without a login on a UniFi OS 6.0 console, lib-unifi#59);
+ * 1. `GET /`. A UniFi OS console answers 200 with its start page — a page that has to be HTML,
+ *    carrying `UNIFI_OS_MANIFEST` or `<title>UniFi OS</title>` (seen without a login on a UniFi OS
+ *    6.0 console, lib-unifi#59);
  *    that ends the check after one request: unifi-os. A standalone Network application answers a
  *    redirect to `/manage` (and, while it starts, a 200 status page whose `<base href="/manage/">`
  *    names it). A 200 with that base href ends the check: standalone.
@@ -46,7 +47,7 @@
  * `types.go` (`APIStatusPath`, `ServerStatus`: `meta.up`, `meta.server_version`, `meta.uuid`),
  * Art-of-WiFi/UniFi-API-client `Client.php` (`login`: a 200 at `/` means UniFi OS; `stat_status`:
  * `/status` needs no login on a standalone controller). The start page (`root-unifi-os`) and the
- * `/api/system` answer (`system-info`) come from the devices seen for lib-unifi#59, so they are
+ * `/api/system` answer (`system-info`) come from answers seen on a real console (lib-unifi#59), so they are
  * `verified: true`. The `Cannot GET /api` answer of the proxy paths comes only from unifi-cli's own
  * detection (`detectDeviceType`, the requests `capabilities()` also makes after its login); no
  * community client or Ubiquiti document was found that states it, so those signals are reported as
@@ -317,8 +318,8 @@ function isStatusShape(parsed) {
  *   unverified: string[],
  * }>} `evidence` lists every request made, in order, with the signal it tests, the HTTP status (null when
  *   no answer came; `error` then names the failure class), whether the signal matched, and whether the
- *   signal is backed by a public source — a community client, or the answers the devices seen for
- *   lib-unifi#59 gave (`verified`). `unverified` lists the matched signals that are
+ *   signal is backed by a community client, or by answers seen on a real console (lib-unifi#59)
+ *   (`verified`). `unverified` lists the matched signals that are
  *   not: a result that rests on one is only as good as unifi-cli's behaviour. No body or header value is returned.
  * @throws {ConfigError} CONFIG_BASE_URL_REQUIRED, CONFIG_FETCH_REQUIRED, CONFIG_BASE_URL_INVALID,
  *   CONFIG_BASE_URL_USERINFO, CONFIG_BASE_URL_QUERY, CONFIG_BASE_URL_FRAGMENT, CONFIG_BASE_URL_SCHEME,

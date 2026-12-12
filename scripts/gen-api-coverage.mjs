@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T00:00:00-08:00 (1796889600)
+ *	@Last modified time: 2026-12-12T14:56:09-08:00 (1797116169)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -97,7 +97,7 @@ export function generatedSection(rows) {
 		"",
 		"## Row table",
 		"",
-		`Every route the library can send, one row per operation, lane and route: ${rows.length} rows for ${operations} operations. Within an operation the rows are in walk order, newest first. **Network** is the version range the row is known to serve (\`unknown\` is reached only by the walk). **Ready** is \`no\` for a row that is kept for the record and not sent yet, with the issue that makes it ready. **Confidence** is the strongest source for the range: \`rec\` a recording, \`doc\` a documented route, \`cli\` unifi-cli's own check, \`guess\` unverified. **Verified** means a recording shows the row answering. Paths are relative to the session prefix (legacy) or the site (official), \`root\` meaning the Integration API root.`,
+		`Every route the library can send, one row per operation, lane and route: ${rows.length} rows for ${operations} operations. Within an operation the rows are in walk order, newest first. **Network** is the version range the row is known to serve (\`unknown\` is reached only by the walk). **Ready** is \`no\` for a row that is kept for the record and not sent yet, with the issue that makes it ready. **Confidence** is the strongest source for the range: \`rec\` a recording, or an answer seen on a real console and cited on the row; \`doc\` a documented route, \`cli\` unifi-cli's own check, \`guess\` unverified. **Verified** means a recording, or an answer seen on a real console and cited on the row, shows the row answering. Paths are relative to the session prefix (legacy) or the site (official), \`root\` meaning the Integration API root.`,
 		""
 	];
 	for (const [group, groupRows] of groups) {

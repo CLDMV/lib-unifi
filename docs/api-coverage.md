@@ -207,7 +207,7 @@ Not a controller endpoint: an opt-in helper that guesses the controller's addres
 
 ## Credential-free controller identification (no unifi-cli source)
 
-Not ported from unifi-cli: a check that runs before `createUnifi` and sends no credential, built on the detection requests `src/lib/probe.mjs` already makes after login (`/proxy/network/api`, the control `/proxy/no-such-app/api`, `/proxy/protect/api`, `redirect: "manual"`) plus the unauthenticated root, `/api/system` and `/status` answers.
+Not ported from unifi-cli: a check that runs before `createUnifi` and sends no credential. It asks the two application paths the probe asks after login (`/proxy/network/api` and `/proxy/protect/api`, `redirect: "manual"`) and never the control, and when neither answered as an application it asks `/api/system` as its own request; the unauthenticated root and `/status` answers are its own too.
 
 | request                                                                                             | lib-unifi export                                            | status                                                                                                                                                                                                                           |
 | --------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -246,7 +246,7 @@ A leaf does not know which route a controller serves. Every operation has one or
 
 ## Row table
 
-Every route the library can send, one row per operation, lane and route: 145 rows for 103 operations. Within an operation the rows are in walk order, newest first. **Network** is the version range the row is known to serve (`unknown` is reached only by the walk). **Ready** is `no` for a row that is kept for the record and not sent yet, with the issue that makes it ready. **Confidence** is the strongest source for the range: `rec` a recording, `doc` a documented route, `cli` unifi-cli's own check, `guess` unverified. **Verified** means a recording shows the row answering. Paths are relative to the session prefix (legacy) or the site (official), `root` meaning the Integration API root.
+Every route the library can send, one row per operation, lane and route: 145 rows for 103 operations. Within an operation the rows are in walk order, newest first. **Network** is the version range the row is known to serve (`unknown` is reached only by the walk). **Ready** is `no` for a row that is kept for the record and not sent yet, with the issue that makes it ready. **Confidence** is the strongest source for the range: `rec` a recording, or an answer seen on a real console and cited on the row; `doc` a documented route, `cli` unifi-cli's own check, `guess` unverified. **Verified** means a recording, or an answer seen on a real console and cited on the row, shows the row answering. Paths are relative to the session prefix (legacy) or the site (official), `root` meaning the Integration API root.
 
 ### networks
 

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T14:37:39-08:00 (1797115059)
+ *	@Last modified time: 2026-12-12T14:56:16-08:00 (1797116176)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1022,6 +1022,8 @@ const CLOSURE_ROWS = [
 		verified: true,
 		evidence: [seen("answered", 200)]
 	}),
+	// The start page is the answer the control wants, so it is `answered` here — while on the `detect.host` app rows the same page is the
+	// not-found answer, recorded `refused` there.
 	legacy({
 		id: "detect.control@legacy:proxy-no-such-app",
 		op: "detect.control",
