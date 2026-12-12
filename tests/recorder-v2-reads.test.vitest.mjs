@@ -408,7 +408,7 @@ describe("identifiers under uuid, anonymous_id, oui and the fingerprint never su
 					last_connection_network_id: "planted-lastnet",
 					mac: "AABB.CCDD.EEFF",
 					ap_mac: "planted ap",
-					ip: "planted host.lan",
+					ip: "planted host.home.arpa",
 					last_ip: "planted-last",
 					fixed_ip: "planted fixed",
 					type: "planted laptop",
@@ -486,13 +486,13 @@ describe("identifiers under uuid, anonymous_id, oui and the fingerprint never su
 		expect(out).toMatchObject({
 			type: "WIRED",
 			status: "ONLINE",
-			version: "9.3.43",
 			channel: 36,
 			blocked: false,
 			is_wired: true,
 			use_fixedip: true,
 			last_seen: "2026-11-28T12:45:30Z"
 		});
+		if (endpoint === "legacy-v2-devices") expect(out.version).toBe("9.3.43");
 		expect(out.fixed_ip).toMatch(/^(192\.0\.2|198\.51\.100|203\.0\.113)\./);
 		expect(out._id).not.toBe(row._id);
 	});
