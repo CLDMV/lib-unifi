@@ -82,15 +82,14 @@ describe("dns.forward.list", () => {
 		await unifi.slothlet.shutdown();
 	});
 
-	test("dns.forward none: an empty list (an absent store holds no rules)", async () => {
+	test("dns.forward none: CAPABILITY_UNAVAILABLE, not an empty list", async () => {
 		const fetch = mockFetch(legacyRoutes({ sysinfo: "sysinfo-7.3" }));
 		const unifi = await createUnifi({
 			baseUrl: CONTROLLER,
 			fetch,
 			credentials: { legacy: { username: "digby", password: "doc-password" } }
 		});
-		const forwards = await unifi.dns.forward.list();
-		expect(forwards).toEqual([]);
+		await expect(unifi.dns.forward.list()).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE", capability: "dns.forward" });
 		await unifi.slothlet.shutdown();
 	});
 });

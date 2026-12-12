@@ -72,6 +72,8 @@ export class CapabilityError extends UnifiError {
 		super(code, message, options);
 		this.capability = options.capability ?? null;
 		this.hint = options.hint ?? null;
+		// Why the capability is unavailable, when the probe knows (e.g. `dns.forward`: "dns-unread", "version-unread", "version-too-old").
+		this.reason = options.reason ?? null;
 	}
 }
 

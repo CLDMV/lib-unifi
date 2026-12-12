@@ -16,7 +16,7 @@
 import { self } from "@cldmv/slothlet/runtime";
 import { FORWARD_DOMAIN_TYPE, LEGACY_FORWARD_TYPE } from "../../../lib/normalize/dns-record.mjs";
 import { walkRead } from "../../../lib/crud.mjs";
-import { recordsUnavailable } from "../../../lib/dns.mjs";
+import { forwardListUnavailable, recordsUnavailable } from "../../../lib/dns.mjs";
 
 /**
  * @fileoverview `dns.forward.list()` — the site's Forward Domain rules, the
@@ -34,7 +34,7 @@ import { recordsUnavailable } from "../../../lib/dns.mjs";
  */
 export default async function list() {
 	const caps = await self.capabilities();
-	if (caps.dns.forward === "none") return [];
+	if (caps.dns.forward === "none") throw forwardListUnavailable(caps.dns.forwardReason);
 	const { data, lane } = await walkRead("dns.records.list", { idOf: (policy) => policy?.id, unavailable: recordsUnavailable });
 	return data
 		.filter((record) => record.type === (lane === "official" ? FORWARD_DOMAIN_TYPE : LEGACY_FORWARD_TYPE))

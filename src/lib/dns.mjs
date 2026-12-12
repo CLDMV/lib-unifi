@@ -46,3 +46,44 @@ export function forwardUnavailable() {
 		}
 	);
 }
+
+/**
+ * The refusal of `dns.forward.list` when the probe could not read a Forward Domain store: an empty list would say "there are no rules",
+ * which nobody knows. `reason` tells "couldn't read" (`dns-unread`, `version-unread`) from "not supported by this version"
+ * (`version-too-old`).
+ * @param {string|null} reason why the probe's Forward Domain verdict is "none" (`dns-unread`, `version-unread`, `version-too-old`), or null when the legacy probe never ran
+ * @returns {CapabilityError}
+ */
+export function forwardListUnavailable(reason) {
+	if (reason === "version-too-old") {
+		return new CapabilityError(
+			"CAPABILITY_UNAVAILABLE",
+			"the Network version the probe read is older than the 9 the Forward Domain record type needs",
+			{
+				capability: "dns.forward",
+				reason,
+				hint: "the console update is a step for the operator"
+			}
+		);
+	}
+	if (reason === "version-unread") {
+		return new CapabilityError(
+			"CAPABILITY_UNAVAILABLE",
+			"the probe could not read a Network version, and Forward Domain needs 9 or later, so it does not know whether the store has rules",
+			{
+				capability: "dns.forward",
+				reason,
+				hint: "if the controller changed since the probe ran, call capabilities({ refresh: true }) to probe again"
+			}
+		);
+	}
+	return new CapabilityError(
+		"CAPABILITY_UNAVAILABLE",
+		"the probe could not read the site's DNS store, so it does not know whether Forward Domain rules exist",
+		{
+			capability: "dns.forward",
+			reason: "dns-unread",
+			hint: "if the controller changed since the probe ran, call capabilities({ refresh: true }) to probe again"
+		}
+	);
+}

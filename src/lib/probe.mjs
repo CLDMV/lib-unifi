@@ -285,8 +285,17 @@ async function probeLegacy(siteKey, official = null) {
 				family: staticDnsFamily,
 				records: staticDnsReachable,
 				// Forward Domain needs a 9.x Network application (plan §1); when the
-				// version is unreadable the probe refuses to claim it.
-				forward: staticDnsReachable && versionNumber(networkVersion) >= 9
+				// version is unreadable the probe refuses to claim it. `forwardReason`
+				// says why the verdict is not a store: the DNS store could not be read,
+				// the Network version could not be read, or it is older than 9.
+				forward: staticDnsReachable && versionNumber(networkVersion) >= 9,
+				forwardReason: !staticDnsReachable
+					? "dns-unread"
+					: Number.isNaN(versionNumber(networkVersion))
+						? "version-unread"
+						: versionNumber(networkVersion) < 9
+							? "version-too-old"
+							: null
 			}
 		}
 	};
@@ -444,7 +453,8 @@ async function probe(retryOf = null) {
 		devices: "none",
 		fixedIp: "none",
 		// `family` names the legacy static-DNS collection that answered (`static-dns:v2`, `static-dns:rest`); null when the verdict is not legacy.
-		dns: { records: "none", forward: "none", family: null },
+		// `forwardReason` says why `forward` is "none" (the store could not be read, the version could not be read, it is too old); null when a store was found.
+		dns: { records: "none", forward: "none", family: null, forwardReason: null },
 		version: null,
 		applicationVersion: null,
 		updateAvailable: null,
@@ -530,6 +540,7 @@ async function probe(retryOf = null) {
 				result.dns.family = probed.legacy.dns.family;
 			}
 			if (result.dns.forward === "none" && probed.legacy.dns.forward) result.dns.forward = "legacy";
+			else if (result.dns.forward === "none") result.dns.forwardReason = probed.legacy.dns.forwardReason;
 			if (result.version === null && probed.version) result.version = probed.version;
 			if (result.updateAvailable === null && probed.updateAvailable !== null) result.updateAvailable = probed.updateAvailable;
 		}

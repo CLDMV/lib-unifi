@@ -131,9 +131,9 @@ describe("an unknown Network version: rest/static-dns first, v2 only when rest r
 		expect(probeCalls).toEqual([GET_REST]);
 	});
 
-	test("the forward-domain leaves need a known Network 9 or later: forward.list is empty and forward.set refuses, sending nothing", async () => {
+	test("the forward-domain leaves need a known Network 9 or later: forward.list and forward.set refuse, sending nothing", async () => {
 		const { unifi, calls } = await open("unknown");
-		expect(await unifi.dns.forward.list()).toEqual([]);
+		await expect(unifi.dns.forward.list()).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE", capability: "dns.forward" });
 		await expect(unifi.dns.forward.set(NEW_FORWARD)).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE", capability: "dns.forward" });
 		await expect(unifi.dns.forward.set(NEW_FORWARD, { dryRun: true })).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE" });
 		expect(calls()).toEqual([]);
@@ -171,7 +171,7 @@ describe("a known old Network version (7.3): rest/static-dns first, and no v2 re
 
 	test("the forward-domain leaves refuse below Network 9, sending nothing", async () => {
 		const { unifi, calls } = await open("7.3");
-		expect(await unifi.dns.forward.list()).toEqual([]);
+		await expect(unifi.dns.forward.list()).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE", capability: "dns.forward" });
 		await expect(unifi.dns.forward.set(NEW_FORWARD)).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE", capability: "dns.forward" });
 		expect(calls()).toEqual([]);
 		await unifi.slothlet.shutdown();
