@@ -289,11 +289,49 @@ From a lib-unifi dev checkout on a host that can reach the controller, run `npm 
 **TLS: the recorder pins the console's key.** The env file also holds `UNIFI_SPKI_PIN`, one pin or a comma-separated list in any spelling `createPinnedFetch` accepts (`sha256/<base64>`, bare base64, 64 hex digits). With a pin, the login and every read go through the library's pinned fetch, which checks the key when the handshake completes and before the login POST is written. A key that matches no pin stops the run with exit code 3 and one line naming the key that was presented (never the host); no credential has been sent by then. The first run has no pin yet, so it only reads the key:
 
 1. Run `npm run record` with no `UNIFI_SPKI_PIN` in the env file. The recorder connects, reads the key the console presents, prints the pin and the certificate fingerprint plus the exact line to add (`UNIFI_SPKI_PIN=sha256/...`), and exits with code 2. It sends no HTTP request and never looks at the credentials.
-2. Compare the printed fingerprint with the certificate the console itself shows, out of band (not over the connection the recorder just made).
-3. Add the `UNIFI_SPKI_PIN=sha256/...` line to the env file.
+2. Compare the printed fingerprint with the console's certificate, out of band (see [Checking the fingerprint](#checking-the-fingerprint)). If they differ, stop.
+3. Add the `UNIFI_SPKI_PIN=sha256/...` line to the env file (see [Adding the pin](#adding-the-pin)).
 4. Run `npm run record` again. It now records.
 
+### Checking the fingerprint
+
+The recorder prints two values. `pin` is the hash of the public key and goes in the env file. `fingerprint` is the SHA-256 fingerprint of the whole certificate, and it is the one to compare. Tools write it with or without colons, in upper or lower case; only the hex digits matter. Compare all of them, not only the first few.
+
+**On the console, over SSH (the stronger check).** This reads the certificate on the machine that serves it, so nothing on the network between the recorder and the console can change the answer. It is only as good as the SSH connection: check the SSH host key if you have never connected before. If `openssl` is installed there, ask the console's own HTTPS port:
+
+```bash
+openssl s_client -connect 127.0.0.1:443 </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256
+```
+
+Use the port from `BASE_URL` when it isn't 443. If you know where the console keeps its certificate file, read that instead:
+
+```bash
+openssl x509 -in <cert> -noout -fingerprint -sha256
+```
+
+Compare the part after `Fingerprint=` with the recorder's `fingerprint` line.
+
+**In a browser.** Open the console's page at the address in `BASE_URL`, on a device other than the one that runs the recorder. Open the certificate details from the address bar and find the SHA-256 fingerprint. Some browsers list one for the certificate and one for the public key: take the certificate's. Don't sign in until it matches.
+
+A match shows that both devices were given the same certificate, so nothing is intercepting the recorder's host alone. It doesn't prove that the certificate is the console's: something that intercepts every connection to the console would show both devices the same wrong one. Use the SSH check to rule that out.
+
+**If it doesn't match, stop.** Don't add the pin, and don't use `--insecure-skip-pin` to get past it: that sends the login to whatever answered. First find out why. A wrong address in `BASE_URL`, a proxy in between, or a certificate replaced since you last looked are the usual harmless causes.
+
+### Adding the pin
+
+Copy the whole `UNIFI_SPKI_PIN=...` line the recorder printed. If the env file doesn't end with a newline, a plain append joins the pin to the last setting and breaks both, so start with a newline:
+
+```bash
+printf '\n%s\n' 'UNIFI_SPKI_PIN=sha256/<base64>' >> ~/.config/lib-unifi/recorder.env
+```
+
+An empty line in the file does no harm. The pin isn't a secret. It keeps working when the certificate is renewed with the same key; a new key stops the run with exit code 3, and the check above has to be done again.
+
+### Skipping the check
+
 `npm run record -- --insecure-skip-pin` skips the check for one run. It is a command-line flag only: no environment variable or env-file entry turns it on, it prints a warning on every run, and it is refused (exit 1, before any connection) when `UNIFI_SPKI_PIN` is also set: remove one. Unknown or malformed options are refused the same way. A key that changes in the middle of a run stops it with exit 3 and `index.json` marks the read it stopped at as `stopped` (`reason: "tls pin"`). Any other TLS pin error (an `http://` `BASE_URL`, say) prints `TLS check failed (<code>); the run stopped` and exits 1. It uses an agent of its own with certificate checks off behind the same fetch adapter; `NODE_TLS_REJECT_UNAUTHORIZED` and the global agent are never touched. Prefer the pin.
+
+### What it reads
 
 The recorder needs a UniFi OS console: it logs in at `/api/auth/login`, so a standalone controller is not supported. It logs in to the UniFi OS console once (`POST /api/auth/login`) and then sends GET requests only: the legacy reads under `/proxy/network/` (sysinfo, sites, devices and one device, clients, user records, networkconf, portconf, the v2 and pre-v2 static-dns collections, RADIUS users, the admin reads, the Protect bootstrap detection read, and four reads for the rows that are not ready yet: the v2 `devices` list, v2 `clients/active`, v2 `clients/history` and `stat/alluser`, plus the status document through the console's proxy (`/proxy/network/status`), each sent as a bare GET with no query string and recorded under its own name; the `stat/sites` read keeps its `version` and `server_version` fields; `uuid`, `anonymous_id` and `hostname` are kept as keys with their values replaced) and, with an `API_KEY`, the official reads under `/proxy/network/integration/v1/` (lists, the first row of each detail read, device statistics, the firewall and ACL orderings). Nothing is ever written to the controller. The two lanes authenticate separately: legacy reads send only the session cookie and CSRF token, official reads only the `X-API-KEY` (the console answers a request carrying both with a 401), and without an `API_KEY` the official reads are listed as `skipped` in `index.json`. A failed read's console line shows only `<controller>/proxy/network/<path pattern>`, never the host, the site or an id. Each answer is scrubbed against that endpoint's allow-list in `tests/helpers/scrub.mjs` (names, MACs, IPs, ids, tokens and domains are replaced with documentation values, so are free-text and host-name fields such as a DNS record's `value` unless it is a bare IP; timestamps are rewritten to UTC; keys the allow-list doesn't carry are dropped; there is no special handling for version strings: the Network and OS versions in sysinfo and the official `applicationVersion` survive the ordinary scrub, anything identifier-shaped in those fields is scrubbed like anywhere else, and a four-part version such as `7.5.187.0` is scrubbed as an IPv4 address) and written to the gitignored `tmp/fixtures-recorded/` (a top-level array answer stays an array), with an `index.json` listing every read as `recorded`, `failed`, `skipped` or `stopped`; a recorded read also carries `droppedTopLevelKeys`, the number of top-level keys of its answer the allow-list dropped (a count only), so an empty capture explains itself. The v2 devices and v2 clients captures keep any top-level key whose value is an array of objects as a group, with every object inside it scrubbed against the same allow-list; the key is written only when it is a known group name (`network_devices`, `protect_devices`, `access_devices`, `talk_devices`, `connect_devices`, `devices`, `clients`), and any other group is written as `group_1`, `group_2`, and so on in answer order. A failed login ends the run before any `index.json` is written, and its console line carries the error's name and code, never the address. The output is for eyeballing real shapes against the hand-written fixtures and is never committed.
 

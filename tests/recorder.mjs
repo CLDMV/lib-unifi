@@ -480,6 +480,7 @@ async function printObservedPin(baseUrl) {
 	console.log("To pin it, add this line to the recorder env file and run again:");
 	console.log(`UNIFI_SPKI_PIN=${found.pin}`);
 	console.log("First compare the fingerprint with the certificate the console itself shows, out of band, not over this connection.");
+	console.log('How to compare it, and what to do if it differs: README.md, "Checking the fingerprint".');
 	return 2;
 }
 
