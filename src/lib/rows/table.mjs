@@ -1028,16 +1028,29 @@ const CLOSURE_ROWS = [
 		ready: false,
 		blockedBy: "needs a standalone capture first"
 	}),
+	// The Protect bootstrap check: a UniFi OS console serves Protect under its own prefix, a standalone controller at the plain path.
+	legacy({
+		id: "detect.bootstrap@legacy:protect-api-bootstrap",
+		op: "detect.bootstrap",
+		family: "detect",
+		method: "GET",
+		path: "/proxy/protect/api/bootstrap",
+		prefix: "origin-root",
+		surface: "unifi-os",
+		confidence: "cli",
+		sources: ["unifi-cli", "lib-unifi#57 (Protect is served under /proxy/protect/, not under the Network prefix)"],
+		verified: false
+	}),
 	legacy({
 		id: "detect.bootstrap@legacy:bootstrap",
 		op: "detect.bootstrap",
 		family: "detect",
 		method: "GET",
 		path: "api/bootstrap",
+		surface: "standalone",
 		confidence: "cli",
 		sources: ["unifi-cli"],
-		verified: false,
-		evidence: [denied(401, "view-only")]
+		verified: false
 	}),
 	...[
 		["protect.info@legacy:bootstrap", "protect.info", "GET", "api/bootstrap", "site_info", 19],

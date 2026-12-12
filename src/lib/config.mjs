@@ -33,6 +33,8 @@ import { readSpkiPinsOption } from "./tls/pins.mjs";
 
 /** Legacy API prefix on a UniFi OS console (the Network app is proxied). */
 export const UNIFI_OS_PREFIX = "/proxy/network/";
+/** Where the Protect application is served on a UniFi OS console: the probe's Protect bootstrap check asks it, and nothing else does. */
+export const PROTECT_PREFIX = "/proxy/protect/";
 /** Prefix on a standalone legacy controller (UniFi Network on its own host). */
 export const LEGACY_PREFIX = "/";
 /** Where the official Integration API is served on a UniFi OS console. */

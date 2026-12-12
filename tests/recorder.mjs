@@ -218,7 +218,7 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 	 * One read: GET, parse JSON, scrub against `name`'s allow-list, write `<name>.json`. A read that fails is listed as
 	 * failed in index.json and the run goes on. Returns the raw (unscrubbed, in-memory only) answer, or null.
 	 */
-	async function read(name, lane, pattern, path) {
+	async function read(name, lane, pattern, path, shown = shownPrefix[lane]) {
 		const url = `${base}${path}`;
 		requests.push({ method: "GET", lane, pattern, url });
 		const entry = { name, method: "GET", lane, pattern, status: "failed" };
@@ -243,7 +243,7 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 			entry.reason = err instanceof SyntaxError ? "not json" : `error ${err?.name ?? "Error"}`;
 		}
 		if (raw === null) {
-			log(`read failed (${entry.reason ?? "no answer"}): <controller>${shownPrefix[lane]}${pattern}`);
+			log(`read failed (${entry.reason ?? "no answer"}): <controller>${shown}${pattern}`);
 			return null;
 		}
 		const stats = {};
@@ -288,7 +288,8 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 		if (adminId) await legacy("legacy-admin-detail", "v2/api/site/{site}/user/{id}", adminId);
 		await legacy("legacy-admins-rest", "api/s/{site}/rest/admin");
 		await legacy("legacy-admins-stat", "api/stat/admin");
-		await legacy("legacy-bootstrap", "api/bootstrap");
+		// The Protect bootstrap is served by the Protect application, under /proxy/protect/ (lib-unifi#57); same session, same GET.
+		await read("legacy-bootstrap", "legacy", "api/bootstrap", "/proxy/protect/api/bootstrap", "/proxy/protect/");
 		// The reads of the v2 and stat rows beyond the main reads (lib-unifi#49): the singular `device` and `clients/active` rows are ready
 		// (they are the fallbacks behind stat/device and stat/sta), the plural `devices`, `clients/history` and `stat/alluser` are not. GET only,
 		// no query string, each under its own name. A refusal

@@ -252,11 +252,16 @@ async function probeLegacy(siteKey, official = null) {
 
 	// --- legacy capability reads ---
 	// The controller block, built once from everything the probe read: the static-DNS check and the Forward Domain check read this one
-	// block. The report's `version` is its own field and can differ from it: it keeps what sysinfo, sites or the Protect bootstrap gave
-	// (a bootstrap 5.1.2 beside a `/status` 10.3.1 reports `version: "5.1.2"` while the block says 10.3.1).
+	// block. The report's `version` is its own field and can differ from it: it keeps what sysinfo or sites gave, a `/status` value the block
+	// could read, and the Protect bootstrap's only when no Network version was read at all (a bootstrap 5.1.2 beside a `/status` 10.3.1 reports
+	// `version: "10.3.1"`; a bootstrap alone reports "5.1.2" and the block says null).
 	const controller = buildController({ ...known, status: statusMeta, hostKind: detectedType });
 	// The report's `version` takes a `/status` value only when the block could read it (an unreadable one stays unknown, as on dev).
-	if (version === null && controller.network.from === "status.server_version") version = controller.network.raw;
+	// A readable `/status` version also wins over a Protect bootstrap version: the report's `version` is the Network one whenever one was read.
+	if ((version === null || versionIsProtect) && controller.network.from === "status.server_version") {
+		version = controller.network.raw;
+		versionIsProtect = false;
+	}
 	// The Network version the Forward Domain check reads: the block's, else the sysinfo/sites `version` as before. A Protect version never counts.
 	const networkVersion = controller.network.version ?? (versionIsProtect ? null : version);
 	// The static-DNS collection is tried family by family in the walk's order for the controller read so far.

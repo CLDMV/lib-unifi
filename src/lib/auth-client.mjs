@@ -14,7 +14,7 @@
  */
 
 import { ApiError, AuthError, CapabilityError, TransportError, ValidationError, findTlsPinError } from "./errors.mjs";
-import { LEGACY_PREFIX, UNIFI_OS_PREFIX } from "./config.mjs";
+import { LEGACY_PREFIX, PROTECT_PREFIX, UNIFI_OS_PREFIX } from "./config.mjs";
 import { joinSiteUrl, resolveUrl } from "./url.mjs";
 import { fillTemplate } from "./endpoints.mjs";
 import { v2CodesOf } from "./classify.mjs";
@@ -743,7 +743,9 @@ export function createLegacyAuth(auth) {
 		"session.clearAll": () => (clearAll(), null),
 		"detect.sysinfo": ({ siteKey } = {}) => detectCheck(`api/s/${siteSegment(siteKey)}/stat/sysinfo`, siteKey),
 		"detect.sites": ({ siteKey } = {}) => detectCheck("api/stat/sites", siteKey),
-		"detect.bootstrap": ({ siteKey } = {}) => detectCheck("api/bootstrap", siteKey),
+		// The Protect bootstrap: Protect is its own application on a UniFi OS console, so this one check is sent under `/proxy/protect/`, not
+		// under the Network prefix; a standalone controller answers it at `/api/bootstrap`. The prefix is fixed here, never a caller's.
+		"detect.bootstrap": ({ siteKey } = {}) => detectCheck("api/bootstrap", siteKey, { protect: true }),
 		// The status document: `/status` on a standalone controller, `/proxy/network/status` on a UniFi OS console (the session's prefix decides).
 		"detect.status": ({ siteKey } = {}) => detectCheck("status", siteKey),
 		"detect.host": ({ siteKey } = {}) => detectHost(siteKey)
@@ -809,12 +811,16 @@ export function createLegacyAuth(auth) {
 	 * the session origin with the session's headers — the paths are the
 	 * closure's own (the r4 review: `check` never takes a caller path), and the
 	 * session's Cookie and CSRF token never leave the configured origin (M-A).
-	 * Returns { data, body } on success, null on failure.
+	 * Returns { data, body } on success, null on failure. A refusal of any status (a 401 or 403 from Protect included) is a null answer:
+	 * the check goes through `auth.fetch` directly, so it never drops the session, never logs in again and never retries.
+	 * `protect` sends the check under the Protect prefix on a UniFi OS console (the bootstrap check only).
 	 */
-	async function detectCheck(fixedPath, siteKey) {
+	async function detectCheck(fixedPath, siteKey, { protect = false } = {}) {
 		const state = session(siteKey) ?? {};
 		const origin = new URL(state.hostUrl ?? auth.baseUrl).origin;
-		const prefix = state.apiPrefix ?? (state.loginType === "legacy" ? LEGACY_PREFIX : UNIFI_OS_PREFIX);
+		const sessionPrefix = state.apiPrefix ?? (state.loginType === "legacy" ? LEGACY_PREFIX : UNIFI_OS_PREFIX);
+		// A UniFi OS check for Protect goes under the Protect prefix; every other check, and a standalone controller, uses the session's own.
+		const prefix = protect && sessionPrefix === UNIFI_OS_PREFIX ? PROTECT_PREFIX : sessionPrefix;
 		const target = new URL(`${origin.replace(/\/+$/, "")}${prefix.replace(/\/+$/, "")}/${fixedPath.replace(/^\/+/, "")}`);
 		// r8 N-1: the shutdown can land mid-dispatch on the way here — the
 		// detection route builds its fixed path with `siteSegment(siteKey)`, and
