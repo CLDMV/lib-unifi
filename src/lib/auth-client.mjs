@@ -218,8 +218,9 @@ function dropBody(res) {
 	try {
 		const body = res.body;
 		if (typeof body?.cancel === "function") body.cancel()?.catch?.(() => {});
-		// A Node stream body (node-fetch v2, for one) is released by destroying it.
-		else if (typeof body?.destroy === "function") body.destroy();
+		// A Node stream body (node-fetch v2, for one) is drained: destroying the PassThrough node-fetch hands out leaves the underlying
+		// response open until the request times out, while resume() lets it finish and free its socket.
+		else if (typeof body?.resume === "function") body.resume();
 	} catch {
 		// Nothing left to release.
 	}
@@ -597,7 +598,9 @@ export function createLegacyAuth(auth) {
 
 		// r7 M-1, the fetch boundary: nothing further — least of all a
 		// re-login with the credentials — runs once the instance is closed. The request was already dispatched, so the refusal says so.
-		if (closed) throw shutdownRefusal({ dispatchedRoute: plan.routeId });
+		if (closed) {
+			throw shutdownRefusal({ dispatchedRoute: plan.routeId });
+		}
 
 		if (res.status === 401 && relogin) {
 			// The expired answer's body is never read.
@@ -1069,7 +1072,9 @@ export function createOfficialTransport(transport) {
 		// r8 M-1, the fetch boundary: an official answer that arrives after the
 		// shutdown stops here — no page walk, site-id walk or retry continues
 		// on it (the same boundary the legacy send has had since r7). The request was already dispatched, so the refusal says so.
-		if (closed) throw shutdownRefusal({ dispatchedRoute: routeId });
+		if (closed) {
+			throw shutdownRefusal({ dispatchedRoute: routeId });
+		}
 		const text = await readBodyText(res, MAX_BODY_BYTES);
 		if (!res.ok) {
 			const parsed = parseOfficialError(text);
