@@ -659,6 +659,10 @@ ALLOWED_KEYS["legacy-sites"] = [...ALLOWED_KEYS["legacy-sites"], "anonymous_id",
  * carry an identifier out.
  */
 const SHAPE_CHECKED = new Set([
+	"legacy-devices",
+	"legacy-device-detail",
+	"official-devices",
+	"official-device-detail",
 	"legacy-v2-devices",
 	"legacy-v2-clients-active",
 	"legacy-v2-clients-history",
@@ -666,14 +670,47 @@ const SHAPE_CHECKED = new Set([
 	"legacy-status",
 	"legacy-sites"
 ]);
-/** Keys whose value is one catalogue or enum word (WIRED, ONLINE): one token, no spaces. */
-const ENUM_KEYS = new Set(["type", "status", "state"]);
+/** The captures whose answer may group devices or clients under top-level keys (`network_devices`, `protect_devices`, and so on). */
+const GROUPED = new Set(["legacy-v2-devices", "legacy-v2-clients-active", "legacy-v2-clients-history"]);
+/** Keys whose value is one catalogue or enum word (WIRED, ONLINE, 802.11ax): one token, no spaces. */
+const ENUM_KEYS = new Set(["type", "status", "state", "standard", "txPowerMode", "wlanStandard"]);
+/** Keys whose value is a hardware model code (U7PG2, USW-Pro-24-PoE): one token. */
+const MODEL_KEYS = new Set(["model"]);
+/** Keys whose value is a feature or connector word (accessPoint, RJ45, SFP+). */
+const FEATURE_KEYS = new Set(["features", "connector"]);
+/** Keys whose value is an opaque configuration id of the console: always replaced. */
+const REPLACE_KEYS = new Set(["configurationId"]);
+/** Keys whose value is a time: epoch digits or an ISO timestamp. */
+const TIME_KEYS = new Set(["last_seen", "adoptedAt", "provisionedAt"]);
 /** Keys whose value is a version: digits first, then dots and version characters. */
-const VERSION_KEYS = new Set(["version", "displayable_version", "server_version"]);
+const VERSION_KEYS = new Set(["version", "displayable_version", "server_version", "firmwareVersion"]);
 /** Keys whose value is a number (or a string of digits). */
-const COUNT_KEYS = new Set(["channel", "sw_port", "uptime", "first_seen"]);
+const COUNT_KEYS = new Set([
+	"channel",
+	"sw_port",
+	"uptime",
+	"first_seen",
+	"idx",
+	"channelWidthMHz",
+	"maxSpeedMbps",
+	"speedMbps",
+	"frequencyGHz"
+]);
 /** Keys whose value is a flag. */
-const FLAG_KEYS = new Set(["blocked", "is_guest", "is_wired", "noted", "use_fixedip", "local_dns_record_enabled", "unifi_device", "up"]);
+const FLAG_KEYS = new Set([
+	"blocked",
+	"is_guest",
+	"is_wired",
+	"noted",
+	"use_fixedip",
+	"local_dns_record_enabled",
+	"unifi_device",
+	"up",
+	"adopted",
+	"enabled",
+	"firmwareUpdatable",
+	"bonding_enabled"
+]);
 /** Keys whose value is an id: a uuid or a 24-hex id (the pattern pass swaps those), anything else is replaced. */
 const ID_KEYS = new Set([
 	"_id",
@@ -683,12 +720,13 @@ const ID_KEYS = new Set([
 	"user_id",
 	"usergroup_id",
 	"last_connection_network_id",
-	"connection_network_id"
+	"connection_network_id",
+	"deviceId"
 ]);
 /** Keys whose value is an IP address. */
-const IP_KEYS = new Set(["ip", "last_ip", "fixed_ip"]);
+const IP_KEYS = new Set(["ip", "last_ip", "fixed_ip", "ipAddress", "gateway", "dns1", "dns2"]);
 /** Keys whose value is a MAC address. */
-const MAC_KEYS = new Set(["mac", "ap_mac", "sw_mac", "last_uplink_mac", "bssid"]);
+const MAC_KEYS = new Set(["mac", "ap_mac", "sw_mac", "last_uplink_mac", "bssid", "macAddress", "uplink_mac"]);
 /** The fingerprint object's own keys: a string under any of them is a name; the numbers are catalogue ids. */
 const FINGERPRINT_KEYS = /^(?:fingerprint|dev_[a-z_]+|computed_[a-z_]+|os_[a-z_]+)$/;
 /** Keys whose value, of any type, is an identifier of the console or the install and is always replaced. */
@@ -704,10 +742,13 @@ const INSTALL_ID_KEYS = new Set(["uuid", "anonymous_id"]);
 function shapeReplacement(key, value, scrubber) {
 	const bad = () => scrubber.name(key, value);
 	if (value.trim() === "") return undefined;
-	if (ENUM_KEYS.has(key)) return /^[A-Za-z][A-Za-z0-9_-]{0,23}$/.test(value) ? undefined : bad();
+	if (REPLACE_KEYS.has(key)) return bad();
+	if (MODEL_KEYS.has(key)) return /^[A-Za-z0-9][A-Za-z0-9._+/-]{0,31}$/.test(value) ? undefined : bad();
+	if (FEATURE_KEYS.has(key)) return /^[A-Za-z0-9][A-Za-z0-9_.+-]{0,31}$/.test(value) ? undefined : bad();
+	if (ENUM_KEYS.has(key)) return /^[A-Za-z0-9][A-Za-z0-9_.+-]{0,23}$/.test(value) ? undefined : bad();
 	if (VERSION_KEYS.has(key)) return /^\d[0-9A-Za-z.+_-]{0,40}$/.test(value) ? undefined : bad();
-	if (COUNT_KEYS.has(key)) return /^\d{1,15}$/.test(value) ? undefined : bad();
-	if (key === "last_seen")
+	if (COUNT_KEYS.has(key)) return /^\d{1,15}(?:\.\d+)?$/.test(value) ? undefined : bad();
+	if (TIME_KEYS.has(key))
 		return /^\d{1,15}$/.test(value) || toUtcIso(value) || /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(value) ? undefined : bad();
 	if (FLAG_KEYS.has(key)) return /^(?:true|false)$/i.test(value) ? undefined : bad();
 	if (ID_KEYS.has(key)) {
@@ -973,11 +1014,13 @@ export function createScrubber() {
  * @param {any} value the recorded answer
  * @param {ReturnType<typeof createScrubber>} [scrubber] a shared run (same source value → same stand-in)
  * @param {string} endpoint the recorder endpoint the answer came from (selects the allow-list)
+ * @param {{ droppedTopLevelKeys?: number }|null} [stats] receives the number of top-level keys of an object answer that were dropped
+ *   (a count only, never a name or a value)
  * @returns {any} the scrubbed value
  * @throws {Error} when the endpoint is not one the recorder knows — an
  *   unlisted endpoint must fail loudly, not fall back to an open scrub
  */
-export function scrub(value, scrubber = createScrubber(), endpoint = "") {
+export function scrub(value, scrubber = createScrubber(), endpoint = "", stats = null) {
 	const allowed = ALLOWED.get(endpoint);
 	if (!allowed) {
 		throw new Error(`scrub() needs a recorder endpoint the allow-list knows, got ${JSON.stringify(endpoint)}`);
@@ -1053,5 +1096,24 @@ export function scrub(value, scrubber = createScrubber(), endpoint = "") {
 		}
 		return node;
 	};
+	// The top level of an object answer is walked here so the dropped keys can be counted. A key the allow-list does not carry still
+	// passes as a group (the devices and the v2 clients captures) when its value is an array of objects and its name is a plain
+	// lower-case word: the objects inside go through the same allow-list and shape checks, so nothing unknown gets through.
+	if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+		const out = {};
+		let dropped = 0;
+		for (const [topKey, topValue] of Object.entries(value)) {
+			const group =
+				GROUPED.has(endpoint) &&
+				/^[a-z][a-z0-9_]{0,40}$/.test(topKey) &&
+				Array.isArray(topValue) &&
+				topValue.every((entry) => entry !== null && typeof entry === "object" && !Array.isArray(entry));
+			if (allowed.has(topKey) || group) out[topKey] = walk(topValue, topKey);
+			else dropped++;
+		}
+		if (stats) stats.droppedTopLevelKeys = dropped;
+		return out;
+	}
+	if (stats) stats.droppedTopLevelKeys = 0;
 	return walk(value, "");
 }

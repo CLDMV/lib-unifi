@@ -75,6 +75,33 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /** The provenance marker every written file carries. */
 const SOURCE_MARKER = "recorded from a live controller by the maintainer and scrubbed (tests/recorder.mjs); never committed";
 
+/**
+ * An error whose message the recorder wrote itself, so it can be printed as it is (it never carries a host, a URL or an answer).
+ * @param {string} message
+ * @param {string} [name]
+ * @returns {Error}
+ */
+function fixedError(message, name = "Error") {
+	const err = new Error(message);
+	err.name = name;
+	err.safe = true;
+	return err;
+}
+
+/**
+ * The line printed for a failed run: the error's name and code and a fixed reason, never its message (a connection error's message
+ * can carry the console's address). The recorder's own fixed messages are printed as they are.
+ * @param {unknown} err
+ * @returns {string}
+ */
+export function describeError(err) {
+	if (err?.safe === true && typeof err.message === "string") return err.message;
+	const name = typeof err?.name === "string" && /^[A-Za-z]{1,40}$/.test(err.name) ? err.name : "Error";
+	const raw = err?.code ?? err?.cause?.code;
+	const code = typeof raw === "string" && /^[A-Z0-9_]{2,40}$/.test(raw) ? raw : null;
+	return `${name}${code ? ` (${code})` : ""}: the request failed; no address or detail is printed`;
+}
+
 /** A value that is safe as one URL path segment: no slash, no query, not `.` or `..`. */
 const SAFE_SEGMENT = /^[A-Za-z0-9:._-]+$/;
 
@@ -113,9 +140,9 @@ function rowsOf(raw) {
  * @throws {Error} on bad arguments or a failed login (before any read)
  */
 export async function record({ fetch: send, baseUrl, site = "default", credentials, outDir, timeoutMs = 30000, log = console.log }) {
-	if (typeof send !== "function") throw new Error("record() needs a fetch");
+	if (typeof send !== "function") throw fixedError("record() needs a fetch");
 	if (!baseUrl || !credentials?.username || !credentials?.password)
-		throw new Error("record() needs baseUrl and credentials.username/password");
+		throw fixedError("record() needs baseUrl and credentials.username/password");
 	// A fixed message: undici's own "Failed to parse URL from ..." would echo the maintainer's value.
 	const parsedBase = (() => {
 		try {
@@ -125,9 +152,9 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 		}
 	})();
 	if (!parsedBase || !/^https?:$/.test(parsedBase.protocol))
-		throw new Error("BASE_URL is not a valid http(s) URL (expected https://host[:port])");
+		throw fixedError("BASE_URL is not a valid http(s) URL (expected https://host[:port])");
 	const siteSegment = segment(site);
-	if (!siteSegment) throw new Error("record() needs a site that is a plain name");
+	if (!siteSegment) throw fixedError("record() needs a site that is a plain name");
 	const base = String(baseUrl).replace(/\/+$/, "");
 	/**
 	 * One request with a time limit: aborts the fetch and rejects with a TimeoutError (a fixed message, never the URL) when it takes too
@@ -138,10 +165,8 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 		let timer;
 		const timeout = new Promise((_resolve, reject) => {
 			timer = setTimeout(() => {
-				const err = new Error("request timed out");
-				err.name = "TimeoutError";
 				controller.abort();
-				reject(err);
+				reject(fixedError("request timed out", "TimeoutError"));
 			}, timeoutMs);
 		});
 		try {
@@ -167,7 +192,7 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 		},
 		(res) => res
 	);
-	if (!loginRes.ok) throw new Error(`login failed: ${loginRes.status}`);
+	if (!loginRes.ok) throw fixedError(`login failed: ${loginRes.status}`);
 	const cookies = (
 		typeof loginRes.headers.getSetCookie === "function"
 			? loginRes.headers.getSetCookie()
@@ -221,7 +246,9 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 			log(`read failed (${entry.reason ?? "no answer"}): <controller>${shownPrefix[lane]}${pattern}`);
 			return null;
 		}
-		const scrubbed = scrub(raw, scrubber, name);
+		const stats = {};
+		const scrubbed = scrub(raw, scrubber, name, stats);
+		entry.droppedTopLevelKeys = stats.droppedTopLevelKeys ?? 0;
 		mkdirSync(outDir, { recursive: true });
 		// A top-level array stays an array, each element scrubbed (its provenance is index.json's); an object carries the marker.
 		const body = Array.isArray(scrubbed) ? scrubbed : { _source: SOURCE_MARKER, ...scrubbed };
@@ -519,7 +546,7 @@ async function main() {
 			console.error(`TLS check failed (${pinError.code}); the run stopped`);
 			exitCode = 1;
 		} else {
-			console.error(err?.message ?? String(err));
+			console.error(describeError(err));
 			exitCode = 1;
 		}
 	} finally {
