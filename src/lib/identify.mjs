@@ -99,11 +99,15 @@ function isProxyNotFound(status, text) {
  * Releases a response body without waiting for it: the cancel is started in a microtask and any failure
  * (a locked stream, a cancel that throws, one that never settles) is dropped, so cleanup can neither
  * hang the probe nor replace a finished answer.
- * @param {{ cancel?: () => unknown } | null | undefined} target a stream or a reader
+ * @param {{ cancel?: () => unknown, resume?: () => unknown } | null | undefined} target a stream, a reader or a Node stream
  */
 function release(target) {
 	Promise.resolve()
-		.then(() => target?.cancel?.())
+		.then(() => {
+			// A Node stream body (node-fetch v2, for one) has no cancel(): it is drained, so the underlying response can finish.
+			if (typeof target?.cancel !== "function" && typeof target?.resume === "function") return target.resume();
+			return target?.cancel?.();
+		})
 		.catch(() => {});
 }
 
