@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T08:59:42-08:00 (1796835582)
+ *	@Last modified time: 2026-12-11T18:30:13-08:00 (1797042613)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,6 +26,9 @@
  *
  * Both normalize onto `record { id, type, enabled, domain, ttl, data, origin }`.
  */
+
+import { isIpv4, repairedIpv4 } from "../ipv4.mjs";
+import { ValidationError } from "../errors.mjs";
 
 /** Official policy types. */
 export const OFFICIAL_TYPES = ["A_RECORD", "AAAA_RECORD", "CNAME_RECORD", "MX_RECORD", "TXT_RECORD", "SRV_RECORD", "FORWARD_DOMAIN"];
@@ -46,7 +49,7 @@ export function officialPolicyFromRow(policy) {
 	const data = {};
 	switch (policy.type) {
 		case "A_RECORD":
-			data.ipv4Address = policy.ipv4Address ?? null;
+			data.ipv4Address = repairedIpv4(policy.ipv4Address ?? null);
 			break;
 		case "AAAA_RECORD":
 			data.ipv6Address = policy.ipv6Address ?? null;
@@ -70,7 +73,7 @@ export function officialPolicyFromRow(policy) {
 			data.weight = policy.weight ?? null;
 			break;
 		case "FORWARD_DOMAIN":
-			data.ipAddress = policy.ipAddress ?? null;
+			data.ipAddress = repairedIpv4(policy.ipAddress ?? null);
 			break;
 		default:
 			Object.assign(data, policy);
@@ -105,7 +108,9 @@ export function legacyStaticDnsFromRow(row) {
 		enabled: row.enabled === true,
 		domain: row.key ?? null,
 		ttl: Number.isFinite(row.ttl) ? row.ttl : null,
-		data: { value: row.value ?? null },
+		data: {
+			value: row.record_type === "A" || row.record_type === LEGACY_FORWARD_TYPE ? repairedIpv4(row.value ?? null) : (row.value ?? null)
+		},
 		origin: null
 	};
 }
@@ -161,7 +166,7 @@ export function isDomainName(domain) {
 export function isIpLiteral(target) {
 	if (typeof target !== "string") return false;
 	const value = target.trim();
-	if (isIpv4Literal(value)) return true;
+	if (isIpv4(value)) return true;
 	// A loose IPv6 check: hex groups and colons, optionally zone-free, with at
 	// least two colons or the :: shorthand. Full validation happens in the
 	// URL/addr parser below when the request is built.
@@ -171,8 +176,25 @@ export function isIpLiteral(target) {
 	return value.includes("::") || groups.length === 8;
 }
 
-function isIpv4Literal(value) {
-	const octets = value.split(".");
-	if (octets.length !== 4) return false;
-	return octets.every((octet) => /^\d{1,3}$/.test(octet) && Number(octet) >= 0 && Number(octet) <= 255);
+/**
+ * Repairs the IPv4 fields of a DNS record request body and refuses a value that is not an IPv4 address. `ipv4Address` is read whenever
+ * the body has it; the legacy A-record `value` is read when the body's `record_type` (or `type`) is `A`. Everything else in the body
+ * is left as it came.
+ * @param {string} leaf the calling leaf, for the message
+ * @param {object} body the request body
+ * @returns {object} the body, with the IPv4 fields in canonical form (a copy; the argument is not changed)
+ * @throws {ValidationError} VALIDATION_IP
+ */
+export function repairedRecordBody(leaf, body) {
+	const repaired = { ...body };
+	const fields = ["ipv4Address"];
+	if ((body.record_type ?? body.type) === "A") fields.push("value");
+	for (const field of fields) {
+		if (!(field in body)) continue;
+		if (!isIpv4(body[field])) {
+			throw new ValidationError("VALIDATION_IP", `${leaf} needs ${field} as an IPv4 address, got ${JSON.stringify(body[field])}`);
+		}
+		repaired[field] = repairedIpv4(body[field]);
+	}
+	return repaired;
 }

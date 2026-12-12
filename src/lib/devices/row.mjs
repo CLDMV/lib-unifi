@@ -6,14 +6,15 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-12-09T09:20:00-08:00 (1796836800)
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-11T18:30:11-08:00 (1797042611)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
-import { isIpv4, normalizeMac } from "../normalize/client.mjs";
+import { repairedIpv4 } from "../ipv4.mjs";
+import { normalizeMac } from "../normalize/client.mjs";
 
 /**
  * @fileoverview Reads the fields classification and the naming rules need out
@@ -76,7 +77,7 @@ export function readDevice(row) {
 		lane: official ? "official" : legacy ? "legacy" : "unknown",
 		id: firstText(row.id, row._id),
 		mac: normalizeMac(firstText(row.macAddress, row.mac, info.mac) ?? ""),
-		ip: ip && isIpv4(ip) ? ip : null,
+		ip: repairedIpv4(ip),
 		name: firstText(row.name, info.name, row.hostname, row.displayName),
 		model: models[0] ?? null,
 		models,

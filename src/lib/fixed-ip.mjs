@@ -6,8 +6,8 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-12-09T14:43:28-08:00 (1796856208)
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-11T18:30:12-08:00 (1797042612)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -15,7 +15,8 @@
 
 import { ApiError, CapabilityError, FixedIpWriteError, isUnifiError } from "./errors.mjs";
 import { walkWrite } from "./crud.mjs";
-import { canonicalIpv4, resolveClientId, resolveClientNetworkId } from "./normalize/client.mjs";
+import { canonicalIpv4 } from "./ipv4.mjs";
+import { resolveClientId, resolveClientNetworkId } from "./normalize/client.mjs";
 import { FIXED_IP_FORMS } from "./normalize/fixed-ip.mjs";
 
 /**

@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T08:08:47-08:00 (1796918927)
+ *	@Last modified time: 2026-12-11T18:30:11-08:00 (1797042611)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -27,26 +27,13 @@ import { legacyOnly, walkWrite } from "./crud.mjs";
 import { classifyDevice } from "./devices/classify.mjs";
 import { readVia } from "./ip-lane.mjs";
 import { normalizeMac } from "./normalize/client.mjs";
+import { ipv4ToNumber, repairedIpv4 } from "./ipv4.mjs";
 
-/** A canonical dotted quad: no leading zeros, no whitespace. */
-const CANONICAL_IPV4 = /^(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}$/;
 const OPTION_KEYS = new Set(["netmask", "gateway", "dns1", "dns2", "dryRun", "via"]);
 const LEFTOVERS = ["ip", "netmask", "gateway", "dns1", "dns2"];
 
 /**
- * Turns a canonical IPv4 string into an unsigned 32-bit number.
- * @param {unknown} value
- * @returns {number|null} null when it is not a canonical dotted quad (leading zeros and padding are refused, not repaired)
- */
-export function ipv4ToNumber(value) {
-	if (typeof value !== "string" || !CANONICAL_IPV4.test(value)) return null;
-	const octets = value.split(".").map(Number);
-	if (octets.some((octet) => octet > 255)) return null;
-	return octets.reduce((sum, octet) => sum * 256 + octet, 0);
-}
-
-/**
- * Checks a canonical IPv4 address.
+ * Checks an IPv4 address (padding and leading zeros are repaired before it is read).
  * @param {unknown} value
  * @param {string} what the field's name, for the message
  * @returns {number} the address as a number
@@ -57,16 +44,14 @@ export function requireAddress(value, what) {
 	if (number === null) {
 		throw new ValidationError(
 			"VALIDATION_IP",
-			what === "the address"
-				? `devices.ip.set needs the address as an IPv4 address (dotted quad), got ${JSON.stringify(value)}`
-				: `devices.ip.set needs ${what} as a canonical IPv4 address (dotted quad, no leading zeros, no spaces), got ${JSON.stringify(value)}`
+			`devices.ip.set needs ${what} as an IPv4 address (dotted quad), got ${JSON.stringify(value)}`
 		);
 	}
 	return number;
 }
 
 /**
- * Checks a netmask: four canonical octets forming a contiguous mask, /1 to /30.
+ * Checks a netmask: an IPv4 address forming a contiguous mask, /1 to /30.
  * @param {unknown} value
  * @returns {number} the mask as a number
  * @throws {ValidationError} VALIDATION_DEVICE_NETMASK
@@ -124,7 +109,7 @@ export function buildConfigNetwork({ current, ip, options }) {
 	const isStatic = current.type === "static";
 	const base = isStatic ? { ...current } : Object.fromEntries(Object.entries(current).filter(([key]) => !LEFTOVERS.includes(key)));
 	const missing = (value) => value === undefined || value === null || value === "";
-	const netmaskText = options.netmask ?? base.netmask;
+	const netmaskText = repairedIpv4(options.netmask ?? base.netmask);
 	if (missing(netmaskText)) {
 		throw new ValidationError(
 			"VALIDATION_DEVICE_NETMASK_REQUIRED",
@@ -132,7 +117,7 @@ export function buildConfigNetwork({ current, ip, options }) {
 		);
 	}
 	const mask = requireNetmask(netmaskText);
-	const gatewayText = options.gateway ?? base.gateway;
+	const gatewayText = repairedIpv4(options.gateway ?? base.gateway);
 	if (missing(gatewayText)) {
 		throw new ValidationError(
 			"VALIDATION_DEVICE_GATEWAY_REQUIRED",
@@ -140,11 +125,14 @@ export function buildConfigNetwork({ current, ip, options }) {
 		);
 	}
 	const gateway = requireAddress(gatewayText, "the gateway");
+	// The caller's dns servers are checked and repaired; the device's own are repaired when they are IPv4 and kept as they are otherwise.
 	const dns = {};
 	for (const key of ["dns1", "dns2"]) {
 		if (options[key] !== undefined) {
 			requireAddress(options[key], key);
-			dns[key] = options[key];
+			dns[key] = repairedIpv4(options[key]);
+		} else if (base[key] !== undefined) {
+			dns[key] = repairedIpv4(base[key]);
 		}
 	}
 	const network = (address & mask) >>> 0;
@@ -166,7 +154,7 @@ export function buildConfigNetwork({ current, ip, options }) {
 			"the new static config_network would have no dns1; give options.dns1 (a device that finds the controller by hostname cannot resolve it without DNS)"
 		);
 	}
-	return { ...base, type: "static", ip, netmask: netmaskText, gateway: gatewayText, ...dns };
+	return { ...base, type: "static", ip: repairedIpv4(ip), netmask: netmaskText, gateway: gatewayText, ...dns };
 }
 
 /** The row `devices.ip.apply` pins its device-config writes to: a plan's ids and diff were computed against `stat/device`, so an apply never walks to another route. */

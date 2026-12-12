@@ -6,8 +6,8 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-11-28T03:44:11-08:00 (1795866251)
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-11T18:30:09-08:00 (1797042609)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -16,7 +16,7 @@
 import { self } from "@cldmv/slothlet/runtime";
 import { ValidationError } from "../../lib/errors.mjs";
 import { laneForId, noSurface, walkWrite } from "../../lib/crud.mjs";
-import { canonicalIpv4, isIpv4 } from "../../lib/normalize/client.mjs";
+import { canonicalIpv4, isIpv4 } from "../../lib/ipv4.mjs";
 import { dropNetworks } from "../../lib/enrich/sources.mjs";
 
 /**

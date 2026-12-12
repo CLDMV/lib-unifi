@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:56:03-08:00 (1795870563)
+ *	@Last modified time: 2026-12-11T18:30:06-08:00 (1797042606)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -16,7 +16,7 @@
 import { self } from "@cldmv/slothlet/runtime";
 import { ValidationError } from "../../../lib/errors.mjs";
 import { walkRead, walkWrite } from "../../../lib/crud.mjs";
-import { canonicalIpv4 } from "../../../lib/normalize/client.mjs";
+import { canonicalIpv4 } from "../../../lib/ipv4.mjs";
 import { forwardUnavailable } from "../../../lib/dns.mjs";
 import { FORWARD_DOMAIN_TYPE, LEGACY_FORWARD_TYPE, isDomainName, isIpLiteral } from "../../../lib/normalize/dns-record.mjs";
 

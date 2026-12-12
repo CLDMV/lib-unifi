@@ -6,8 +6,8 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-12-09T18:31:41-08:00 (1796869901)
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-11T18:30:04-08:00 (1797042604)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -18,7 +18,8 @@ import { ApiError, ValidationError } from "../../../lib/errors.mjs";
 import { resolveWritableLane } from "../../../lib/ip-lane.mjs";
 import { walkLegacyRows } from "../../../lib/crud.mjs";
 import { readSetOptions, requireAddress, writeDeviceConfig } from "../../../lib/device-config.mjs";
-import { canonicalIpv4, normalizeMac } from "../../../lib/normalize/client.mjs";
+import { canonicalIpv4 } from "../../../lib/ipv4.mjs";
+import { normalizeMac } from "../../../lib/normalize/client.mjs";
 
 /**
  * @fileoverview `devices.ip.set(device, ip, options)`: sets the fixed address of an ADOPTED device (an AP or switch; gateways are refused)

@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:56:03-08:00 (1795870563)
+ *	@Last modified time: 2026-12-11T18:30:06-08:00 (1797042606)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -15,6 +15,7 @@
 
 import { officialOnly, walkWrite } from "../../../lib/crud.mjs";
 import { ValidationError } from "../../../lib/errors.mjs";
+import { repairedRecordBody } from "../../../lib/normalize/dns-record.mjs";
 
 /**
  * @fileoverview `dns.records.create(policy, options)` — create a local DNS record as an
@@ -32,7 +33,7 @@ import { ValidationError } from "../../../lib/errors.mjs";
  * @returns {Promise<object>} `{ ok: true, capability: "official", response, row, attempts }`, or the
  *   dry-run description `{ dryRun: true, capability: "official", request: { method, url, body }, row, candidates }`
  *   — a dry run sends nothing
- * @throws {ValidationError} on a missing id or body
+ * @throws {ValidationError} on a missing id or body, or an `ipv4Address` that is not an IPv4 address (VALIDATION_IP; a padded one is repaired)
  * @throws {CapabilityError} when the official surface is unavailable
  */
 export default async function run(body, options = {}) {
@@ -44,7 +45,11 @@ export default async function run(body, options = {}) {
 	// Official-only: the walk is confined to the official lane, so a refused create is never repeated against a static-DNS collection.
 	return walkWrite(
 		"dns.records.create",
-		{ input: body, confine: { lane: "official" }, unavailable: (report) => officialOnly("dns.records", report) },
+		{
+			input: repairedRecordBody("dns.records.create", body),
+			confine: { lane: "official" },
+			unavailable: (report) => officialOnly("dns.records", report)
+		},
 		{ dryRun }
 	);
 }

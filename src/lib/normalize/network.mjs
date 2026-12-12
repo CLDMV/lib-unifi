@@ -6,8 +6,8 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-11-28T03:44:11-08:00 (1795866251)
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-11T18:30:13-08:00 (1797042613)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,51 +30,10 @@
 
 import { linkRaw } from "../enrich/raw.mjs";
 import { firstOf } from "./fields.mjs";
-import { canonicalIpv4, isIpv4 } from "./client.mjs";
+import { cidrOf, ipv4ToNumber, netmaskToPrefix, networkOf, repairedIpv4 } from "../ipv4.mjs";
 
-/**
- * Converts a dotted-decimal netmask to a CIDR prefix length.
- * @param {string} mask e.g. "255.255.255.0"
- * @returns {number|null}
- */
-export function netmaskToPrefix(mask) {
-	if (typeof mask !== "string" || !/^\d{1,3}(\.\d{1,3}){3}$/.test(mask)) return null;
-	const octets = mask.split(".").map(Number);
-	if (octets.some((octet) => octet < 0 || octet > 255)) return null;
-	const bits = octets.reduce((acc, octet) => acc + ((octet >>> 0).toString(2).match(/1/g) ?? []).length, 0);
-	// A contiguous mask only: 255.0.255.0 is not a netmask.
-	let contiguous = true;
-	let seenZero = false;
-	for (const octet of octets) {
-		const binary = (octet >>> 0).toString(2).padStart(8, "0");
-		for (const bit of binary) {
-			if (bit === "0") seenZero = true;
-			else if (seenZero) contiguous = false;
-		}
-	}
-	return contiguous ? bits : null;
-}
-
-/**
- * Masks the host bits off an IPv4 address.
- * @param {number} host the address as an unsigned 32-bit number
- * @param {number} prefix 0-32
- * @returns {{ network: number, mask: number }} the network address and the netmask, both unsigned 32-bit numbers
- */
-export function networkOf(host, prefix) {
-	const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
-	return { network: (host & mask) >>> 0, mask };
-}
-
-/** An IPv4 address as an unsigned 32-bit number, or null when it is not an IPv4 address. */
-export function ipToNumber(ip) {
-	if (!isIpv4(ip)) return null;
-	return ip
-		.trim()
-		.split(".")
-		.map(Number)
-		.reduce((total, octet) => total * 256 + octet, 0);
-}
+// The mask and address math lives in lib/ipv4.mjs; these names stay importable from here.
+export { netmaskToPrefix, networkOf };
 
 /**
  * Reads `a.b.c.d/n`. Every octet is checked (0-255) and the prefix must be 0-32; anything else matches nothing.
@@ -85,7 +44,7 @@ export function parseCidr(cidr) {
 	if (typeof cidr !== "string") return null;
 	const match = /^([\d.]+)\/(\d{1,2})$/.exec(cidr.trim());
 	if (!match) return null;
-	const base = ipToNumber(match[1]);
+	const base = ipv4ToNumber(match[1]);
 	const prefix = Number(match[2]);
 	if (base === null || prefix > 32) return null;
 	return { ...networkOf(base, prefix), prefix };
@@ -99,7 +58,7 @@ export function parseCidr(cidr) {
  * @returns {{ id: string|null, name: string|null, vlan: number|null }|null}
  */
 export function networkByAddress(networks, ip) {
-	const address = ip === null ? null : ipToNumber(ip);
+	const address = ip === null ? null : ipv4ToNumber(ip);
 	if (address === null) return null;
 	let best = null;
 	for (const network of networks) {
@@ -111,38 +70,6 @@ export function networkByAddress(networks, ip) {
 }
 
 /**
- * A host address in canonical dotted form (trimmed, no leading zeros) when it is an IPv4 address, so a padded host is placed the way
- * `ip_subnet`'s is; anything else comes back as it was. The `cidr` and the `gateway` are both built from it.
- * @param {unknown} value
- * @returns {unknown}
- */
-function repairedHost(value) {
-	return canonicalIpv4(value) ?? value;
-}
-
-/**
- * Builds the network-form CIDR (network address plus prefix, host bits masked) for a host address and a prefix length.
- * Octets are read as decimal, so a leading zero does not make one octal (`010` is 10).
- * @param {unknown} address a dotted-decimal IPv4 address
- * @param {unknown} prefix an integer 0-32
- * @returns {{ host: string, cidr: string }|null} the host address in canonical dotted form and `network/prefix`, or null when
- *   the address is not an IPv4 address or the prefix is not an integer 0-32
- */
-function networkCidr(address, prefix) {
-	if (typeof address !== "string" || !Number.isInteger(prefix) || prefix < 0 || prefix > 32) return null;
-	const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(address);
-	if (!match) return null;
-	const octets = match.slice(1, 5).map(Number);
-	if (octets.some((octet) => octet > 255)) return null;
-	const { network } = networkOf(
-		octets.reduce((total, octet) => total * 256 + octet, 0),
-		prefix
-	);
-	const dotted = [network >>> 24, (network >>> 16) & 255, (network >>> 8) & 255, network & 255].join(".");
-	return { host: octets.join("."), cidr: `${dotted}/${prefix}` };
-}
-
-/**
  * Reads a legacy `ip_subnet` value (`host/prefix`, e.g. `192.0.2.1/24`).
  * @param {unknown} value
  * @returns {{ gateway: string, cidr: string }|null} the host address as given and the network address (host bits masked)
@@ -150,9 +77,9 @@ function networkCidr(address, prefix) {
  */
 function parseIpSubnet(value) {
 	if (typeof value !== "string") return null;
-	const match = /^([^/]+)\/(\d{1,2})$/.exec(value);
+	const match = /^([^/]+)\/(\d{1,2})$/.exec(value.trim());
 	if (!match) return null;
-	const parsed = networkCidr(match[1], Number(match[2]));
+	const parsed = cidrOf(match[1], Number(match[2]));
 	return parsed ? { gateway: parsed.host, cidr: parsed.cidr } : null;
 }
 
@@ -173,7 +100,7 @@ const LEGACY_CIDR_READERS = [
 		from: "ipaddr+ipaddr_subnet",
 		read: (row) => {
 			const prefix = netmaskToPrefix(row.ipaddr_subnet);
-			return prefix !== null ? (networkCidr(repairedHost(row.ipaddr), prefix)?.cidr ?? null) : null;
+			return prefix !== null ? (cidrOf(repairedIpv4(row.ipaddr), prefix)?.cidr ?? null) : null;
 		}
 	}
 ];
@@ -191,7 +118,7 @@ const LEGACY_GATEWAY_READERS = [
 	{
 		// Unverified by a recording: `ipaddr` of the older-controller pair, as in tests/fixtures/legacy/networkconf.json. Canonical when it is IPv4, else as sent.
 		from: "ipaddr",
-		read: (row) => repairedHost(row.ipaddr)
+		read: (row) => repairedIpv4(row.ipaddr)
 	}
 ];
 
@@ -258,7 +185,7 @@ export function officialNetworkFromDetail(detail) {
 	if (!detail || typeof detail !== "object") return null;
 	const v4 = detail.ipv4Configuration && typeof detail.ipv4Configuration === "object" ? detail.ipv4Configuration : null;
 	const dhcp = v4?.dhcpConfiguration && typeof v4.dhcpConfiguration === "object" ? v4.dhcpConfiguration : null;
-	const cidr = v4 ? (networkCidr(repairedHost(v4.hostIpAddress), v4.prefixLength)?.cidr ?? null) : null;
+	const cidr = v4 ? (cidrOf(repairedIpv4(v4.hostIpAddress), v4.prefixLength)?.cidr ?? null) : null;
 	const servers = Array.isArray(dhcp?.dnsServerIpAddressesOverride)
 		? dhcp.dnsServerIpAddressesOverride.filter((ip) => typeof ip === "string" && ip !== "")
 		: [];
@@ -268,7 +195,7 @@ export function officialNetworkFromDetail(detail) {
 		name: detail.name ?? null,
 		vlan: Number.isFinite(detail.vlanId) ? detail.vlanId : null,
 		cidr,
-		gateway: repairedHost(v4?.hostIpAddress) ?? null,
+		gateway: repairedIpv4(v4?.hostIpAddress) ?? null,
 		dhcp: {
 			range: null,
 			mode: typeof dhcp?.mode === "string" ? dhcp.mode : null,

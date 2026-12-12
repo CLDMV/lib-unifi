@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T19:58:27-08:00 (1796961507)
+ *	@Last modified time: 2026-12-11T18:30:12-08:00 (1797042612)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -29,7 +29,8 @@
 
 import { composedSettings } from "../crud.mjs";
 import { ValidationError } from "../errors.mjs";
-import { isIpv4, normalizeMac } from "../normalize/client.mjs";
+import { isIpv4 } from "../ipv4.mjs";
+import { normalizeMac } from "../normalize/client.mjs";
 import { rawOf } from "./raw.mjs";
 import { dhcpEnabledOf, hostnameOf, isWiredOf, legacyTypeOf, onlineOf, placeOnNetwork } from "./rules.mjs";
 import { macsFor, networksFor, snapshot } from "./sources.mjs";

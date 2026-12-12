@@ -34,7 +34,7 @@ import { classifyDevice } from "../../lib/devices/classify.mjs";
  * @param {object} row a device row (either lane)
  * @returns {{ kind: string, source: string|null, id: string|null, product: string|null, model: string|null, lane: string, mac: string|null, ip: string|null, name: string|null }}
  *   `product` is the model table's product name when the model is in it; `mac`
- *   is the lowercase colon form, `ip` null when not an IPv4 address
+ *   is the lowercase colon form, `ip` the canonical IPv4 address (a padded or zero-led one is repaired), the value as sent when it is not IPv4, null when the row has none
  * @throws {ValidationError} when the row is not an object
  */
 export default async function classify(row) {

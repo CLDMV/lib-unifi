@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T08:08:42-08:00 (1796918922)
+ *	@Last modified time: 2026-12-11T18:30:04-08:00 (1797042604)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,7 +17,8 @@ import { self } from "@cldmv/slothlet/runtime";
 import { CapabilityError, TransportError, ValidationError, findTlsPinError } from "../../../lib/errors.mjs";
 import { resolveWritableLane } from "../../../lib/ip-lane.mjs";
 import { writeDeviceConfig } from "../../../lib/device-config.mjs";
-import { canonicalIpv4, normalizeMac } from "../../../lib/normalize/client.mjs";
+import { canonicalIpv4 } from "../../../lib/ipv4.mjs";
+import { normalizeMac } from "../../../lib/normalize/client.mjs";
 import { walkLegacyRows } from "../../../lib/crud.mjs";
 import { fixedIpUnavailable, resolveWriteTarget, writeFixedIp } from "../../../lib/fixed-ip.mjs";
 import { describeError, readApplyOptions, reservationIndex, validatePlan } from "../../../lib/devices/ip-plan.mjs";

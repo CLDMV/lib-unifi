@@ -6,15 +6,16 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-12-09T18:31:42-08:00 (1796869902)
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-11T18:30:11-08:00 (1797042611)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 import { ValidationError } from "../errors.mjs";
-import { canonicalIpv4, isIpv4, normalizeMac } from "../normalize/client.mjs";
+import { canonicalIpv4, parseIpv4, repairedIpv4 } from "../ipv4.mjs";
+import { normalizeMac } from "../normalize/client.mjs";
 import { classifyDevice } from "./classify.mjs";
 import { targetIp } from "./rules.mjs";
 import { readDevice } from "./row.mjs";
@@ -52,8 +53,6 @@ export const DEVICE_KINDS = ["ap", "switch", "gateway", "camera", "nvr", "other"
 const ACTIONS = new Set(["set", "unchanged", "skip"]);
 const SET_REASONS = new Set(["changed", "not-reserved", "reservation-unknown"]);
 const PLAN_KEYS = new Set(["rows", "offsets", "timeoutMs", "kinds", "skipNamePrefixes"]);
-/** A canonical dotted quad: no leading zeros, no spaces. */
-const CANONICAL_IPV4 = /^(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}$/;
 export const PLAN_VERSION = 1;
 export const DEFAULT_BATCH_SIZE = 5;
 export const MAX_BATCH_SIZE = 50;
@@ -294,13 +293,11 @@ export function buildPlan({ rows, occupantRows = rows, records, clientsKnown = t
 
 const badPlan = (message) => new ValidationError("VALIDATION_PLAN_INVALID", `devices.ip.apply plan: ${message}`);
 
-/** The canonical form of an IPv4 string (trimmed, no leading zeros); anything else comes back as it was. */
-const repaired = (value) => (typeof value === "string" ? (canonicalIpv4(value) ?? value) : value);
-
-/** A usable unicast host address: canonical dotted quad, first octet 1-223 but not 127, last octet 1-254. */
+/** A usable unicast host address: an IPv4 address (read after repair), first octet 1-223 but not 127, last octet 1-254. */
 function isHostAddress(value) {
-	if (typeof value !== "string" || !CANONICAL_IPV4.test(value) || !isIpv4(value)) return false;
-	const [first, , , last] = value.split(".").map(Number);
+	const parsed = parseIpv4(value);
+	if (!parsed) return false;
+	const [first, , , last] = parsed.text.split(".").map(Number);
 	return first >= 1 && first <= 223 && first !== 127 && last >= 1 && last <= 254;
 }
 
@@ -331,16 +328,16 @@ export function validatePlan(plan) {
 			action,
 			mac: typeof mac === "string" ? normalizeMac(mac) : null,
 			// Compared as canonical addresses, so a padded or spaced string cannot hide a holder.
-			ip: typeof ip === "string" ? (canonicalIpv4(ip) ?? ip) : null,
-			current: typeof current === "string" ? (canonicalIpv4(current) ?? current) : null
+			ip: typeof ip === "string" ? repairedIpv4(ip) : null,
+			current: typeof current === "string" ? repairedIpv4(current) : null
 		};
 		if (action === "set") {
 			const { id, name, reason, conflictsWith, after } = raw;
 			// A padded or zero-led address is repaired, as every other leaf does; what is still not an address after that is refused.
-			const target = repaired(raw.target);
+			const target = repairedIpv4(raw.target);
 			if (copy.mac === null) throw badPlan(`${where}.mac must be a MAC address`);
 			if (!isHostAddress(target)) throw badPlan(`${where}.target must be a host IPv4 address (dotted quad, last octet 1-254)`);
-			if (current !== null && current !== undefined && !isHostAddress(repaired(current)))
+			if (current !== null && current !== undefined && !isHostAddress(repairedIpv4(current)))
 				throw badPlan(`${where}.current must be null or a host IPv4 address`);
 			if (!SET_REASONS.has(reason)) throw badPlan(`${where}.reason "${String(reason)}" is not a reason for a set entry`);
 			if (conflictsWith !== undefined) throw badPlan(`${where} carries conflictsWith and cannot be a set entry`);

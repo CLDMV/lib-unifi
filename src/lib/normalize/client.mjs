@@ -6,8 +6,8 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-11-28T03:44:11-08:00 (1795866251)
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-11T18:30:12-08:00 (1797042612)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -34,6 +34,7 @@
  */
 
 import { linkRaw } from "../enrich/raw.mjs";
+import { canonicalIpv4, isIpv4, repairedIpv4 } from "../ipv4.mjs";
 
 const MAC_PATTERN = /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i;
 
@@ -48,27 +49,8 @@ export function normalizeMac(mac) {
 	return MAC_PATTERN.test(cleaned) ? cleaned : null;
 }
 
-/**
- * Validates an IPv4 address (the only form `fixed_ip` accepts).
- * @param {string} ip
- * @returns {boolean}
- */
-export function isIpv4(ip) {
-	if (typeof ip !== "string") return false;
-	const octets = ip.trim().split(".");
-	if (octets.length !== 4) return false;
-	return octets.every((octet) => /^\d{1,3}$/.test(octet) && Number(octet) >= 0 && Number(octet) <= 255);
-}
-
-/**
- * An IPv4 address in canonical dotted form (no spaces, no leading zeros), or null when it is not an IPv4 address.
- * What a leaf sends is this form, never the string as typed: leading zeros read as octal in some parsers.
- * @param {unknown} value
- * @returns {string|null}
- */
-export function canonicalIpv4(value) {
-	return typeof value === "string" && isIpv4(value) ? value.trim().split(".").map(Number).join(".") : null;
-}
+// The IPv4 helpers live in lib/ipv4.mjs; these two names stay importable from here.
+export { canonicalIpv4, isIpv4 };
 
 /**
  * Normalizes one legacy `stat/sta` connected-client row.
@@ -82,11 +64,11 @@ export function legacyClientFromStaRow(row) {
 	return linkRaw(
 		{
 			mac,
-			ip: row.ip ?? null,
+			ip: repairedIpv4(row.ip ?? null),
 			hostname: row.hostname ?? row.name ?? null,
 			network: row.network ?? row.last_connection_network_name ?? null,
 			networkId: row.network_id ?? null,
-			fixed: row.use_fixedip === true && row.fixed_ip ? row.fixed_ip : false,
+			fixed: row.use_fixedip === true && row.fixed_ip ? repairedIpv4(row.fixed_ip) : false,
 			active: true,
 			id: row._id ?? null
 		},
@@ -106,11 +88,11 @@ export function legacyClientRecordFromUserRow(row) {
 	return linkRaw(
 		{
 			mac,
-			ip: row.fixed_ip ?? row.last_ip ?? null,
+			ip: repairedIpv4(row.fixed_ip ?? row.last_ip ?? null),
 			hostname: row.name ?? row.hostname ?? null,
 			network: row.last_connection_network_name ?? null,
 			networkId: row.network_id ?? null,
-			fixed: row.use_fixedip === true && row.fixed_ip ? row.fixed_ip : false,
+			fixed: row.use_fixedip === true && row.fixed_ip ? repairedIpv4(row.fixed_ip) : false,
 			active: false,
 			id: row._id ?? null
 		},
@@ -132,7 +114,7 @@ export function officialClientFromRow(row) {
 	return linkRaw(
 		{
 			mac: normalizeMac(row.macAddress),
-			ip: row.ipAddress ?? null,
+			ip: repairedIpv4(row.ipAddress ?? null),
 			hostname: null,
 			network: null,
 			networkId: null,

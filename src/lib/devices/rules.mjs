@@ -6,8 +6,8 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-12-09T09:20:00-08:00 (1796836800)
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-11T18:30:11-08:00 (1797042611)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -15,6 +15,7 @@
 
 import { Script, createContext } from "node:vm";
 import { ValidationError } from "../errors.mjs";
+import { parseIpv4, prefixOctets } from "../ipv4.mjs";
 import { classifyDevice } from "./classify.mjs";
 import { readDevice } from "./row.mjs";
 
@@ -388,11 +389,8 @@ export function normalizeRules(rules) {
 		for (const key of Object.keys(rules.ip)) if (key !== "prefix") throw bad(`ip.${key}`, "is not a known key");
 		const prefix = rules.ip.prefix ?? "from-current";
 		if (prefix !== "from-current") {
-			const octets = typeof prefix === "string" ? prefix.split(".") : [];
-			if (octets.length !== 2 || !octets.every((octet) => /^\d{1,3}$/.test(octet) && Number(octet) <= 255)) {
-				throw bad("ip.prefix", `must be "from-current" or two octets like "198.51"`);
-			}
-			ipPrefix = octets.map(Number);
+			ipPrefix = prefixOctets(prefix, 2);
+			if (ipPrefix === null) throw bad("ip.prefix", `must be "from-current" or two octets like "198.51"`);
 		}
 	}
 	return { sections, ipPrefix };
@@ -408,9 +406,7 @@ function readNumber(raw, aliases) {
 	if (typeof raw !== "string") return null;
 	const alias = aliases.get(raw.toUpperCase());
 	if (alias !== undefined) return alias;
-	if (!/^\d{1,3}$/.test(raw)) return null;
-	const value = Number(raw);
-	return value <= 255 ? value : null;
+	return prefixOctets(raw, 1)?.[0] ?? null;
 }
 
 /**
@@ -495,8 +491,10 @@ export function targetIp(row, compiled, options) {
 	if (!rule.ip) return none("rule-has-no-ip", section);
 	let prefix = compiled.ipPrefix;
 	if (!prefix) {
-		if (!device.ip) return none("no-current-ip", section);
-		prefix = device.ip.split(".").slice(0, 2).map(Number);
+		// The current ip comes from the row as the controller gave it; one that is not an IPv4 address leaves no prefix to read.
+		const current = parseIpv4(device.ip);
+		if (!current) return none("no-current-ip", section);
+		prefix = current.text.split(".").slice(0, 2).map(Number);
 	}
 	const pick = (value) => (value === "first" ? section.first : value === "second" ? section.second : value);
 	const offset = offsets && Object.hasOwn(offsets, rule.id) ? offsets[rule.id] : rule.ip.fourthOffset;

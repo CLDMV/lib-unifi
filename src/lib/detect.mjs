@@ -40,28 +40,16 @@
 import { readFile as fsReadFile } from "node:fs/promises";
 import { endianness as osEndianness, networkInterfaces as osNetworkInterfaces } from "node:os";
 import { DetectError, ValidationError } from "./errors.mjs";
+import { parseIpv4 } from "./ipv4.mjs";
 import { redactUserinfo } from "./redact.mjs";
 
 const DEFAULT_PORT = 443;
 const SOURCES = new Set(["gateway", "interface"]);
-const OCTET = "(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)";
-const IPV4 = new RegExp(`^${OCTET}\\.${OCTET}\\.${OCTET}\\.${OCTET}$`);
-
-/**
- * True for a plain dotted-quad IPv4 address: four decimal octets, 0-255, no
- * leading zeros (an octal look-alike), no port, no whitespace.
- * @param {unknown} value
- * @returns {boolean}
- */
-function isIPv4(value) {
-	return typeof value === "string" && IPV4.test(value);
-}
-
 /**
  * True for an address that cannot be a controller or a LAN gateway: "this
  * network" (0.x), loopback (127/8), link-local (169.254/16), and everything from
  * 224.0.0.0 up (multicast, reserved, the 255.255.255.255 broadcast).
- * @param {string} address a validated IPv4 address
+ * @param {string} address a canonical IPv4 address
  * @returns {boolean}
  */
 function isReserved(address) {
@@ -166,9 +154,9 @@ function firstInterfaceGateway(table) {
 		for (const entry of entries) {
 			// Node ≥ 18.4 reports the family as "IPv4"; 18.0-18.3 reported the number 4.
 			if (!entry || (entry.family !== "IPv4" && entry.family !== 4) || entry.internal) continue;
-			if (!isIPv4(entry.address)) continue;
-			if (isReserved(entry.address)) continue;
-			const octets = entry.address.split(".");
+			const parsed = parseIpv4(entry.address);
+			if (!parsed || isReserved(parsed.text)) continue;
+			const octets = parsed.text.split(".");
 			return `${octets[0]}.${octets[1]}.${octets[2]}.1`;
 		}
 	}
@@ -230,13 +218,14 @@ export async function detectController(options = {}) {
 		if (address === null || address === undefined || address === "") {
 			throw new DetectError("DETECT_NO_GATEWAY", "this host has no default IPv4 gateway");
 		}
-		if (!isIPv4(address) || isReserved(address)) {
+		const parsed = parseIpv4(address);
+		if (!parsed || isReserved(parsed.text)) {
 			throw new DetectError(
 				"DETECT_GATEWAY_INVALID",
 				`the default gateway is not a usable IPv4 address: ${JSON.stringify(redactUserinfo(address))}`
 			);
 		}
-		return { baseUrl: originFor(address, normalizedPort), source };
+		return { baseUrl: originFor(parsed.text, normalizedPort), source };
 	}
 
 	let table;
