@@ -105,7 +105,11 @@ function release(target) {
 	Promise.resolve()
 		.then(() => {
 			// A Node stream body (node-fetch v2, for one) has no cancel(): it is drained, so the underlying response can finish.
-			if (typeof target?.cancel !== "function" && typeof target?.resume === "function") return target.resume();
+			if (typeof target?.cancel !== "function" && typeof target?.resume === "function") {
+				// Nobody reads the stream any more: swallow an error it emits while draining, or it crashes the process.
+				target.on?.("error", () => {});
+				return target.resume();
+			}
 			return target?.cancel?.();
 		})
 		.catch(() => {});

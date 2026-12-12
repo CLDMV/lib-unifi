@@ -220,7 +220,11 @@ function dropBody(res) {
 		if (typeof body?.cancel === "function") body.cancel()?.catch?.(() => {});
 		// A Node stream body (node-fetch v2, for one) is drained: destroying the PassThrough node-fetch hands out leaves the underlying
 		// response open until the request times out, while resume() lets it finish and free its socket.
-		else if (typeof body?.resume === "function") body.resume();
+		else if (typeof body?.resume === "function") {
+			// Nobody reads the stream any more, so an error it emits while draining has no listener: swallow it, or it crashes the process.
+			body.on?.("error", () => {});
+			body.resume();
+		}
 	} catch {
 		// Nothing left to release.
 	}
