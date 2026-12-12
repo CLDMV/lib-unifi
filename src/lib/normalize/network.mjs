@@ -147,7 +147,9 @@ export function legacyNetworkFromRow(row) {
 	const { value: cidr } = firstOf(row, LEGACY_CIDR_READERS);
 	const { value: gateway } = firstOf(row, LEGACY_GATEWAY_READERS);
 	const servers = row.dhcpd_dns_enabled
-		? [row.dhcpd_dns_1, row.dhcpd_dns_2, row.dhcpd_dns_3, row.dhcpd_dns_4].filter((ip) => typeof ip === "string" && ip !== "")
+		? [row.dhcpd_dns_1, row.dhcpd_dns_2, row.dhcpd_dns_3, row.dhcpd_dns_4]
+				.filter((ip) => typeof ip === "string" && ip !== "")
+				.map(repairedIpv4)
 		: [];
 	const dhcpEnabled = row.dhcpd_enabled === true && typeof row.dhcpd_start === "string" && typeof row.dhcpd_stop === "string";
 
@@ -159,7 +161,7 @@ export function legacyNetworkFromRow(row) {
 			cidr,
 			gateway,
 			dhcp: {
-				range: dhcpEnabled ? [row.dhcpd_start, row.dhcpd_stop] : null,
+				range: dhcpEnabled ? [repairedIpv4(row.dhcpd_start), repairedIpv4(row.dhcpd_stop)] : null,
 				leaseSec: typeof row.dhcpd_leasetime === "number" ? row.dhcpd_leasetime : null
 			},
 			dns: {
@@ -187,7 +189,7 @@ export function officialNetworkFromDetail(detail) {
 	const dhcp = v4?.dhcpConfiguration && typeof v4.dhcpConfiguration === "object" ? v4.dhcpConfiguration : null;
 	const cidr = v4 ? (cidrOf(repairedIpv4(v4.hostIpAddress), v4.prefixLength)?.cidr ?? null) : null;
 	const servers = Array.isArray(dhcp?.dnsServerIpAddressesOverride)
-		? dhcp.dnsServerIpAddressesOverride.filter((ip) => typeof ip === "string" && ip !== "")
+		? dhcp.dnsServerIpAddressesOverride.filter((ip) => typeof ip === "string" && ip !== "").map(repairedIpv4)
 		: [];
 
 	return {

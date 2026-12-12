@@ -251,7 +251,7 @@ The **official Integration API** (`/proxy/network/integration/v1`, an API key cr
 
 ### IPv4 addresses
 
-Every address the library reads is repaired first and then checked by one rule (`src/lib/ipv4.mjs`): trimmed, four decimal parts of one to three digits, each 0-255, and a leading zero never means octal. The addresses a normalizer returns (a client's `ip`, a device's `ip`, a DNS record's `ipv4Address`) are in that form when they are IPv4 and as sent otherwise. `dns.records.create` and `dns.records.update` repair `ipv4Address` (and the legacy A-record `value`) the same way and refuse one that is not IPv4 with `VALIDATION_IP`.
+Every address the library reads is repaired first and then checked by one rule (`src/lib/ipv4.mjs`): trimmed, four decimal parts of one to three digits, each 0-255, and a leading zero never means octal. The addresses a normalizer returns (a client's `ip`, a device's `ip`, a DNS record's `ipv4Address`, a network's `gateway`, DHCP `range` and `dns.servers`) are in that form when they are IPv4 and as sent otherwise. `dns.records.create` and `dns.records.update` repair `ipv4Address` (and the legacy A-record `value`) the same way and refuse one that is not IPv4 with `VALIDATION_IP`.
 
 ## Errors
 
