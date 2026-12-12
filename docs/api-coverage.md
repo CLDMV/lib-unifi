@@ -209,11 +209,12 @@ Not a controller endpoint: an opt-in helper that guesses the controller's addres
 
 Not ported from unifi-cli: a check that runs before `createUnifi` and sends no credential, built on the detection requests `src/lib/probe.mjs` already makes after login (`/proxy/network/api`, `/proxy/protect/api`, `redirect: "manual"`) plus the unauthenticated root and `/status` answers community clients use.
 
-| request                                                                           | lib-unifi export                           | status                                                                                                                                                                                                                           |
-| --------------------------------------------------------------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /` (200 console, 302 `/manage` standalone)                                   | `identifyController` signals `root-*`      | done — verified: Kane610/aiounifi `check_unifi_os` and its `/manage/` base-href marker, unpoller/unifi `checkNewStyleAPI`, Art-of-WiFi/UniFi-API-client `login`                                                                  |
-| `GET /status` (`meta.up`)                                                         | `identifyController` signal `status-meta`  | done — verified: unpoller/unifi `ServerStatus`, Art-of-WiFi/UniFi-API-client `stat_status` (no login on a standalone controller)                                                                                                 |
-| `GET /proxy/network/api`, `GET /proxy/protect/api` (a 404 with `Cannot GET /api`) | `identifyController` signals `proxy-*-api` | done — unverified: only unifi-cli's own detection is a source; reported as `verified: false` and listed in the result's `unverified`. Only the console's own 404 matches: a 200, or a page that only mentions the text, does not |
+| request                                                                                             | lib-unifi export                                            | status                                                                                                                                                                                                                           |
+| --------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /` (200 console, 302 `/manage` standalone)                                                     | `identifyController` signals `root-*`                       | done — verified: Kane610/aiounifi `check_unifi_os` and its `/manage/` base-href marker, unpoller/unifi `checkNewStyleAPI`, Art-of-WiFi/UniFi-API-client `login`                                                                  |
+| `GET /` (the UniFi OS start page) and `GET /api/system` (2xx JSON with a text `hardware.shortname`) | `identifyController` signals `root-unifi-os`, `system-info` | done — verified: the answers seen without a login on a UniFi OS 6.0 console (lib-unifi#59); `/api/system` is asked last, when neither proxy path matched (#61)                                                                   |
+| `GET /status` (`meta.up`)                                                                           | `identifyController` signal `status-meta`                   | done — verified: unpoller/unifi `ServerStatus`, Art-of-WiFi/UniFi-API-client `stat_status` (no login on a standalone controller)                                                                                                 |
+| `GET /proxy/network/api`, `GET /proxy/protect/api` (a 404 with `Cannot GET /api`)                   | `identifyController` signals `proxy-*-api`                  | done — unverified: only unifi-cli's own detection is a source; reported as `verified: false` and listed in the result's `unverified`. Only the console's own 404 matches: a 200, or a page that only mentions the text, does not |
 
 ## Areas with no endpoints on either surface
 
@@ -245,7 +246,7 @@ A leaf does not know which route a controller serves. Every operation has one or
 
 ## Row table
 
-Every route the library can send, one row per operation, lane and route: 143 rows for 101 operations. Within an operation the rows are in walk order, newest first. **Network** is the version range the row is known to serve (`unknown` is reached only by the walk). **Ready** is `no` for a row that is kept for the record and not sent yet, with the issue that makes it ready. **Confidence** is the strongest source for the range: `rec` a recording, `doc` a documented route, `cli` unifi-cli's own check, `guess` unverified. **Verified** means a recording shows the row answering. Paths are relative to the session prefix (legacy) or the site (official), `root` meaning the Integration API root.
+Every route the library can send, one row per operation, lane and route: 145 rows for 103 operations. Within an operation the rows are in walk order, newest first. **Network** is the version range the row is known to serve (`unknown` is reached only by the walk). **Ready** is `no` for a row that is kept for the record and not sent yet, with the issue that makes it ready. **Confidence** is the strongest source for the range: `rec` a recording, `doc` a documented route, `cli` unifi-cli's own check, `guess` unverified. **Verified** means a recording shows the row answering. Paths are relative to the session prefix (legacy) or the site (official), `root` meaning the Integration API root.
 
 ### networks
 
@@ -466,8 +467,10 @@ Every route the library can send, one row per operation, lane and route: 143 row
 | `detect.status` | 2 | `detect.status@legacy:proxy-status` | `GET /proxy/network/status` | legacy | unifi-os | any | yes | doc | no |
 | `detect.sysinfo` | 1 | `detect.sysinfo@legacy:stat-sysinfo` | `GET api/s/{site}/stat/sysinfo` | legacy | any | any | yes | cli | yes |
 | `detect.sites` | 1 | `detect.sites@legacy:stat-sites` | `GET api/stat/sites` | legacy | any | any | yes | cli | yes |
-| `detect.host` | 1 | `detect.host@legacy:proxy-network` | `GET /proxy/network/api` | legacy | unifi-os | any | yes | cli | yes |
-| `detect.host` | 2 | `detect.host@legacy:proxy-protect` | `GET /proxy/protect/api` | legacy | unifi-os | any | yes | cli | no |
+| `detect.host` | 1 | `detect.host@legacy:proxy-network` | `GET /proxy/network/api` | legacy | unifi-os | any | yes | rec | yes |
+| `detect.host` | 2 | `detect.host@legacy:proxy-protect` | `GET /proxy/protect/api` | legacy | unifi-os | any | yes | rec | yes |
+| `detect.system` | 1 | `detect.system@legacy:api-system` | `GET /api/system` | legacy | unifi-os | any | yes | rec | yes |
+| `detect.control` | 1 | `detect.control@legacy:proxy-no-such-app` | `GET /proxy/no-such-app/api` | legacy | unifi-os | any | yes | rec | yes |
 | `detect.info` | 1 | `detect.info@legacy:proxy-api-info` | `GET /proxy/network/api/info` | legacy | unifi-os | unknown | no (needs a standalone capture first) | cli | no |
 | `detect.info` | 2 | `detect.info@legacy:api-info` | `GET /api/info` | legacy | standalone | unknown | no (needs a standalone capture first) | cli | no |
 | `detect.bootstrap` | 1 | `detect.bootstrap@legacy:protect-api-bootstrap` | `GET /proxy/protect/api/bootstrap` | legacy | unifi-os | any | yes | cli | no |

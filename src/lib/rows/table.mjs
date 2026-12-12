@@ -59,9 +59,13 @@
 
 const ANY = { min: null, max: null };
 const REC = "lib-unifi#1 recording";
+/** The console the answers of lib-unifi#59 were seen on: one console and one recorder, both on UniFi OS 6.0, every request without a login. */
+const SEEN = "lib-unifi#59 (a UniFi OS 6.0 console, seen without a login)";
 
 /** A recorded outcome on the #1 console (UniFi OS, Network 10.x). */
 const ev = (outcome, status, role) => ({ outcome, status, surface: "unifi-os", network: "10.x", ...(role ? { role } : {}), ref: REC });
+/** An outcome seen without a login on the UniFi OS 6.0 console of lib-unifi#59; the answers do not show a Network version. */
+const seen = (outcome, status) => ({ outcome, status, surface: "unifi-os", network: "unknown", ref: SEEN });
 const answered = (role) => ev("answered", 200, role);
 const empty = (role) => ev("empty", 200, role);
 const refused = (status, role) => ev("refused", status, role);
@@ -973,6 +977,9 @@ const CLOSURE_ROWS = [
 		verified: true,
 		evidence: [answered()]
 	}),
+	// What these two paths answer without a login (lib-unifi#59): 401 with the JSON error object when the application is installed, the
+	// start page when it is not — the same as a made-up name. The old `Cannot GET /api` 404 unifi-cli's check matches is its own signal,
+	// unchanged.
 	legacy({
 		id: "detect.host@legacy:proxy-network",
 		op: "detect.host",
@@ -981,10 +988,10 @@ const CLOSURE_ROWS = [
 		path: "/proxy/network/api",
 		prefix: "origin-root",
 		surface: "unifi-os",
-		confidence: "cli",
-		sources: ["unifi-cli"],
+		confidence: "rec",
+		sources: ["unifi-cli", SEEN],
 		verified: true,
-		evidence: [answered()]
+		evidence: [seen("refused", 401), seen("answered", 200)]
 	}),
 	legacy({
 		id: "detect.host@legacy:proxy-protect",
@@ -994,9 +1001,38 @@ const CLOSURE_ROWS = [
 		path: "/proxy/protect/api",
 		prefix: "origin-root",
 		surface: "unifi-os",
-		confidence: "cli",
-		sources: ["unifi-cli"],
-		verified: false
+		confidence: "rec",
+		sources: ["unifi-cli", SEEN],
+		verified: true,
+		evidence: [seen("refused", 401), seen("answered", 200)]
+	}),
+	// The console's system-info answer and the control (`identifyController`'s last request and the shared rules' control, lib-unifi#59 and
+	// #61): read with no credential and no session, like `detect.root` above — for the record, nothing walks them.
+	legacy({
+		id: "detect.system@legacy:api-system",
+		op: "detect.system",
+		family: "detect",
+		method: "GET",
+		path: "/api/system",
+		prefix: "origin-root",
+		surface: "unifi-os",
+		confidence: "rec",
+		sources: [SEEN],
+		verified: true,
+		evidence: [seen("answered", 200)]
+	}),
+	legacy({
+		id: "detect.control@legacy:proxy-no-such-app",
+		op: "detect.control",
+		family: "detect",
+		method: "GET",
+		path: "/proxy/no-such-app/api",
+		prefix: "origin-root",
+		surface: "unifi-os",
+		confidence: "rec",
+		sources: [SEEN],
+		verified: true,
+		evidence: [seen("answered", 200)]
 	}),
 	legacy({
 		id: "detect.info@legacy:proxy-api-info",
