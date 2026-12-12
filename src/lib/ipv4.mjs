@@ -14,9 +14,9 @@
  */
 
 /**
- * @fileoverview The one IPv4 reader. Every address in the library is repaired, then validated, by `parseIpv4`: the value is trimmed,
- * must have exactly four parts of one to three decimal digits each, and every part is 0-255. A leading zero never makes an octet octal
- * (`010` is 10). Everything else here is built on it, so no site carries its own pattern.
+ * @fileoverview The one IPv4 reader. Every address in the library is repaired, then validated, by `parseIpv4`: the value is trimmed
+ * (`String.prototype.trim`: any whitespace or line terminator at either end goes), must have exactly four parts of one to three decimal
+ * digits each, and every part is 0-255. A leading zero never makes an octet octal (`010` is 10). Everything else here is built on it, so no site carries its own pattern.
  */
 
 /**

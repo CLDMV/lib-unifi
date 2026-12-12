@@ -178,7 +178,7 @@ export function isIpLiteral(target) {
 
 /**
  * Repairs the IPv4 fields of a DNS record request body and refuses a value that is not an IPv4 address. `ipv4Address` is read whenever
- * the body has it; the legacy A-record `value` is read when the body's `record_type` (or `type`) is `A`. Everything else in the body
+ * the body has it with a value (an undefined field is left alone); the legacy A-record `value` is read when the body's `record_type` (or `type`) is `A`. Everything else in the body
  * is left as it came.
  * @param {string} leaf the calling leaf, for the message
  * @param {object} body the request body
@@ -186,15 +186,18 @@ export function isIpLiteral(target) {
  * @throws {ValidationError} VALIDATION_IP
  */
 export function repairedRecordBody(leaf, body) {
+	// One read of every field (a getter runs once): what is checked is what is sent.
 	const repaired = { ...body };
 	const fields = ["ipv4Address"];
-	if ((body.record_type ?? body.type) === "A") fields.push("value");
+	if ((repaired.record_type ?? repaired.type) === "A") fields.push("value");
 	for (const field of fields) {
-		if (!(field in body)) continue;
-		if (!isIpv4(body[field])) {
-			throw new ValidationError("VALIDATION_IP", `${leaf} needs ${field} as an IPv4 address, got ${JSON.stringify(body[field])}`);
+		const value = repaired[field];
+		// An undefined field is dropped by JSON, so it is not an address to refuse.
+		if (value === undefined) continue;
+		if (!isIpv4(value)) {
+			throw new ValidationError("VALIDATION_IP", `${leaf} needs ${field} as an IPv4 address, got ${JSON.stringify(value)}`);
 		}
-		repaired[field] = repairedIpv4(body[field]);
+		repaired[field] = repairedIpv4(value);
 	}
 	return repaired;
 }

@@ -15,6 +15,7 @@
 
 import { self } from "@cldmv/slothlet/runtime";
 import { CapabilityError } from "../../lib/errors.mjs";
+import { repairedIpv4 } from "../../lib/ipv4.mjs";
 import { noSurface, walkRead } from "../../lib/crud.mjs";
 import { legacyClientRecordFromUserRow, normalizeMac } from "../../lib/normalize/client.mjs";
 import { enrichClients, enrichEnabled } from "../../lib/enrich/index.mjs";
@@ -98,7 +99,7 @@ export default async function list(options = {}) {
 			for (const client of clients) {
 				const record = client.mac ? byMac.get(client.mac) : null;
 				if (!record) continue;
-				if (record.use_fixedip === true && record.fixed_ip) client.fixed = record.fixed_ip;
+				if (record.use_fixedip === true && record.fixed_ip) client.fixed = repairedIpv4(record.fixed_ip);
 				// The record's own network name wins over the one enrichment placed from the address.
 				client.network = record.last_connection_network_name ?? client.network;
 			}

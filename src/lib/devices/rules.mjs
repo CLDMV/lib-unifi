@@ -404,7 +404,7 @@ function capture(found, ref) {
 /** Reads one capture as a number: a decimal 0-255 or an alias; null when it is neither. */
 function readNumber(raw, aliases) {
 	if (typeof raw !== "string") return null;
-	const alias = aliases.get(raw.toUpperCase());
+	const alias = aliases.get(raw.trim().toUpperCase());
 	if (alias !== undefined) return alias;
 	return prefixOctets(raw, 1)?.[0] ?? null;
 }

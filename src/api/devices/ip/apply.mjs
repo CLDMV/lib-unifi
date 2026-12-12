@@ -17,7 +17,7 @@ import { self } from "@cldmv/slothlet/runtime";
 import { CapabilityError, TransportError, ValidationError, findTlsPinError } from "../../../lib/errors.mjs";
 import { resolveWritableLane } from "../../../lib/ip-lane.mjs";
 import { writeDeviceConfig } from "../../../lib/device-config.mjs";
-import { canonicalIpv4 } from "../../../lib/ipv4.mjs";
+import { canonicalIpv4, repairedIpv4 } from "../../../lib/ipv4.mjs";
 import { normalizeMac } from "../../../lib/normalize/client.mjs";
 import { walkLegacyRows } from "../../../lib/crud.mjs";
 import { fixedIpUnavailable, resolveWriteTarget, writeFixedIp } from "../../../lib/fixed-ip.mjs";
@@ -114,9 +114,15 @@ export default async function apply(plan, options = {}) {
 			? new Map((await walkLegacyRows("devices.list")).data.map((row) => [normalizeMac(row?.mac ?? ""), row]).filter(([mac]) => mac))
 			: null;
 	// Live and configured addresses, read once: who holds what on the controller right now (device-config staleness checks).
+	// An address the plan can hold is trimmed text, canonical when it is IPv4 and as sent when it is not (a device on a non-IPv4 address
+	// is planned and applied like any other), so the comparison is canonical against canonical for both.
+	const ownAddress = (value) => {
+		const text = typeof value === "string" ? value.trim() : "";
+		return text === "" ? null : repairedIpv4(text);
+	};
 	const addressesOf = (row) => ({
-		live: canonicalIpv4(row?.ip),
-		configured: row?.config_network?.type === "static" ? canonicalIpv4(row.config_network.ip) : null
+		live: ownAddress(row?.ip),
+		configured: row?.config_network?.type === "static" ? ownAddress(row.config_network.ip) : null
 	});
 	const holders =
 		writeKind === "device-config"
