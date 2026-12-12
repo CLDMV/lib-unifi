@@ -606,7 +606,7 @@ export async function walkClientRowsForWrite() {
 	} catch (error) {
 		const refused = Array.isArray(error?.attempts) && error.attempts.length > 0 && error.attempts.every((a) => a.outcome === "refused");
 		if (!refused || error?.code === "CAPABILITY_UNAVAILABLE") throw error;
-		throw new CapabilityError(
+		const unavailable = new CapabilityError(
 			"CAPABILITY_UNAVAILABLE",
 			"this write needs the full client list (stat/sta) to find the client, and the controller refused that read",
 			{
@@ -615,6 +615,8 @@ export async function walkClientRowsForWrite() {
 				cause: error
 			}
 		);
+		unavailable.attempts = error.attempts;
+		throw unavailable;
 	}
 }
 

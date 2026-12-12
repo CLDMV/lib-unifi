@@ -299,27 +299,28 @@ describe("the readers that decide about writes never use a v2 row", () => {
 	const v2Reads = (fetch, mark) => reads(fetch, mark).filter((line) => line === V2_READ);
 	const wrote = (fetch, mark) => wire(fetch, mark).some((line) => line.startsWith("PUT "));
 
-	/** The fallback answered once for an unconfined read, so it is the cached row; stat/sta stays refused. */
-	const cached = async (parts) => {
+	/** The fallback answered once for an unconfined read, and stat/sta stays refused. */
+	const afterFallback = async (parts) => {
 		const opened = await open(parts);
 		opened.state.sta = gone;
 		await opened.unifi.clients.list({ enrich: false });
 		return { ...opened, mark: opened.fetch.calls.length };
 	};
 
-	test("clients.fixed.ip.set refuses with the 404 of stat/sta, also after the fallback was cached", async () => {
-		const { unifi, fetch, mark } = await cached();
+	test("clients.fixed.ip.set refuses, with the 404 of stat/sta as the cause, also after the fallback answered a list", async () => {
+		const { unifi, fetch, mark } = await afterFallback();
 		await expect(unifi.clients.fixed.ip.set(mac(0x41), "192.0.2.77")).rejects.toMatchObject({
 			code: "CAPABILITY_UNAVAILABLE",
 			capability: "clients",
-			cause: { status: 404 }
+			cause: { status: 404 },
+			attempts: [{ outcome: "refused", status: 404 }]
 		});
 		expect(v2Reads(fetch, mark)).toEqual([]);
 		expect(wrote(fetch, mark)).toBe(false);
 		await unifi.slothlet.shutdown();
 	});
 
-	test("devices.ip.apply (the reservation write) refuses, also after the fallback was cached", async () => {
+	test("devices.ip.apply (the reservation write) refuses, also after the fallback answered a list", async () => {
 		const { unifi, fetch, state } = await open({ devices: [deviceRow(1, "R01 switch")] });
 		const plan = await unifi.devices.ip.plan(RULES);
 		expect(plan.summary.set).toBeGreaterThan(0);
@@ -329,7 +330,8 @@ describe("the readers that decide about writes never use a v2 row", () => {
 		await expect(unifi.devices.ip.apply(plan)).rejects.toMatchObject({
 			code: "CAPABILITY_UNAVAILABLE",
 			capability: "clients",
-			cause: { status: 404 }
+			cause: { status: 404 },
+			attempts: [{ outcome: "refused", status: 404 }]
 		});
 		expect(v2Reads(fetch, mark)).toEqual([]);
 		expect(wrote(fetch, mark)).toBe(false);
@@ -337,7 +339,7 @@ describe("the readers that decide about writes never use a v2 row", () => {
 	});
 
 	test("devices.ip.plan plans from the devices alone and says the clients are unknown, sending no v2 read", async () => {
-		const { unifi, fetch, mark } = await cached({ devices: [deviceRow(1, "R01 switch")] });
+		const { unifi, fetch, mark } = await afterFallback({ devices: [deviceRow(1, "R01 switch")] });
 		const plan = await unifi.devices.ip.plan(RULES);
 		expect(plan.clientsKnown).toBe(false);
 		expect(plan.entries).toHaveLength(1);
@@ -346,7 +348,7 @@ describe("the readers that decide about writes never use a v2 row", () => {
 	});
 
 	test("topology.build stays on stat/sta: its clients read is refused, the build goes on without clients, and no v2 read is sent", async () => {
-		const { unifi, fetch, mark } = await cached({ devices: [deviceRow(1, "R01 switch")] });
+		const { unifi, fetch, mark } = await afterFallback({ devices: [deviceRow(1, "R01 switch")] });
 		const tree = await unifi.topology.build({ lane: "legacy" });
 		expect(tree.sources.clients).toBe("unavailable");
 		expect(v2Reads(fetch, mark)).toEqual([]);

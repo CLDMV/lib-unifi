@@ -47,6 +47,11 @@ import { enrichDevices, enrichEnabled } from "../../lib/enrich/index.mjs";
  * `port_table`, no `config_network`), so `stat/device` is always asked first (the fallback is never remembered as the place to start), and
  * `devices.ip.*` and `topology.build` never read the fallback. An empty `network_devices` array is an empty list; a body with no such array is
  * not a list, and the call is `CAPABILITY_UNAVAILABLE`.
+ *
+ * @param {{ enrich?: boolean }} [options]
+ * @returns {Promise<object[]>}
+ * @throws {ValidationError} VALIDATION_ENRICH_INVALID when `enrich` is not a boolean
+ * @throws {CapabilityError} when neither path can serve the read
  */
 export default async function list(options = {}) {
 	const enrich = enrichEnabled(options);

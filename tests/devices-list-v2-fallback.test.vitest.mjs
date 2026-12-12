@@ -282,7 +282,7 @@ describe("the readers that plan writes never use a v2 row", () => {
 		await unifi.slothlet.shutdown();
 	});
 
-	test("devices.ip.set refuses after the fallback was cached, and works again when stat/device answers", async () => {
+	test("devices.ip.set refuses after the fallback answered a list, and works again when stat/device answers", async () => {
 		const { unifi, fetch, state } = await open({ stat: gone });
 		await unifi.devices.list({ enrich: false });
 		const mark = fetch.calls.length;
@@ -294,7 +294,7 @@ describe("the readers that plan writes never use a v2 row", () => {
 		await unifi.slothlet.shutdown();
 	});
 
-	test("devices.ip.plan refuses when only the v2 row could answer, also after the fallback was cached", async () => {
+	test("devices.ip.plan refuses when only the v2 row could answer, also after the fallback answered a list", async () => {
 		const { unifi, fetch } = await open({ stat: gone });
 		await unifi.devices.list({ enrich: false });
 		const mark = fetch.calls.length;
@@ -311,7 +311,7 @@ describe("the readers that plan writes never use a v2 row", () => {
 		await unifi.slothlet.shutdown();
 	});
 
-	test("devices.ip.apply with the device-config write refuses, also after the fallback was cached", async () => {
+	test("devices.ip.apply with the device-config write refuses, also after the fallback answered a list", async () => {
 		const { unifi, fetch, state } = await open();
 		const plan = await unifi.devices.ip.plan(RULES);
 		expect(plan.summary.set).toBeGreaterThan(0);
