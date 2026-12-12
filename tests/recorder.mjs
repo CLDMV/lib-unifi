@@ -107,11 +107,12 @@ function rowsOf(raw) {
  * @param {string} [options.site] the legacy site name (default `default`)
  * @param {{ username: string, password: string, apiKey?: string|null }} options.credentials
  * @param {string} options.outDir where the scrubbed answers are written
+ * @param {number} [options.timeoutMs] how long one request (the login and every read) may take before it is given up on (default 30000)
  * @param {(line: string) => void} [options.log] progress lines (never carry a URL, an id or an answer)
  * @returns {Promise<{ method: string, lane: "login"|"legacy"|"official", pattern: string, url: string }[]>} every request sent, in order
  * @throws {Error} on bad arguments or a failed login (before any read)
  */
-export async function record({ fetch: send, baseUrl, site = "default", credentials, outDir, log = console.log }) {
+export async function record({ fetch: send, baseUrl, site = "default", credentials, outDir, timeoutMs = 30000, log = console.log }) {
 	if (typeof send !== "function") throw new Error("record() needs a fetch");
 	if (!baseUrl || !credentials?.username || !credentials?.password)
 		throw new Error("record() needs baseUrl and credentials.username/password");
@@ -128,6 +129,27 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 	const siteSegment = segment(site);
 	if (!siteSegment) throw new Error("record() needs a site that is a plain name");
 	const base = String(baseUrl).replace(/\/+$/, "");
+	/**
+	 * One request with a time limit: aborts the fetch and rejects with a TimeoutError (a fixed message, never the URL) when it takes too
+	 * long, so one read that never answers cannot stop the run. The body read shares the limit.
+	 */
+	const limited = async (url, init, work) => {
+		const controller = new AbortController();
+		let timer;
+		const timeout = new Promise((_resolve, reject) => {
+			timer = setTimeout(() => {
+				const err = new Error("request timed out");
+				err.name = "TimeoutError";
+				controller.abort();
+				reject(err);
+			}, timeoutMs);
+		});
+		try {
+			return await Promise.race([(async () => work(await send(url, { ...init, signal: controller.signal })))(), timeout]);
+		} finally {
+			clearTimeout(timer);
+		}
+	};
 	const scrubber = createScrubber();
 	const requests = [];
 	const index = [];
@@ -135,12 +157,16 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 	// --- UniFi OS login (the recorder's only non-read) ---
 	const loginUrl = `${base}/api/auth/login`;
 	requests.push({ method: "POST", lane: "login", pattern: "api/auth/login", url: loginUrl });
-	const loginRes = await send(loginUrl, {
-		method: "POST",
-		headers: { "Content-Type": "application/json", "Accept": "application/json" },
-		body: JSON.stringify({ username: credentials.username, password: credentials.password }),
-		redirect: "manual"
-	});
+	const loginRes = await limited(
+		loginUrl,
+		{
+			method: "POST",
+			headers: { "Content-Type": "application/json", "Accept": "application/json" },
+			body: JSON.stringify({ username: credentials.username, password: credentials.password }),
+			redirect: "manual"
+		},
+		(res) => res
+	);
 	if (!loginRes.ok) throw new Error(`login failed: ${loginRes.status}`);
 	const cookies = (
 		typeof loginRes.headers.getSetCookie === "function"
@@ -174,14 +200,13 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 		index.push(entry);
 		let raw = null;
 		try {
-			const res = await send(url, { method: "GET", headers: headersByLane[lane], redirect: "manual" });
-			if (!res.ok) {
-				entry.reason = `http ${res.status}`;
-			} else {
+			const outcome = await limited(url, { method: "GET", headers: headersByLane[lane], redirect: "manual" }, async (res) => {
+				if (!res.ok) return { reason: `http ${res.status}` };
 				const text = await res.text();
-				if (text.trim() === "") entry.reason = "empty body";
-				else raw = JSON.parse(text);
-			}
+				return text.trim() === "" ? { reason: "empty body" } : { raw: JSON.parse(text) };
+			});
+			if (outcome.reason) entry.reason = outcome.reason;
+			else raw = outcome.raw;
 		} catch (err) {
 			// A key that does not match the pin ends the run: it is not one more failed read.
 			if (findTlsPinError(err)) {

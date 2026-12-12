@@ -653,6 +653,73 @@ ALLOWED_KEYS["legacy-v2-devices"] = [
 ALLOWED_KEYS["legacy-status"] = ["anonymous_id", "hostname", "name", "server_version", "up", "uuid", "version"];
 ALLOWED_KEYS["legacy-sites"] = [...ALLOWED_KEYS["legacy-sites"], "anonymous_id", "hostname", "server_version", "uuid", "version"];
 
+/**
+ * Endpoints whose kept keys are also checked for the SHAPE their value should have (lib-unifi#49): a value that is not of that shape
+ * is replaced by a stand-in instead of passing through, so a free-form string under an enum, flag, number, id or address key cannot
+ * carry an identifier out.
+ */
+const SHAPE_CHECKED = new Set([
+	"legacy-v2-devices",
+	"legacy-v2-clients-active",
+	"legacy-v2-clients-history",
+	"legacy-clients-alluser",
+	"legacy-status",
+	"legacy-sites"
+]);
+/** Keys whose value is one catalogue or enum word (WIRED, ONLINE): one token, no spaces. */
+const ENUM_KEYS = new Set(["type", "status", "state"]);
+/** Keys whose value is a version: digits first, then dots and version characters. */
+const VERSION_KEYS = new Set(["version", "displayable_version", "server_version"]);
+/** Keys whose value is a number (or a string of digits). */
+const COUNT_KEYS = new Set(["channel", "sw_port", "uptime", "first_seen"]);
+/** Keys whose value is a flag. */
+const FLAG_KEYS = new Set(["blocked", "is_guest", "is_wired", "noted", "use_fixedip", "local_dns_record_enabled", "unifi_device", "up"]);
+/** Keys whose value is an id: a uuid or a 24-hex id (the pattern pass swaps those), anything else is replaced. */
+const ID_KEYS = new Set([
+	"_id",
+	"id",
+	"site_id",
+	"network_id",
+	"user_id",
+	"usergroup_id",
+	"last_connection_network_id",
+	"connection_network_id"
+]);
+/** Keys whose value is an IP address. */
+const IP_KEYS = new Set(["ip", "last_ip", "fixed_ip"]);
+/** Keys whose value is a MAC address. */
+const MAC_KEYS = new Set(["mac", "ap_mac", "sw_mac", "last_uplink_mac", "bssid"]);
+/** The fingerprint object's own keys: a string under any of them is a name; the numbers are catalogue ids. */
+const FINGERPRINT_KEYS = /^(?:fingerprint|dev_[a-z_]+|computed_[a-z_]+|os_[a-z_]+)$/;
+/** Keys whose value, of any type, is an identifier of the console or the install and is always replaced. */
+const INSTALL_ID_KEYS = new Set(["uuid", "anonymous_id"]);
+
+/**
+ * The replacement for a string whose shape does not fit its key, or undefined when it fits (or the key has no shape).
+ * @param {string} key
+ * @param {string} value
+ * @param {ReturnType<typeof createScrubber>} scrubber
+ * @returns {string|undefined}
+ */
+function shapeReplacement(key, value, scrubber) {
+	const bad = () => scrubber.name(key, value);
+	if (value.trim() === "") return undefined;
+	if (ENUM_KEYS.has(key)) return /^[A-Za-z][A-Za-z0-9_-]{0,23}$/.test(value) ? undefined : bad();
+	if (VERSION_KEYS.has(key)) return /^\d[0-9A-Za-z.+_-]{0,40}$/.test(value) ? undefined : bad();
+	if (COUNT_KEYS.has(key)) return /^\d{1,15}$/.test(value) ? undefined : bad();
+	if (key === "last_seen")
+		return /^\d{1,15}$/.test(value) || toUtcIso(value) || /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(value) ? undefined : bad();
+	if (FLAG_KEYS.has(key)) return /^(?:true|false)$/i.test(value) ? undefined : bad();
+	if (ID_KEYS.has(key)) {
+		const plain = /^[0-9a-f]{24}$/i.test(value) || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+		return plain ? undefined : bad();
+	}
+	if (IP_KEYS.has(key)) return isBareIp(value) ? undefined : bad();
+	if (MAC_KEYS.has(key)) return /^(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i.test(value) || /^[0-9a-f]{12}$/i.test(value) ? undefined : bad();
+	if (FINGERPRINT_KEYS.test(key)) return bad();
+	return undefined;
+}
+
 /** The allow-list per endpoint, with the envelope keys merged in, as Sets. */
 const ALLOWED = new Map(Object.entries(ALLOWED_KEYS).map(([endpoint, keys]) => [endpoint, new Set([...BASE_KEYS, ...keys])]));
 
@@ -915,7 +982,18 @@ export function scrub(value, scrubber = createScrubber(), endpoint = "") {
 	if (!allowed) {
 		throw new Error(`scrub() needs a recorder endpoint the allow-list knows, got ${JSON.stringify(endpoint)}`);
 	}
+	const shaped = SHAPE_CHECKED.has(endpoint);
 	const walk = (node, key) => {
+		// The console's and the install's own ids, whatever their shape or type (a 32-hex value, free text, a number).
+		if (INSTALL_ID_KEYS.has(key) && (typeof node === "string" || typeof node === "number") && String(node).trim() !== "") {
+			return scrubber.name(key, String(node));
+		}
+		// A vendor (oui) string or number identifies the device's make: replaced in any type, the key stays.
+		if (shaped && key === "oui" && typeof node === "number") return scrubber.name(key, String(node));
+		if (shaped && typeof node === "string") {
+			const replaced = shapeReplacement(key, node, scrubber);
+			if (replaced !== undefined) return replaced;
+		}
 		if (typeof node === "string") {
 			let out = node;
 			if (isSecretKey(key)) return scrubber.number(out);
