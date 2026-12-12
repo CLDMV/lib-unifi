@@ -14,8 +14,6 @@
  */
 
 /**
-
-/**
  * @fileoverview The lane and route selection that still read the deprecated `endpointVersion` now read `legacyLogin` (lib-unifi#51). Every
  * answer is the one the library always gave: a report carrying `legacyLogin` is answered from it alone (its `endpointVersion` is missing,
  * as after a future major), and a hand-built or older report without `legacyLogin` still falls back to `endpointVersion`. Hand-written

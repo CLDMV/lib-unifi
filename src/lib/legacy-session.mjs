@@ -1,7 +1,7 @@
 /**
  *
  *	@Project: @cldmv/lib-unifi
- *	@Filename: tests/topology-default-lane.test.vitest.mjs
+ *	@Filename: src/lib/legacy-session.mjs
  *	@Date: 2026-12-10T00:00:00-08:00 (1796889600)
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
@@ -12,8 +12,6 @@
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
-
-/**
 
 /**
  * @fileoverview Whether the probe found a legacy login: the one question the lane and route selection ask of a capability report.
