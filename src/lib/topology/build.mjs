@@ -38,7 +38,8 @@
  * ports = [{ idx, name, up, isUplink, devices: [mac], clients: [mac] }]
  * ```
  * `uplink.port` is the port on the PARENT; `localPort` is the device's own. `source` names the field the parent came
- * from, so a weaker field is never mistaken for a documented one.
+ * from, so a weaker field is never mistaken for a documented one. A device no uplink field places is looked up in the switches' port
+ * tables (`source: "port_table.last_connection"`, UNVERIFIED: unifi-cli read it, no recording has shown it).
  */
 
 import { ValidationError } from "../errors.mjs";
@@ -183,6 +184,49 @@ function clientAttachment(row) {
 		return { ref: { mac: swMac }, type, port: type === "wired" && isPort(row.sw_port) ? row.sw_port : null, ssid, source: "sw_mac" };
 	if (used === "wireless") return { ref: { mac: apMac }, type, port: null, ssid, source: "ap_mac" };
 	return { ref: deviceId ? { id: deviceId } : null, type, port: null, ssid, source: "uplinkDeviceId" };
+}
+
+/**
+ * Every switch port that reports a device's MAC as its last connection: `port_table[].last_connection.mac` of each switch row.
+ * UNVERIFIED (unifi-cli read it; no recording has shown `last_connection` on a current controller): it is read only for a device no
+ * uplink field placed. A value that is not a MAC is skipped.
+ * - A trusted switch (its own uplink port is known, and nothing hangs from it on a port nobody reported; see the caller) gives `options`,
+ *   except for its trunk ports: the switch's own uplink port (`is_uplink`, or the port its own uplink names) and any port a placed device hangs
+ *   from. A trunk port's last connection is whatever crossed it last, not the device that sits there.
+ * - Any other switch cannot say which of its ports are trunks, so a MAC it lists on a port not known to be its uplink is `conflicts`:
+ *   evidence that cannot be trusted but cannot be ignored either, so the device is not placed from anyone else's table.
+ * @param {object[]} switches the switch nodes
+ * @param {Map<object, object>} sourceRows node -> row
+ * @param {Map<object, Set<number>>} trunks node -> the ports of it that are trunks
+ * @param {(node: object) => boolean} trusted whether a switch's table can be read
+ * @returns {{ options: Map<string, { node: object, port: number, up: boolean }[]>, conflicts: Set<string> }}
+ */
+function readPortSightings(switches, sourceRows, trunks, trusted) {
+	const options = new Map();
+	const conflicts = new Set();
+	for (const node of switches) {
+		const table = sourceRows.get(node)?.port_table;
+		if (!Array.isArray(table)) continue;
+		const readable = trusted(node);
+		for (const entry of table) {
+			if (!entry || typeof entry !== "object" || !isPort(entry.port_idx)) continue;
+			const seen = normalizeMac(typeof entry.last_connection?.mac === "string" ? entry.last_connection.mac : "");
+			if (!seen) continue;
+			if (readable) {
+				if (entry.is_uplink === true || trunks.get(node)?.has(entry.port_idx)) continue;
+				if (!options.has(seen)) options.set(seen, []);
+				options.get(seen).push({ node, port: entry.port_idx, up: entry.up === true });
+			} else if (entry.is_uplink !== true && node.uplink?.localPort !== entry.port_idx) conflicts.add(seen);
+		}
+	}
+	return { options, conflicts };
+}
+
+/** True when the row says it is not on a cable: `is_wired` / `isWired` false, or an uplink whose `type` is wireless. */
+function declaresWireless(row) {
+	if (row.is_wired === false || row.isWired === false) return true;
+	const uplink = row.uplink && typeof row.uplink === "object" ? row.uplink : {};
+	return linkType(uplink.type) === "wireless";
 }
 
 /** The ports a device row lists: legacy `port_table`, official `interfaces.ports`. */
@@ -350,6 +394,7 @@ export function buildTopology({ devices: deviceInput, clients: clientInput, netw
 	// Parents. A gateway is a root whatever its uplink says (its uplink is the WAN side).
 	const deviceRows = new Set(devices);
 	let detailMarked = 0;
+	const unplaced = [];
 	for (const node of [...nodes].sort(compareNodes)) {
 		const row = sourceRows.get(node);
 		if (node.id !== null && failed.has(node.id)) {
@@ -370,7 +415,8 @@ export function buildTopology({ devices: deviceInput, clients: clientInput, netw
 				: null;
 		} else found = deviceParent(row);
 		if (!found) {
-			node.orphan = "no-uplink";
+			// No uplink field placed it: the switches' port tables get a say below, once every field-placed parent is set.
+			unplaced.push(node);
 			continue;
 		}
 		const target = found.ref.mac ? byMac.get(found.ref.mac) : byId.get(found.ref.id);
@@ -387,6 +433,101 @@ export function buildTopology({ devices: deviceInput, clients: clientInput, netw
 			continue;
 		}
 		node.parent = target;
+	}
+
+	// A device no uplink field placed: the switch whose port table lists its MAC (UNVERIFIED, see readPortSightings). This runs after every
+	// field-placed parent is set, so it only ever fills a gap: a node that has a parent (or an uplink of its own) is never moved. A row that
+	// says it is wireless is not looked up (a stale cable record says nothing about it). Each device's choice is made on its own: the one
+	// candidate switch port, else the one candidate that is up; two or more candidates with no single one up are not told apart (never by name
+	// or order), and the device stays an orphan; a MAC an untrusted switch also lists leaves it an orphan too. The choices are applied
+	// together, and a device whose choice would close a loop (with another choice or with a field-placed parent) is left an orphan along with
+	// the rest of that loop, so the result never depends on row order.
+	// Two passes. The switches go first, so that the port each placed switch hangs from becomes a trunk port for the second pass, which
+	// places everything else. If a switch is still unplaced after the first pass (other than the one root of a site with no gateway), a trunk
+	// somewhere in the tree is unknown, so nothing is placed from the tables: the first pass's placements are undone too.
+	if (unplaced.length > 0) {
+		const trunks = new Map();
+		const trunk = (node, port) => {
+			if (!trunks.has(node)) trunks.set(node, new Set());
+			trunks.get(node).add(port);
+		};
+		// Every port a placed device hangs from is a trunk (an AP's port lists its wireless clients), and so is a switch's own uplink port.
+		const markTrunks = () => {
+			for (const node of nodes) {
+				if (!node.parent || !node.uplink) continue;
+				if (isPort(node.uplink.port)) trunk(node.parent, node.uplink.port);
+				if (node.kind === "switch" && isPort(node.uplink.localPort)) trunk(node, node.uplink.localPort);
+			}
+		};
+		// A switch's port table is read only when its trunks can be told from its access ports: the switch's own uplink port is known (a port
+		// flagged `is_uplink`, or the `port_idx` of its own uplink), and nothing hangs from it on a port nobody reported.
+		const knowsUplinkPort = (node) =>
+			isPort(node.uplink?.localPort) ||
+			(Array.isArray(sourceRows.get(node)?.port_table) &&
+				sourceRows.get(node).port_table.some((entry) => entry?.is_uplink === true && isPort(entry.port_idx)));
+		const switches = nodes.filter((node) => node.kind === "switch");
+		const place = (targets) => {
+			const hungOnUnknownPort = new Set(
+				nodes.filter((node) => node.parent && node.uplink && !isPort(node.uplink.port)).map((node) => node.parent)
+			);
+			const sightings = readPortSightings(switches, sourceRows, trunks, (node) => knowsUplinkPort(node) && !hungOnUnknownPort.has(node));
+			const chosen = new Map();
+			for (const node of targets) {
+				if (!node.mac || declaresWireless(sourceRows.get(node)) || sightings.conflicts.has(node.mac)) continue;
+				const options = (sightings.options.get(node.mac) ?? []).filter((option) => option.node !== node);
+				const pick =
+					options.length === 1
+						? options[0]
+						: options.filter((option) => option.up).length === 1
+							? options.find((option) => option.up)
+							: null;
+				if (pick) chosen.set(node, pick);
+			}
+			const parentOf = (node) => (chosen.has(node) ? chosen.get(node).node : node.parent);
+			const looped = new Set();
+			for (const node of chosen.keys()) {
+				const seen = new Set();
+				for (let above = parentOf(node); above && !seen.has(above); above = parentOf(above)) {
+					if (above === node) {
+						looped.add(node);
+						break;
+					}
+					seen.add(above);
+				}
+			}
+			for (const node of targets) {
+				const pick = chosen.get(node);
+				if (!pick || looped.has(node)) {
+					node.orphan = "no-uplink";
+					continue;
+				}
+				node.uplink = {
+					id: pick.node.id,
+					mac: pick.node.mac,
+					port: pick.port,
+					localPort: null,
+					type: "wired",
+					source: "port_table.last_connection"
+				};
+				node.parent = pick.node;
+			}
+		};
+		markTrunks();
+		place(unplaced.filter((node) => node.kind === "switch"));
+		const loose = switches.filter((node) => !node.parent);
+		const rootOnly = loose.length === 1 && !nodes.some((node) => node.kind === "gateway");
+		const others = unplaced.filter((node) => node.kind !== "switch");
+		if (loose.length > 0 && !rootOnly) {
+			// A trunk somewhere is unknown, so what the first pass placed rests on it too: undo it, and leave every node as it was before the pass.
+			for (const node of unplaced) {
+				node.orphan = "no-uplink";
+				node.uplink = null;
+				node.parent = null;
+			}
+		} else {
+			markTrunks();
+			place(others);
+		}
 	}
 
 	// Loops: follow each parent chain; a chain that meets itself is a cycle. Cut every member so the result is a tree.
