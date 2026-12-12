@@ -28,7 +28,7 @@ import { endpoints } from "../src/lib/endpoints.mjs";
 import { FROZEN_LEGACY_PLANS, FROZEN_OFFICIAL_PLANS } from "./helpers/frozen-plans.mjs";
 import { officialRoutes, mockFetch, CONTROLLER, OFFICIAL_ROOT, SITE_ID } from "./helpers/routes.mjs";
 
-const SLOTS = { id: "slot-id-1", portIdx: "7" };
+const SLOTS = { id: "slot-id-1", portIdx: "7", sourceFirewallZoneId: "slot-zone-1", destinationFirewallZoneId: "slot-zone-2" };
 
 function officialClosure() {
 	const fetch = mockFetch(officialRoutes());
@@ -61,7 +61,12 @@ function legacyClosure() {
 /** What the frozen official plan says the request is. */
 function expectedOfficial(plan) {
 	const relative = plan.relative.replace("{id}", SLOTS.id).replace("{portIdx}", SLOTS.portIdx);
-	return { method: plan.method, url: `${CONTROLLER}${OFFICIAL_ROOT}${plan.topLevel ? "/" : `/sites/${SITE_ID}/`}${relative}` };
+	// The policy ordering is the one route that requires query parameters: the zone pair.
+	const query =
+		plan.relative === "firewall/policies/ordering"
+			? `?sourceFirewallZoneId=${SLOTS.sourceFirewallZoneId}&destinationFirewallZoneId=${SLOTS.destinationFirewallZoneId}`
+			: "";
+	return { method: plan.method, url: `${CONTROLLER}${OFFICIAL_ROOT}${plan.topLevel ? "/" : `/sites/${SITE_ID}/`}${relative}${query}` };
 }
 
 describe("the official closure reaches the frozen route of every operation", () => {

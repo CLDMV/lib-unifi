@@ -48,10 +48,14 @@ const SITE = `${OFFICIAL_ROOT}/sites/${SITE_ID}`;
 const ID = "11111111-2222-4333-8444-555555555555";
 const PROBLEM = { statusCode: 404, statusName: "NOT_FOUND", code: "api.not-found", message: "gone" };
 const BODY = { name: "Example", enabled: true };
+/** The policy ordering requires a zone pair as query parameters (lib-unifi#56). */
+const ZONES = { sourceFirewallZoneId: ZONE_ID, destinationFirewallZoneId: ZONE_ID };
+const ZONE_QUERY = `?sourceFirewallZoneId=${ZONE_ID}&destinationFirewallZoneId=${ZONE_ID}`;
 
 /**
  * One row of the table: the operation, the request it sends (`path` is the pathname under the controller), the body a write carries and how
- * to call the leaf. `run(api, options)` takes the leaf's own options argument (`{ dryRun: true }`), which a read ignores.
+ * to call the leaf. `run(api, options)` takes the leaf's own options argument (`{ dryRun: true }`), which a read ignores. An optional sixth
+ * member is the query string the request carries (`?name=value`), which a dry run's `request.url` shows.
  */
 export const CASES = [
 	["networks.create", "POST", `${SITE}/networks`, BODY, (a, o) => a.networks.create(BODY, o)],
@@ -120,13 +124,21 @@ export const CASES = [
 		null,
 		(a, o) => a.firewall.policies.delete(POLICY_ID, o)
 	],
-	["firewall.policies.ordering.get", "GET", `${SITE}/firewall/policies/ordering`, null, (a) => a.firewall.policies.ordering.get()],
+	[
+		"firewall.policies.ordering.get",
+		"GET",
+		`${SITE}/firewall/policies/ordering`,
+		null,
+		(a) => a.firewall.policies.ordering.get(ZONES),
+		ZONE_QUERY
+	],
 	[
 		"firewall.policies.ordering.set",
 		"PUT",
 		`${SITE}/firewall/policies/ordering`,
 		BODY,
-		(a, o) => a.firewall.policies.ordering.set(BODY, o)
+		(a, o) => a.firewall.policies.ordering.set(BODY, { ...ZONES, ...o }),
+		ZONE_QUERY
 	],
 	["firewall.zones.list", "GET", `${SITE}/firewall/zones`, null, (a) => a.firewall.zones.list()],
 	["firewall.zones.create", "POST", `${SITE}/firewall/zones`, BODY, (a, o) => a.firewall.zones.create(BODY, o)],
@@ -218,7 +230,7 @@ async function withInstance(routes, credentials, body) {
  * @param {typeof CASES} cases
  */
 export function defineOfficialOnlyTests(cases) {
-	describe.each(cases)("%s", (op, method, path, body, run) => {
+	describe.each(cases)("%s", (op, method, path, body, run, query = "") => {
 		test("sends the same request as before, and is reported as walked", () =>
 			withInstance(officialRoutes(), API_KEY, async (unifi, fetch) => {
 				const before = (await unifi.capabilities()).operations[op];
@@ -234,7 +246,7 @@ export function defineOfficialOnlyTests(cases) {
 					expect(plan).toMatchObject({
 						dryRun: true,
 						capability: "official",
-						request: { method, url: `${CONTROLLER}${path}`, body },
+						request: { method, url: `${CONTROLLER}${path}${query}`, body },
 						row: { id: rowId }
 					});
 					expect(plan.candidates).toEqual([rowId]);

@@ -19,6 +19,7 @@ import { officialRoutes, mockFetch, CONTROLLER, POLICY_ID, ZONE_ID, ACL_ID, MATC
 
 const API_KEY = { apiKey: "doc-api-key" };
 const SITE = "d1a2b3c4-d5e6-4f7a-8b9c-0d1e2f3a4b5c";
+const ZONES = { sourceFirewallZoneId: ZONE_ID, destinationFirewallZoneId: ZONE_ID };
 
 /** Composes an official-path instance and returns { unifi, fetch }. */
 async function official() {
@@ -60,9 +61,12 @@ describe("firewall.policies", () => {
 
 	test("ordering reads and writes", async () => {
 		const { unifi, fetch } = await official();
-		const ordering = await unifi.firewall.policies.ordering.get();
+		const ordering = await unifi.firewall.policies.ordering.get(ZONES);
 		expect(ordering).toMatchObject({ orderedFirewallPolicyIds: { afterSystemDefined: [POLICY_ID] } });
-		await unifi.firewall.policies.ordering.set({ orderedFirewallPolicyIds: { beforeSystemDefined: [], afterSystemDefined: [POLICY_ID] } });
+		await unifi.firewall.policies.ordering.set(
+			{ orderedFirewallPolicyIds: { beforeSystemDefined: [], afterSystemDefined: [POLICY_ID] } },
+			ZONES
+		);
 		const put = fetch.calls.find((call) => call.method === "PUT" && call.pathname.endsWith("/firewall/policies/ordering"));
 		expect(put).toBeTruthy();
 		await unifi.slothlet.shutdown();

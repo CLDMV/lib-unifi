@@ -75,11 +75,15 @@ const LEGACY_PATTERNS = [
 	"api/stat/admin",
 	"api/bootstrap",
 	"v2/api/site/{site}/devices",
+	"v2/api/site/{site}/device",
 	"v2/api/site/{site}/clients/active",
 	"v2/api/site/{site}/clients/history",
 	"api/s/{site}/stat/alluser",
 	"status"
 ];
+/** The policy ordering is read with a zone pair (lib-unifi#56); the pattern shows placeholders, never ids. */
+const ORDERING_PATTERN =
+	"sites/{siteId}/firewall/policies/ordering?sourceFirewallZoneId={sourceZoneId}&destinationFirewallZoneId={destinationZoneId}";
 const OFFICIAL_TOP_PATTERNS = ["info", "sites", "pending-devices", "dpi/applications", "dpi/categories", "countries"];
 const OFFICIAL_SITE_PATTERNS = [
 	"sites/{siteId}/networks",
@@ -92,7 +96,7 @@ const OFFICIAL_SITE_PATTERNS = [
 	"sites/{siteId}/device-tags",
 	"sites/{siteId}/dns/policies",
 	"sites/{siteId}/firewall/policies",
-	"sites/{siteId}/firewall/policies/ordering",
+	ORDERING_PATTERN,
 	"sites/{siteId}/firewall/zones",
 	"sites/{siteId}/acl-rules",
 	"sites/{siteId}/acl-rules/ordering",
@@ -363,13 +367,16 @@ describe("the recorder's request list", () => {
 		expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
 	});
 
-	test("(b) every read is one the reads table names, on the lane's own prefix, with no query string", async () => {
+	test("(b) every read is one the reads table names, on the lane's own prefix; only the policy ordering carries a query", async () => {
 		const { requests } = await run();
 		for (const request of requests.filter((r) => r.method === "GET")) {
 			expect(ALLOWED_PATTERNS.has(`${request.lane}:${request.pattern}`), `${request.lane}:${request.pattern}`).toBe(true);
 			const url = new URL(request.url);
 			expect(url.origin).toBe(BASE);
-			expect(url.search).toBe("");
+			// The mock's zones read answers one zone, so the pair is that zone twice.
+			expect(url.search).toBe(
+				request.pattern === ORDERING_PATTERN ? `?sourceFirewallZoneId=${P.uuid}&destinationFirewallZoneId=${P.uuid}` : ""
+			);
 			expect(url.pathname.startsWith(request.lane === "legacy" ? "/proxy/network/" : "/proxy/network/integration/v1/")).toBe(true);
 		}
 		// Every pattern in the table is actually read when the controller answers the lists.

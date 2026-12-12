@@ -64,7 +64,11 @@ const OFFICIAL_WRITES = [
 	["firewall.policies.delete", (u, o) => u.firewall.policies.delete(POLICY_ID, o)],
 	[
 		"firewall.policies.ordering.set",
-		(u, o) => u.firewall.policies.ordering.set({ orderedFirewallPolicyIds: { beforeSystemDefined: [], afterSystemDefined: [] } }, o)
+		(u, o) =>
+			u.firewall.policies.ordering.set(
+				{ orderedFirewallPolicyIds: { beforeSystemDefined: [], afterSystemDefined: [] } },
+				{ sourceFirewallZoneId: ZONE_ID, destinationFirewallZoneId: ZONE_ID, ...o }
+			)
 	],
 	["firewall.zones.create", (u, o) => u.firewall.zones.create({ name: "Lab zone", networkIds: [] }, o)],
 	["firewall.zones.update", (u, o) => u.firewall.zones.update(ZONE_ID, { name: "Internal", networkIds: [] }, o)],
