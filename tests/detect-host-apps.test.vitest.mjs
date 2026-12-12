@@ -114,6 +114,19 @@ describe("detect.host: the kind from the shared app rules", () => {
 		expect(paths(calls)).toEqual(["/proxy/network/api", "/proxy/no-such-app/api", "/proxy/protect/api"]);
 	});
 
+	test.each([
+		["a plain HTML page", "<html><body>Cannot GET /api</body></html>"],
+		["a trailing slash", "Cannot GET /api/"]
+	])("the old Cannot GET /api 404 in %s on Protect: nvr", async (_name, body) => {
+		const { auth, calls } = closure([
+			route("/proxy/network/api", { status: 404, body: "Not Found" }),
+			startPage("/proxy/no-such-app/api"),
+			route("/proxy/protect/api", { status: 404, body })
+		]);
+		expect(await auth.call("detect.host")).toBe("nvr");
+		expect(paths(calls)).toEqual(["/proxy/network/api", "/proxy/no-such-app/api", "/proxy/protect/api"]);
+	});
+
 	test("the old 404 on Protect only: nvr", async () => {
 		const { auth, calls } = closure([route("/proxy/network/api", { status: 404, body: "Not Found" }), old404("/proxy/protect/api")]);
 		expect(await auth.call("detect.host")).toBe("nvr");
@@ -148,6 +161,16 @@ describe("detect.host: the kind from the shared app rules", () => {
 		const { auth, calls } = closure([
 			app401("/proxy/network/api"),
 			route("/proxy/no-such-app/api", { body: OTHER_PAGE, headers: { "Content-Type": "text/html" } }),
+			app401("/proxy/protect/api")
+		]);
+		expect(await auth.call("detect.host")).toBe("unknown");
+		expect(paths(calls)).toEqual(["/proxy/network/api", "/proxy/no-such-app/api", "/proxy/protect/api"]);
+	});
+
+	test("the control's start page sent as text/plain is not the start page: Network is not judged, unknown", async () => {
+		const { auth, calls } = closure([
+			app401("/proxy/network/api"),
+			route("/proxy/no-such-app/api", { body: START_PAGE, headers: { "Content-Type": "text/plain" } }),
 			app401("/proxy/protect/api")
 		]);
 		expect(await auth.call("detect.host")).toBe("unknown");
@@ -278,6 +301,26 @@ describe("detect.host: the kind from the shared app rules", () => {
 		expect(seen).toEqual(["/proxy/network/api", "/proxy/no-such-app/api", "/proxy/protect/api"]);
 	});
 
+	test("an answer whose headers.get returns an array does not throw: unknown", async () => {
+		const inner = mockFetch([startPage("/proxy/network/api"), startPage("/proxy/no-such-app/api"), startPage("/proxy/protect/api")]);
+		const fetch = async (url, init) => {
+			const response = await inner(url, init);
+			const realGet = response.headers.get.bind(response.headers);
+			response.headers.get = (name) => (String(name).toLowerCase() === "content-type" ? ["text/html"] : realGet(name));
+			return response;
+		};
+		const auth = createLegacyAuth({
+			fetch,
+			credentials: { username: "digby", password: "doc-password" },
+			baseUrl: CONTROLLER,
+			site: "default",
+			timeoutMs: 5000,
+			loginTimeoutMs: 5000,
+			userAgent: "@cldmv/lib-unifi"
+		});
+		expect(await auth.call("detect.host")).toBe("unknown");
+	});
+
 	test.each([
 		["the control", "/proxy/no-such-app/api"],
 		["Protect", "/proxy/protect/api"]
@@ -314,6 +357,46 @@ describe("detect.host: an answer from a fetch that followed a redirect is discar
 	test("Network's answer was followed to the start page: Network never answered, unknown", async () => {
 		const auth = createLegacyAuth({
 			fetch: follower("/proxy/network/api"),
+			credentials: { username: "digby", password: "doc-password" },
+			baseUrl: CONTROLLER,
+			site: "default",
+			timeoutMs: 5000,
+			loginTimeoutMs: 5000,
+			userAgent: "@cldmv/lib-unifi"
+		});
+		expect(await auth.call("detect.host")).toBe("unknown");
+	});
+
+	test("a discarded redirect's body is released", async () => {
+		let cancelled = 0;
+		const stream = new ReadableStream({
+			cancel() {
+				cancelled += 1;
+			}
+		});
+		const followed = new Response(stream, { status: 200, headers: { "Content-Type": "text/html" } });
+		Object.defineProperty(followed, "redirected", { value: true });
+		const inner = mockFetch([startPage("/proxy/no-such-app/api"), app401("/proxy/protect/api")]);
+		const auth = createLegacyAuth({
+			fetch: async (url, init) => (new URL(String(url)).pathname === "/proxy/network/api" ? followed : inner(url, init)),
+			credentials: { username: "digby", password: "doc-password" },
+			baseUrl: CONTROLLER,
+			site: "default",
+			timeoutMs: 5000,
+			loginTimeoutMs: 5000,
+			userAgent: "@cldmv/lib-unifi"
+		});
+		expect(await auth.call("detect.host")).toBe("unknown");
+		expect(cancelled).toBe(1);
+	});
+
+	test("an opaqueredirect answer counts as failed: the body it hides is never read", async () => {
+		// If the discard were missing, this answer would read as the old Cannot GET /api 404 and decide `udm`.
+		const opaque = new Response("Cannot GET /api", { status: 404 });
+		Object.defineProperty(opaque, "type", { value: "opaqueredirect" });
+		const inner = mockFetch([startPage("/proxy/no-such-app/api"), app401("/proxy/protect/api")]);
+		const auth = createLegacyAuth({
+			fetch: async (url, init) => (new URL(String(url)).pathname === "/proxy/network/api" ? opaque : inner(url, init)),
 			credentials: { username: "digby", password: "doc-password" },
 			baseUrl: CONTROLLER,
 			site: "default",

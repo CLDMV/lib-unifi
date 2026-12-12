@@ -42,9 +42,17 @@ const APP_ERROR = { error: { code: "unauthorized", message: "no session" } };
 /** The 200 a console's /api/system answers with (made-up hardware name). */
 const SYSTEM_INFO = { name: "example console", hardware: { shortname: "example-console" } };
 
-const html = (body, status = 200) => new Response(body, { status, headers: { "Content-Type": "text/html" } });
+const html = (body, status = 200, type = "text/html") => new Response(body, { status, headers: { "Content-Type": type } });
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const plain = (body, status = 200) => new Response(body, { status, headers: { "Content-Type": "text/plain" } });
+/** An answer whose headers.get returns an array, the shape a broken fetch-like produces. */
+function arrayType(body, status = 200) {
+	const response = noType(body, status);
+	const realGet = response.headers.get.bind(response.headers);
+	response.headers.get = (name) => (String(name).toLowerCase() === "content-type" ? ["text/html"] : realGet(name));
+	return response;
+}
+
 /** An answer with no content-type header at all: a stream body gets none, and the body itself decides. */
 const noType = (body, status = 200) =>
 	new Response(
@@ -142,6 +150,20 @@ describe("identifyController: the UniFi OS start page at the root", () => {
 		const result = await identifyController({ baseUrl: BASE, fetch });
 		expect(result.kind).toBe("not-unifi");
 		expect(paths(calls)).toEqual(["/", "/proxy/network/api", "/proxy/protect/api", "/api/system"]);
+	});
+
+	test("a root answer whose headers.get returns an array does not throw: not-unifi", async () => {
+		const { fetch, calls } = stubFetch({ "/": () => arrayType(PLAIN_200) });
+		const result = await identifyController({ baseUrl: BASE, fetch });
+		expect(result.kind).toBe("not-unifi");
+		expect(paths(calls)).toEqual(["/", "/proxy/network/api", "/proxy/protect/api", "/api/system"]);
+	});
+
+	test("a start page sent as text/html, text/html is the start page", async () => {
+		const { fetch, calls } = stubFetch({ "/": () => html(START_PAGE, 200, "text/html, text/html") });
+		const result = await identifyController({ baseUrl: BASE, fetch });
+		expect(result.kind).toBe("unifi-os");
+		expect(paths(calls)).toEqual(["/"]);
 	});
 
 	test("the detect.system row names the /api/system request identifyController really asks", async () => {
