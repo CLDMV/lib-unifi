@@ -25,7 +25,8 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { maskLine, maskPath, newNames, neverOffered } from "./words.mjs";
+import { maskLine, maskName, maskPath, newNames, neverOffered } from "./words.mjs";
+import { ROLE_KNOWN_WORDS } from "./reads-data.mjs";
 
 /** The output's format number: bumped when the shape changes. */
 const FORMAT = 1;
@@ -50,7 +51,7 @@ export function buildOutput({ mode, roleWord, version, answers, blocked, proxyCo
 			method: "GET",
 			path: maskPath(`${url.pathname}${url.search}`),
 			status: answer.status,
-			fields: answer.fields.map((field) => `${maskLine(`${field.name}: ${field.type}`)}`),
+			fields: answer.fields.map((field) => `${maskName(field.name)}: ${field.type}`),
 			shape: answer.list ? "list" : "one object",
 			...(answer.madeUp ? { madeUp: true } : {})
 		};
@@ -61,13 +62,14 @@ export function buildOutput({ mode, roleWord, version, answers, blocked, proxyCo
 			method: entry.method,
 			path: maskPath(`${url.pathname}${url.search}`),
 			reason: maskLine(entry.reason),
-			...(entry.fields ? { fields: entry.fields.map((field) => maskLine(`${field}: (a write's field name)`)) } : {})
+			...(entry.fields ? { fields: entry.fields.map((field) => `${maskName(field)}: (a write's field name)`) } : {})
 		};
 	});
 	return {
 		format: FORMAT,
 		mode,
-		role: maskLine(`role: ${roleWord}`).replace(/^role: /, ""),
+		// The role prints only as a known word, else {word} (lib-unifi#70 r1 M3).
+		role: ROLE_KNOWN_WORDS.includes(String(roleWord).toLowerCase()) ? roleWord : "{word}",
 		version: maskLine(`version: ${version}`).replace(/^version: /, ""),
 		requests,
 		blocked: refusals,

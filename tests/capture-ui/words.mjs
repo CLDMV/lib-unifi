@@ -127,6 +127,18 @@ export function maskLine(line) {
 }
 
 /**
+ * One name on its own, whatever characters it has: a known word passes, anything else — a MAC, a host name with dots, an address,
+ * a name with spaces — is `{field}` (lib-unifi#70 r1 M3). The composition sites mask the name first, so a name that carries a
+ * colon or a space cannot leak through a whole-line mask.
+ * @param {string} name
+ * @returns {string}
+ */
+export function maskName(name) {
+	const text = String(name ?? "");
+	return WORD.test(text) && KNOWN_FIELDS.has(text) ? text : "{field}";
+}
+
+/**
  * A request's path and query, as the output shows them. Known segments pass (the endpoint table's words, and the already-masked
  * `{site}`/`{mac}`/`{id}` placeholders); anything else is `{segment}`. A query name on the list passes; anything else is `{query}`.
  * A numeric value is `{number}`, any other value `{value}`.

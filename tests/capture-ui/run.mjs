@@ -32,6 +32,7 @@ import { openGate } from "./gate.mjs";
 import { startDeadProxy } from "./listeners.mjs";
 import { wirePage } from "./page.mjs";
 import { STEPS, runStep } from "./clicks.mjs";
+import { ROLE_KNOWN_WORDS } from "./reads-data.mjs";
 import { evaluateRole, roleReport } from "./role.mjs";
 import { buildMadeUpRows } from "./mask.mjs";
 import { buildOutput, writeOutput, collectNewNames, hasTerminal, askForNames, describeError } from "./output.mjs";
@@ -378,7 +379,8 @@ export async function runCapture({
 			return exitCode;
 		}
 		roleWord = roleWordOf(networkSelfAnswer);
-		io.log?.(`capture: mode ${mode}, role: ${roleWord}`);
+		// The role prints only as a known word, else {word} (lib-unifi#70 r1 M3) — on the screen as in the file.
+		io.log?.(`capture: mode ${mode}, role: ${ROLE_KNOWN_WORDS.includes(String(roleWord).toLowerCase()) ? roleWord : "{word}"}`);
 
 		// The version and the networks, for the output and the made-up rows' subnet; both stay in memory.
 		const sysinfo = await gate.read(`/proxy/network/api/s/${site}/stat/sysinfo`);

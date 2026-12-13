@@ -158,8 +158,11 @@ describe("every way out ends in the one teardown (lib-unifi#70 r1 M1)", () => {
 });
 
 describe("the page boundary's own errors cannot escape (lib-unifi#70 r1 M1)", () => {
-	/** Wires the boundary on a context that keeps the handler, with a gate that answers. */
-	const wire = async () => {
+	/** Wires the boundary on a context that keeps the handler, with a gate that answers (or one the caller chooses). */
+	const wire = async (
+		gate = { read: async () => ({ status: 200, body: JSON.stringify({ meta: { rc: "ok" }, data: [] }), headers: {} }) },
+		onBlocked = () => {}
+	) => {
 		let handler = null;
 		const context = {
 			route: async (pattern, h) => {
@@ -169,13 +172,14 @@ describe("the page boundary's own errors cannot escape (lib-unifi#70 r1 M1)", ()
 		};
 		const boundary = await wirePage({
 			context,
-			gate: { read: async () => ({ status: 200, body: JSON.stringify({ meta: { rc: "ok" }, data: [] }), headers: {} }) },
+			gate,
 			site: SITE,
 			mode: "discover",
 			tokens: [],
 			networks: [],
 			madeUpIds: [],
-			madeUpRows: {}
+			madeUpRows: {},
+			onBlocked
 		});
 		return { boundary, handler };
 	};
@@ -198,6 +202,24 @@ describe("the page boundary's own errors cannot escape (lib-unifi#70 r1 M1)", ()
 		});
 		expect(outcomes.aborted).toEqual(["blockedbyclient"]);
 		expect(outcomes.fulfilled).toBe(0);
+	});
+
+	test("a gate refusal is reported as a fixed word, never the gate's own sentence (lib-unifi#70 r1 M3)", async () => {
+		const blocked = [];
+		const { handler } = await wire(
+			{
+				read: async () => {
+					throw new Error("refused: the request's origin is not the console's (https://192.0.2.1)");
+				}
+			},
+			(entry) => blocked.push(entry)
+		);
+		const outcomes = { fulfilled: 0, aborted: [] };
+		await handler(routeFor(`https://capture.invalid/proxy/network/api/s/${SITE}/stat/sysinfo`, outcomes));
+		expect(outcomes.aborted).toEqual(["blockedbyclient"]);
+		expect(blocked).toHaveLength(1);
+		expect(blocked[0].reason).toBe("the gate refused it");
+		expect(JSON.stringify(blocked).includes("192.0.2.1")).toBe(false);
 	});
 
 	test("a burst over the per-second rate waits for the next second instead of throwing", async () => {

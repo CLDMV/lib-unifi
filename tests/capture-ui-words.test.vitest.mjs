@@ -20,7 +20,7 @@
  */
 
 import { describe, expect, test } from "vitest";
-import { maskLine, maskPath, newNames } from "./capture-ui/words.mjs";
+import { maskLine, maskName, maskPath, newNames } from "./capture-ui/words.mjs";
 
 describe("known words only, on the screen and in the JSON", () => {
 	test("a known field name passes, anything else is {field} with its type", () => {
@@ -32,6 +32,15 @@ describe("known words only, on the screen and in the JSON", () => {
 	test("the scrub helper's own keys are known words too (SIGNOFF-70)", () => {
 		// `tunnel_type` is on the RADIUS allow-list in tests/helpers/scrub.mjs but was not on the reviewed additions list.
 		expect(maskLine("tunnel_type: number")).toBe("tunnel_type: number");
+	});
+
+	test("each name is masked on its own, whatever characters it has (lib-unifi#70 r1 M3)", () => {
+		expect(maskName("mac")).toBe("mac");
+		expect(maskName("00:00:5e:00:53:a1")).toBe("{field}");
+		expect(maskName("planted-host.home.arpa")).toBe("{field}");
+		expect(maskName("192.0.2.10")).toBe("{field}");
+		expect(maskName("Planted Person Name")).toBe("{field}");
+		expect(maskName("planted-field-name")).toBe("{field}");
 	});
 
 	test("path segments and query names mask the same way; query numbers only for the four listed names", () => {

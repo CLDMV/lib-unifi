@@ -260,9 +260,10 @@ export async function wirePage({ context, gate, site, mode, tokens, networks, ma
 				let answer;
 				try {
 					answer = await gate.read(url);
-				} catch (err) {
-					// The gate refused (a redirect to a refused path, its own limits): the page gets nothing, and nothing hangs.
-					blocked({ method, url, reason: String(err?.message ?? err) });
+				} catch {
+					// The gate refused (a redirect to a refused path, its own limits): the page gets nothing, and nothing hangs. The
+					// reason is a fixed word (lib-unifi#70 r1 M3) — the gate's own sentence can name the console's origin.
+					blocked({ method, url, reason: "the gate refused it" });
 					await route.abort("blockedbyclient");
 					return;
 				}
@@ -305,9 +306,10 @@ export async function wirePage({ context, gate, site, mode, tokens, networks, ma
 			let answer;
 			try {
 				answer = await gate.read(url);
-			} catch (err) {
-				// The gate refused (a redirect to a refused path, its own limits): the page gets nothing, and nothing hangs.
-				blocked({ method, url, reason: String(err?.message ?? err) });
+			} catch {
+				// The gate refused (a redirect to a refused path, its own limits): the page gets nothing, and nothing hangs. The
+				// reason is a fixed word (lib-unifi#70 r1 M3) — the gate's own sentence can name the console's origin.
+				blocked({ method, url, reason: "the gate refused it" });
 				await route.abort("blockedbyclient");
 				return;
 			}
