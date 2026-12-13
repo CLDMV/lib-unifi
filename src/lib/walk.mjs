@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T00:31:07-08:00 (1796891467)
+ *	@Last modified time: 2026-12-12T20:45:36-08:00 (1797137136)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -142,11 +142,12 @@ function confineKeyOf(confine) {
 	return parts.length > 0 ? parts.join(":") : null;
 }
 
-/** The ids of the rows that were tried and did not answer (refused, or answered empty where that is inconclusive), in order, once each. */
+/** The ids of the rows that were tried and did not answer (refused, wrong data, or answered empty where that is inconclusive), in order, once each. */
 function afterOf(attempts, answered) {
 	const ids = [];
 	for (const a of attempts ?? []) {
-		if ((a.outcome === "refused" || a.outcome === "empty") && a.row !== answered && !ids.includes(a.row)) ids.push(a.row);
+		if ((a.outcome === "refused" || a.outcome === "wrong-data" || a.outcome === "empty") && a.row !== answered && !ids.includes(a.row))
+			ids.push(a.row);
 	}
 	return ids;
 }
@@ -178,11 +179,11 @@ function safeMessage(error) {
 /** The report record of a walk that did not answer. */
 function failedRecord(error) {
 	const attempts = Array.isArray(error?.attempts) ? error.attempts : [];
-	// A walk whose every attempt was refused (or empty where that is inconclusive) found nothing to serve the operation: it is
-	// unavailable, even when a lone row's own error is what the caller got. `error` is a terminal error stopping the walk.
+	// A walk whose every attempt was refused, answered wrong data, or was empty where that is inconclusive found nothing to serve the
+	// operation: it is unavailable, even when a lone row's own error is what the caller got. `error` is a terminal error stopping the walk.
 	const unserved =
 		error?.code === "CAPABILITY_UNAVAILABLE" ||
-		(attempts.length > 0 && attempts.every((a) => a.outcome === "refused" || a.outcome === "empty"));
+		(attempts.length > 0 && attempts.every((a) => a.outcome === "refused" || a.outcome === "wrong-data" || a.outcome === "empty"));
 	return {
 		status: unserved ? "unavailable" : "error",
 		row: null,
@@ -301,7 +302,10 @@ async function runWalk(op, options = {}) {
 	/** @type {Attempt[]} */
 	const attempts = [];
 	const unavailable = (cause, hint) => {
-		const tried = attempts.map((a) => `${a.row} (${a.outcome === "empty" ? "empty" : (a.status ?? a.errorCode ?? "failed")})`);
+		const tried = attempts.map(
+			(a) =>
+				`${a.row} (${a.outcome === "empty" ? "empty" : a.outcome === "wrong-data" ? "wrong data" : (a.status ?? a.errorCode ?? "failed")})`
+		);
 		const message = tried.length
 			? `${op} is unavailable: tried ${tried.join(", ")}`
 			: `${op} is unavailable: no usable row${skipped.length ? ` (${skipped.map((s) => `${s.row} ${s.why}`).join(", ")})` : ""}`;

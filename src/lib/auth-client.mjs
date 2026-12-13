@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T20:21:00-08:00 (1797135660)
+ *	@Last modified time: 2026-12-12T20:45:32-08:00 (1797137132)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -216,6 +216,34 @@ function tagRoute(error, routeId) {
 const MAX_BODY_BYTES = 64 * 1024 * 1024;
 /** The most of a host detection answer that is read: the markers (the `Cannot GET /api` text, the start page marks, the JSON error) are a few bytes; the rest is dropped. */
 const MAX_DETECT_BODY_BYTES = 65536;
+/** The most of an answer that is not JSON kept ON the error (lib-unifi#63 step 7a): the page is evidence, never quoted in the message, and 64 KB is far more than any start page or error page needs. */
+const MAX_ERROR_BODY_BYTES = 64 * 1024;
+
+/**
+ * The error a 2xx answer whose text is not JSON throws (lib-unifi#63 step 7a): the route spoke, its answer is just not the API's. It
+ * carries the route (`route`, tagged by the caller), the status, and a `bodyKind` (`html` or `other`). The answer rides ON the error —
+ * `body`, non-enumerable so it never serializes into a log or a message, cut at {@link MAX_ERROR_BODY_BYTES} with `bodyCut` saying so —
+ * and the message names the shape without quoting any of it.
+ * @param {string} what "answered 200"-style context
+ * @param {string} text the answer's text
+ * @param {number} status the 2xx status the answer came with
+ * @returns {TransportError}
+ */
+function bodyNotJsonError(what, text, status) {
+	const kind = text.trimStart().startsWith("<") ? "html" : "other";
+	const bytes = Buffer.byteLength(text);
+	const error = new TransportError("TRANSPORT_BODY_NOT_JSON", `${what} with ${kind} instead of JSON`);
+	error.status = status;
+	Object.defineProperty(error, "body", {
+		value: bytes > MAX_ERROR_BODY_BYTES ? text.slice(0, MAX_ERROR_BODY_BYTES) : text,
+		enumerable: false
+	});
+	Object.defineProperty(error, "bodyCut", {
+		value: bytes > MAX_ERROR_BODY_BYTES ? { bytes, kept: MAX_ERROR_BODY_BYTES } : null,
+		enumerable: false
+	});
+	return error;
+}
 
 /**
  * Reads an async-iterable body (a Node `Readable`) as text under the same cap as the web-stream reader: past `limit` the stream is
@@ -499,17 +527,6 @@ export function createLegacyAuth(auth) {
 		return resolveUrl(siteDataFor(site), plan.endpoint, { id });
 	}
 
-	/** Parses a response body as JSON, tolerating an empty body. */
-	async function parseBody(res) {
-		const text = await readBodyText(res, MAX_BODY_BYTES);
-		if (text.trim() === "") return null;
-		try {
-			return JSON.parse(text);
-		} catch {
-			throw new TransportError("TRANSPORT_BODY_UNPARSEABLE", `response body is not JSON: ${String(text).slice(0, 120)}`);
-		}
-	}
-
 	/**
 	 * Sends one route-table request on the session origin. The URL is rebuilt
 	 * from the CURRENT session state (a re-login can move the origin from the
@@ -569,8 +586,19 @@ export function createLegacyAuth(auth) {
 			return send(site, plan, args, false);
 		}
 
-		const body = await parseBody(res);
+		// The status is read before the body is parsed (lib-unifi#63 step 7a): a 404 whose body is a page is a 404, not an unreadable
+		// body. The body text is read once, and an error body is parsed only to enrich the message — a page enriches nothing and is never
+		// quoted.
+		const text = await readBodyText(res, MAX_BODY_BYTES);
 		if (!res.ok) {
+			let body = null;
+			if (text.trim() !== "") {
+				try {
+					body = JSON.parse(text);
+				} catch {
+					body = null;
+				}
+			}
 			const message = body?.meta?.msg ?? body?.message ?? `${res.status} ${res.statusText ?? ""}`.trim();
 			// A /v2/api/ error body carries the controller's code in `code` (`api.err.NoPermission`) and a numeric `errorCode`.
 			const v2 = requestUrl.includes("/v2/api/") ? v2CodesOf(body) : { controllerCode: null, v2ErrorCode: null };
@@ -586,6 +614,15 @@ export function createLegacyAuth(auth) {
 				),
 				plan.routeId
 			);
+		}
+		if (text.trim() === "") return null;
+		let body;
+		try {
+			body = JSON.parse(text);
+		} catch {
+			// A 2xx whose text is not JSON: the answer rides on the error, the message names the shape and quotes nothing. The error carries
+			// the row's route (the walk tells the row's own request apart by it) and the status.
+			throw tagRoute(bodyNotJsonError(`${plan.method} ${requestUrl} answered ${res.status}`, text, res.status), plan.routeId);
 		}
 		// A 2xx answer whose envelope says `meta.rc: "error"` is still a failure
 		// (the controller reports some rejected writes and reads this way).
@@ -1061,9 +1098,19 @@ export function createOfficialTransport(transport) {
 		}
 		const text = await readBodyText(res, MAX_BODY_BYTES);
 		if (!res.ok) {
+			// The status is read before the body is parsed (lib-unifi#63 step 7a): an error page is that status. The body is parsed only to
+			// enrich the message — the console's own error text stays in it, a page is never quoted.
 			const parsed = parseOfficialError(text);
 			throw tagRoute(
-				new ApiError(res.status, parsed.code, `${method} ${url} answered ${res.status}: ${parsed.message}`, { method, url }),
+				new ApiError(
+					res.status,
+					parsed.code,
+					parsed.message ? `${method} ${url} answered ${res.status}: ${parsed.message}` : `${method} ${url} answered ${res.status}`,
+					{
+						method,
+						url
+					}
+				),
 				routeId
 			);
 		}
@@ -1071,7 +1118,9 @@ export function createOfficialTransport(transport) {
 		try {
 			return JSON.parse(text);
 		} catch {
-			throw new TransportError("TRANSPORT_BODY_UNPARSEABLE", `response body is not JSON: ${text.slice(0, 120)}`);
+			// A 2xx whose text is not JSON: the answer rides on the error, the message names the shape and quotes nothing. The error carries
+			// the row's route (when the request was the row's own) and the status.
+			throw tagRoute(bodyNotJsonError(`${method} ${url} answered ${res.status}`, text, res.status), routeId);
 		}
 	}
 
@@ -1216,9 +1265,13 @@ export function createOfficialTransport(transport) {
 
 /**
  * Parses an Integration API error body into { code, message }. Understands
- * both the Integration API shape and the UniFi OS proxy shape.
+ * both the Integration API shape and the UniFi OS proxy shape. A body that is
+ * not JSON — an HTML page, a proxy banner — enriches nothing: the answer is
+ * never quoted in an error's message (lib-unifi#63 step 7a), so the fallback
+ * is an empty message and the caller's own context (method, url, status)
+ * carries the report.
  * @param {string} raw
- * @returns {{ code: string|null, message: string }}
+ * @returns {{ code: string|null, message: string|null }}
  */
 export function parseOfficialError(raw) {
 	try {
@@ -1235,7 +1288,7 @@ export function parseOfficialError(raw) {
 			}
 		}
 	} catch {
-		/* not JSON — fall through to the raw body */
+		/* not JSON — nothing of the answer is quoted */
 	}
-	return { code: null, message: String(raw).slice(0, 200) };
+	return { code: null, message: null };
 }

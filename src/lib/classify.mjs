@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T20:06:34-08:00 (1797134794)
+ *	@Last modified time: 2026-12-12T20:45:32-08:00 (1797137132)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,6 +17,9 @@
  * @fileoverview The refusal classifier: the one place that decides what an answer to one row's request means, for both lanes.
  *
  * - `answered`: a usable answer.
+ * - `wrong-data`: the route is there and spoke, but the answer is not the data the row says it can't do without (`row.valid`): no list where
+ *   the row puts it, no row in it with the one field it can't do without, or (the same thing on the transport level) a 2xx whose text is not
+ *   JSON. The walk moves on to the next row, like a refusal; a write ends there as `unknown`.
  * - `empty`: nothing was read. On a row with a `listAt`, a body with no array where the row says it is (an empty array is an answer). On a row whose empty answer is inconclusive, a 2xx empty list, or a body with no readable list (nothing, an envelope with no `data` array, or any other non-list object such as `{}`); `row.empty === "inconclusive"` is set on the `admins.list` rows
  *   only, because a complete admin list contains at least the caller. The walk moves on.
  * - `refused`: this route is not served here (404, 405, 400, or a legacy 2xx error envelope with an `api.err.*` code that is not an auth or
@@ -34,7 +37,7 @@
  * A later page of a paged official read tags its error with `page`, 1-based (stage 6 must tag pages 1-based), and must NOT tag it with
  * `route`: a failure past the first page is terminal, because the route clearly exists, and an error with no `route` is terminal already.
  *
- * @typedef {{ outcome: "answered"|"empty"|"refused"|"terminal", writeState: "not-applied"|"unknown"|null, status: number|null, controllerCode: string|null, errorCode: string|null }} Classification
+ * @typedef {{ outcome: "answered"|"wrong-data"|"empty"|"refused"|"terminal", writeState: "not-applied"|"unknown"|null, status: number|null, controllerCode: string|null, errorCode: string|null }} Classification
  *
  * What each API does differently is not decided here: the controller's refusal codes and error envelope (`AUTH_CODES`, `CODE_SHAPE`,
  * `v2CodesOf`, `envelopeError`, `listAtOf`, `isSessionCode`) are the controller drivers' (`drivers/controller.mjs`), the official's
@@ -76,6 +79,39 @@ const result = (outcome, writeState, status, controllerCode, errorCode) => ({
 	errorCode: typeof errorCode === "string" ? errorCode : null
 });
 
+/** Whether a row's operation changes state, which decides what an unusable transport answer does to it. */
+const isWrite = (row) => row.kind === "create" || row.kind === "update" || row.kind === "delete" || row.kind === "action";
+
+/**
+ * Whether a list entry has the field the row can't do without: a non-empty string (`row.valid.row` maps the field name to its shape —
+ * the id lists). An entry without it is dropped by the reader, as it is dropped today.
+ */
+function hasField(entry, spec) {
+	const [field] = Object.entries(spec)[0];
+	return typeof entry[field] === "string" && entry[field].length > 0;
+}
+
+/**
+ * Whether a body is not the data the row says it can't do without (`row.valid`): no list where the row puts it (a bare array when the spec
+ * says `$`, else the named key — the answer arrives as an envelope on the wire and the readers see both shapes), or — on the id lists —
+ * no entry in it that has the one field it can't do without. An EMPTY list in the right place is not wrong — it is right and empty, and
+ * the rows below decide `empty` from it as today. The MAC lists (`stat/sta`, `rest/user`, `stat/device` — the lists an address plan or
+ * an address write works from) have the design's carve-out: a row without a valid MAC is skipped and recorded, as it is skipped today,
+ * and it does not block the write — so a list of such rows is not wrong data either; what the check catches here is the structure. A
+ * row without a `valid` spec is checked no further. Wrong data is its own outcome, not a refusal.
+ */
+function wrongData(body, row) {
+	const valid = row.valid;
+	if (!valid) return false;
+	let list = null;
+	if (Array.isArray(body)) list = body;
+	else if (valid.list !== "$" && body && typeof body === "object" && Array.isArray(body[valid.list])) list = body[valid.list];
+	if (!Array.isArray(list)) return true;
+	if (list.length === 0) return false;
+	if (Object.values(valid.row)[0] === "mac") return false;
+	return !list.some((entry) => entry && typeof entry === "object" && hasField(entry, valid.row));
+}
+
 /** The classification of an HTTP-shaped ApiError that came from the row's own request. */
 function classifyStatus(error, row) {
 	const { status, controllerCode: code } = error;
@@ -108,6 +144,13 @@ function classifyError(error, row) {
 	if (pin) return result("terminal", "not-applied", null, null, pin.code);
 	const name = error?.name;
 	const errorCode = error?.code;
+	if (name === "TransportError" && errorCode === "TRANSPORT_BODY_NOT_JSON") {
+		// The route answered 2xx with text that is not JSON: the route is there and spoke, its answer is just not the API's. On a read the
+		// walk moves on (the row is wrong, not the route); a write ends there — the request was dispatched, so what it did is unknown.
+		return isWrite(row)
+			? result("terminal", "unknown", error.status ?? null, null, errorCode)
+			: result("wrong-data", null, error.status ?? null, null, errorCode);
+	}
 	if (name === "TransportError") {
 		// A shutdown refusal before the request was dispatched wrote nothing. One raised after the row's own request was dispatched
 		// (`dispatchedRoute === row.id`, set by the closure) may have followed a write that landed, so it is unknown like any other transport
@@ -128,7 +171,7 @@ function classifyError(error, row) {
 /**
  * Classifies one answer or one error for a row.
  * @param {{ error: unknown } | { body: unknown }} input what the row's request produced
- * @param {{ row: { id: string, lane: string, path?: string|null, empty?: string, listAt?: string } }} context
+ * @param {{ row: { id: string, lane: string, path?: string|null, empty?: string, listAt?: string, valid?: { list: string, row: Record<string, "mac"|"string"> } } }} context
  * @returns {Classification}
  */
 export function classify(input, { row }) {
@@ -136,6 +179,10 @@ export function classify(input, { row }) {
 	const body = input?.body;
 	const envelope = envelopeError(body, row);
 	if (envelope) return classifyError(envelope, row);
+	// A row that states the shape of its answer is checked before anything else: no list where the row puts it, or no row in it with the
+	// field it can't do without, is wrong data — whatever the status said. The walk moves on like a refusal; a 2xx means the request was
+	// judged, so the writeState stays null (nothing was lost, the answer is just unusable).
+	if (wrongData(body, row)) return result("wrong-data", null, 200, null, null);
 	// A row that says where its list is (`listAt`) answers nothing when there is no array there, so the walk moves on; an empty array is an
 	// empty list and an answer.
 	if (row.listAt && listAtOf(body, row.listAt) === null) return result("empty", null, 200, null, null);

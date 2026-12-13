@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T19:24:33-08:00 (1797132273)
+ *	@Last modified time: 2026-12-12T20:45:33-08:00 (1797137133)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -86,6 +86,9 @@ export default routes(
 			path: "v2/api/site/{site}/user",
 			surface: "unifi-os",
 			network: { min: "7.4", max: null },
+			// What the answer can't do without (lib-unifi#63 step 7a): a list at `data` with at least one row that has an `_id`. An empty
+			// list stays `empty: "inconclusive"` (see stat-admin).
+			valid: { list: "data", row: { _id: "string" } },
 			empty: "inconclusive",
 			confidence: "guess",
 			sources: [`${UNIFIED}:39 (no task calls it; the 7.4 floor is unifi-cli's undocumented split)`],

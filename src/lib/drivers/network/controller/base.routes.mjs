@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T19:24:33-08:00 (1797132273)
+ *	@Last modified time: 2026-12-12T20:45:33-08:00 (1797137133)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -64,6 +64,8 @@ export default routes({ name: "base", app: "network", api: "controller", surface
 		family: "clients:stat",
 		method: "GET",
 		path: "api/s/{site}/stat/sta",
+		// What the answer can't do without (lib-unifi#63 step 7a): a list at `data` with at least one row that has a MAC.
+		valid: { list: "data", row: { mac: "mac" } },
 		confidence: "cli",
 		sources: ["unifi-cli lib/api/map/map.mjs:75"],
 		verified: true,
@@ -76,6 +78,8 @@ export default routes({ name: "base", app: "network", api: "controller", surface
 		family: "clients:user",
 		method: "GET",
 		path: "api/s/{site}/rest/user",
+		// What the answer can't do without (lib-unifi#63 step 7a): a list at `data` with at least one row that has a MAC.
+		valid: { list: "data", row: { mac: "mac" } },
 		confidence: "cli",
 		sources: ["unifi-cli scripts/testCameras.mjs (probe script)", "lib-unifi row"],
 		verified: true,
@@ -125,6 +129,8 @@ export default routes({ name: "base", app: "network", api: "controller", surface
 		family: "devices:stat",
 		method: "GET",
 		path: "api/s/{site}/stat/device",
+		// What the answer can't do without (lib-unifi#63 step 7a): a list at `data` with at least one row that has a MAC.
+		valid: { list: "data", row: { mac: "mac" } },
 		confidence: "cli",
 		sources: ["unifi-cli lib/api/map/map.mjs:70"],
 		verified: true,
@@ -173,6 +179,8 @@ export default routes({ name: "base", app: "network", api: "controller", surface
 		family: "static-dns:rest",
 		method: "GET",
 		path: "api/s/{site}/rest/static-dns",
+		// What the answer can't do without (lib-unifi#63 step 7a): a list at `data` with at least one row that has an `_id`.
+		valid: { list: "data", row: { _id: "string" } },
 		confidence: "guess",
 		sources: ["lib-unifi table only (no public source, lib-unifi#10)"],
 		verified: false,
@@ -244,6 +252,10 @@ export default routes({ name: "base", app: "network", api: "controller", surface
 		family: "admins:stat",
 		method: "GET",
 		path: "api/stat/admin",
+		// What the answer can't do without (lib-unifi#63 step 7a): a list at `data` with at least one row that has an `_id`. An empty list
+		// is not wrong — `empty: "inconclusive"` stays the word for it (a complete admin list contains at least the caller, but a recorded
+		// admin got an empty one here).
+		valid: { list: "data", row: { _id: "string" } },
 		empty: "inconclusive",
 		confidence: "doc",
 		sources: ["Art-of-WiFi UniFi-API-client list_all_admins (lib-unifi#11)"],
@@ -257,6 +269,9 @@ export default routes({ name: "base", app: "network", api: "controller", surface
 		kind: "read-command",
 		method: "POST",
 		path: "api/s/{site}/cmd/sitemgr",
+		// What the answer can't do without (lib-unifi#63 step 7a): a list at `data` with at least one row that has an `_id`. An empty list
+		// stays `empty: "inconclusive"` (see stat-admin).
+		valid: { list: "data", row: { _id: "string" } },
 		empty: "inconclusive",
 		confidence: "doc",
 		sources: ["Art-of-WiFi UniFi-API-client list_admins (lib-unifi#11)"],

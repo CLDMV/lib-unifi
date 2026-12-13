@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T19:50:45-08:00 (1797133845)
+ *	@Last modified time: 2026-12-12T20:45:35-08:00 (1797137135)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -44,8 +44,9 @@ import { classifyEndpointVersion, FORWARD_DOMAIN_SINCE, hasForwardDomain, versio
  *    `/proxy/no-such-app/api` and `/proxy/protect/api` (#62). `rest/networkconf` and `stat/sta` prove the
  *    networks/clients reads, `rest/user/{id}` the fixed-IP write. Static DNS
  *    records live on `v2/api/site/{site}/static-dns` (UniFi OS) or
- *    `api/s/{site}/rest/static-dns` (older). Each ready family is tried in the walk's order and the first to answer is named in
- *    `dns.family`; a reachable static-dns collection classifies `dns.records: "legacy"`, and classifies `dns.forward: "legacy"` only
+ *    `api/s/{site}/rest/static-dns` (older). Each ready family is tried in the walk's order and the first to answer with right data is
+ *    named in `dns.family`; a static-dns collection that is there at all — wrong data included (lib-unifi#63 step 7a) — classifies
+ *    `dns.records: "legacy"`, and classifies `dns.forward: "legacy"` only
  *    when the Network application version carries Forward Domain (the drivers' fact), else `"none"`.
  *    The Network version the `controller` block reports is read from the first source that has one: the official `/info`, sysinfo,
  *    the `stat/sites` row (read only when sysinfo had none) and, last, the `/status` document's `meta.server_version` (one GET, sent
@@ -69,8 +70,9 @@ async function legacyProbe(leafName, siteKey) {
 		// A pin mismatch fails the probe: it is not "this capability is absent".
 		const pinFailure = findTlsPinError(err);
 		if (pinFailure) throw pinFailure;
-		// An over-limit body means the route answered: the capability exists and the leaf reports the real error.
-		return err?.code === "TRANSPORT_BODY_TOO_LARGE";
+		// An over-limit body, or a 2xx answer that is not JSON, means the route answered: the capability exists and the leaf reports the
+		// real error. Wrong data leaves the API open (lib-unifi#63 step 7a).
+		return err?.code === "TRANSPORT_BODY_TOO_LARGE" || err?.code === "TRANSPORT_BODY_NOT_JSON";
 	}
 }
 
@@ -83,11 +85,14 @@ async function legacyProbe(leafName, siteKey) {
  * @param {string} op the route-table leaf name, e.g. "dns.records.list"
  * @param {string} siteKey
  * @param {import("./select.mjs").Controller} controller the `controller` block from what the probe has read so far
- * @returns {Promise<string|null>} the family of the row that answered (`static-dns:v2`, `clients:stat`), or null when none did
+ * @returns {Promise<{ family: string|null, open: boolean }>} `family` is the family of the row that answered with right data
+ *   (`static-dns:v2`, `clients:stat`), null when none did; `open` is true when the API is there for the operation at all —
+ *   wrong data leaves it open (lib-unifi#63 step 7a) even when no family was proven, so the call can still find its way.
  */
 async function legacyFamily(op, siteKey, controller) {
 	const rows = ROWS.filter((row) => row.op === op);
 	const { walk } = orderRows(rows, controller, { lanes: { official: false, legacy: true }, confine: { lane: "legacy" } });
+	let open = false;
 	for (const row of walk) {
 		let body;
 		let error = null;
@@ -98,17 +103,19 @@ async function legacyFamily(op, siteKey, controller) {
 			const pinFailure = findTlsPinError(err);
 			if (pinFailure) throw pinFailure;
 			// An over-limit body means the route answered: the capability exists and the leaf reports the real error.
-			if (err?.code === "TRANSPORT_BODY_TOO_LARGE") return row.family;
+			if (err?.code === "TRANSPORT_BODY_TOO_LARGE") return { family: row.family, open: true };
 			error = err;
 		}
 		if (error === null) error = envelopeError(body, row);
 		const outcome = (error === null ? classify({ body }, { row }) : classify({ error }, { row })).outcome;
-		if (outcome === "terminal") return null;
-		// A 2xx with no body stops the check at none, as a lone row always did: the walk would take that answer from this row (and cache it),
-		// so naming another family here would send the leaves to a collection the report doesn't name.
-		if (outcome === "answered") return body == null ? null : row.family;
+		if (outcome === "terminal") return { family: null, open };
+		// Wrong data says the route is there and spoke: the API stays open, and the check asks the next row, as the walk would.
+		if (outcome === "wrong-data") open = true;
+		// A 2xx with no body stops the check at no family, as a lone row always did: the walk would take that answer from this row (and
+		// cache it), so naming another family here would send the leaves to a collection the report doesn't name.
+		if (outcome === "answered") return { family: body == null ? null : row.family, open: true };
 	}
-	return null;
+	return { family: null, open };
 }
 
 /**
@@ -122,8 +129,9 @@ async function officialProbe(leafName) {
 	} catch (err) {
 		const pinFailure = findTlsPinError(err);
 		if (pinFailure) throw pinFailure;
-		// An over-limit body means the route answered: the capability exists and the leaf reports the real error.
-		return err?.code === "TRANSPORT_BODY_TOO_LARGE";
+		// An over-limit body, or a 2xx answer that is not JSON, means the route answered: the capability exists and the leaf reports the
+		// real error. Wrong data leaves the API open (lib-unifi#63 step 7a).
+		return err?.code === "TRANSPORT_BODY_TOO_LARGE" || err?.code === "TRANSPORT_BODY_NOT_JSON";
 	}
 }
 
@@ -247,9 +255,9 @@ async function probeLegacy(siteKey, official = null) {
 	}
 	// The Network version the Forward Domain check reads: the block's, else the sysinfo/sites `version` as before. A Protect version never counts.
 	const networkVersion = controller.network.version ?? (versionIsProtect ? null : version);
-	// The static-DNS collection is tried family by family in the walk's order for the controller read so far.
-	const staticDnsFamily = await legacyFamily("dns.records.list", siteKey, controller);
-	const staticDnsReachable = staticDnsFamily !== null;
+	// The static-DNS collection is tried family by family in the walk's order for the controller read so far. `open` is true when the
+	// collection is there at all (wrong data included — lib-unifi#63 step 7a); `family` names the collection that answered with right data.
+	const { family: staticDnsFamily, open: staticDnsReachable } = await legacyFamily("dns.records.list", siteKey, controller);
 	return {
 		endpointVersion,
 		version,
@@ -259,12 +267,13 @@ async function probeLegacy(siteKey, official = null) {
 		legacy: {
 			networks: await legacyProbe("networks.list", siteKey),
 			// `stat/sta` first, the v2 active-clients row only after `stat/sta` was refused: a controller without `stat/sta` still has clients.
-			clients: (await legacyFamily("clients.list", siteKey, controller)) !== null,
+			// Wrong data on every row still leaves clients open — the call finds its way at walk time.
+			clients: (await legacyFamily("clients.list", siteKey, controller)).open,
 			// The fixed-IP write (PUT rest/user/{id}) exists whenever the legacy
 			// session works; it cannot be probed read-only.
 			fixedIp: true,
 			dns: {
-				// The family that answered (`static-dns:v2` or `static-dns:rest`), or null.
+				// The family that answered with right data (`static-dns:v2` or `static-dns:rest`), or null when no collection did.
 				family: staticDnsFamily,
 				records: staticDnsReachable,
 				// Forward Domain needs a Network application that carries it (the fact, plan §1); when the
@@ -435,7 +444,8 @@ async function probe(retryOf = null) {
 		clients: "none",
 		devices: "none",
 		fixedIp: "none",
-		// `family` names the legacy static-DNS collection that answered (`static-dns:v2`, `static-dns:rest`); null when the verdict is not legacy.
+		// `family` names the legacy static-DNS collection that answered with right data (`static-dns:v2`, `static-dns:rest`); null when no
+		// collection did — the records verdict can still be "legacy" when a collection answered with wrong data (lib-unifi#63 step 7a).
 		// `forwardReason` says why `forward` is "none" (the store could not be read, the version could not be read, it is too old); null when a store was found.
 		dns: { records: "none", forward: "none", family: null, forwardReason: null },
 		version: null,
