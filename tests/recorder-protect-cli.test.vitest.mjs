@@ -107,10 +107,10 @@ describe("--protect on the command line", () => {
 		expect(server.stats.requests.length).toBeLessThanOrEqual(9 + 1 + 12);
 		const index = JSON.parse(readFileSync(join(scratch, "out", "index.json"), "utf8"));
 		expect(index.mode).toBe("protect-only");
-		expect(index.networkVersion).toBe("unknown");
+		expect(index.network.version).toBe("unknown");
 		expect(index.role).toBe("unknown");
 		expect(index.files).toEqual(["index.json"]);
-		expect(index.login).toEqual({ sessionCookie: true, tokenInBody: false });
+		expect(index.login).toEqual({ cookie: true, token: false });
 		expect(output).not.toContain("127.0.0.1");
 	});
 

@@ -48,13 +48,16 @@ describe("field names and types, no values", () => {
 	});
 
 	test("nested objects and arrays keep their shape; an empty array stays empty", () => {
+		// A primitive field keeps the body from collapsing into `{key}` (lib-unifi#69 R1): every value an object or array would.
 		const out = summary({
+			name: P.person,
 			uplink: { ip: P.ip, mac: P.mac, speed: 1000 },
 			rows: [{ a: P.host }, { a: P.host }],
 			empty: [],
 			deep: { middle: { leaf: P.token } }
 		});
 		expect(out.fields).toEqual({
+			name: "string",
 			uplink: { ip: "string", mac: "string", speed: "number" },
 			rows: [{ a: "string" }],
 			empty: [],
@@ -71,11 +74,13 @@ describe("field names and types, no values", () => {
 
 describe("objects keyed by data have their keys replaced", () => {
 	test("an id, a MAC, a bare MAC and a name with a space are data keys", () => {
+		// A primitive sibling (the bootstrap's shape) keeps the body itself from collapsing; the maps' own keys are the data keys.
 		const out = summary({
 			cameras: { [P.hex24]: { name: P.person } },
 			byMac: { [P.mac]: { ip: P.ip } },
 			bare: { [P.hex12]: 1 },
-			byName: { "Planted Camera Name": { role: "admin" } }
+			byName: { "Planted Camera Name": { role: "admin" } },
+			count: 4
 		});
 		expect(out.fields.cameras).toEqual({ "{key}": { name: "string" } });
 		expect(out.fields.byMac).toEqual({ "{key}": { ip: "string" } });
@@ -84,7 +89,11 @@ describe("objects keyed by data have their keys replaced", () => {
 	});
 
 	test("an object whose values are rows of one shape is keyed by data, whatever its keys look like", () => {
-		const out = summary({ bySite: { default: { role: "admin" }, office: { role: "admin" } }, counts: { one: { n: 1 }, two: { n: 2 } } });
+		const out = summary({
+			bySite: { default: { role: "admin" }, office: { role: "admin" } },
+			counts: { one: { n: 1 }, two: { n: 2 } },
+			count: 2
+		});
 		expect(out.fields.bySite).toEqual({ "{key}": { role: "string" } });
 		expect(out.fields.counts).toEqual({ "{key}": { n: "number" } });
 	});
@@ -99,28 +108,48 @@ describe("objects keyed by data have their keys replaced", () => {
 		expect(out.fields).toEqual({ name: "string", "{key}": { ip: "string" }, note: "string" });
 	});
 
-	test("a single-entry map keyed by a name is replaced too (lib-unifi#69 M2)", () => {
+	test("a single-entry map keyed by a name is replaced too (lib-unifi#69 M2, R1)", () => {
 		// Nested under a sibling — the bootstrap's shape — the map's own key is the one replaced.
-		const nested = summary({ cameras: { [P.kebabName]: { host: P.host, rtsps: P.stream } }, sites: { count: 2 } });
+		const nested = summary({ cameras: { [P.kebabName]: { host: P.host, rtsps: P.stream } }, count: 2 });
 		expect(Object.keys(nested.fields.cameras)).toEqual(["{key}"]);
 		expect(nested.fields.cameras["{key}"]).toEqual({ host: "string", rtsps: "string" });
-		// As the whole body, the rule applies at both levels: the field name and the row key are both hidden (the safe side).
+		// As the whole body, the single object value collapses the body itself into `{key}` — and the map, itself all containers,
+		// collapses again inside it: R1 applies at every level.
 		const whole = summary({ users: { [P.host]: { role: "admin" } } });
 		expect(whole.fields).toEqual({ "{key}": { "{key}": { role: "string" } } });
 	});
 
-	test("a map keyed by names whose values are primitives is the known trade-off: the keys are written (lib-unifi#69 M2)", () => {
-		// No shape rule can tell a name→primitive map from a flat row of fields. Nested under a sibling, keys shaped like field
-		// names stay, and the mode's README says the owner checks such maps; it is not a claim that nothing needs looking at.
-		// (As the whole body, or under a key whose values are all objects, it collapses into `{key}` like any row-map.)
-		const roles = summary({ roles: { alice: "admin", bob: "viewer" }, counts: { cameras: 3 } });
+	test("rows that are not all the same shape are replaced like the rest (lib-unifi#69 R1)", () => {
+		// Real rows differ per row (optional fields): the keys are data whatever their key sets.
+		const users = summary({ users: { examplehost: { role: "admin" }, alicename: { role: "viewer", email: "x" } }, count: 2 });
+		expect(users.fields.users).toEqual({ "{key}": { role: "string" } });
+		// A row that is null is no reason to keep the names.
+		const cameras = summary({ cameras: { frontdoorcam: { id: 1 }, garagecam: null }, count: 2 });
+		expect(cameras.fields.cameras).toEqual({ "{key}": { id: "number" } });
+		// An array value is a container, not a field: the keys are data.
+		const groups = summary({ groups: { examplehost: [1, 2] }, count: 1 });
+		expect(groups.fields.groups).toEqual({ "{key}": ["number"] });
+	});
+
+	test("a pure container collapses too (lib-unifi#69 R1, the cut's cost)", () => {
+		// An envelope whose values are all objects/arrays — {meta, data} — collapses; the list's shape is hidden with it.
+		const envelope = summary({ meta: { rc: "ok" }, data: [{ role: "admin" }] });
+		expect(envelope.fields).toEqual({ "{key}": { rc: "string" } });
+	});
+
+	test("a map keyed by names whose values are primitives is the known trade-off: the keys are written, and the path goes to check (lib-unifi#69 S-a)", () => {
+		// No shape rule can tell a name→primitive map from a flat row of fields. Under a parent with a primitive field the names
+		// stay, and the summary's `check` list gives the owner the exact paths to look at by hand.
+		const roles = summary({ roles: { alice: "admin", bob: "viewer" }, count: 2 });
 		expect(roles.fields.roles).toEqual({ alice: "string", bob: "string" });
-		const one = summary({ roles: { alice: "admin" }, counts: { cameras: 3 } });
-		expect(one.fields.roles).toEqual({ alice: "string" });
+		expect(roles.check).toEqual(["roles"]);
+		const one = summary({ roles: { alice: "admin" }, count: 1 });
+		expect(one.check).toEqual(["roles"]);
 	});
 
 	test("a uuid key, a hyphenated name and a dotted name are data keys too", () => {
-		const out = summary({ a: { [P.uuid]: 1 }, b: { [P.kebabName]: 1 }, c: { [P.host]: 1 } });
+		// A primitive sibling keeps the body itself from collapsing; the maps' own keys are the data keys.
+		const out = summary({ a: { [P.uuid]: 1 }, b: { [P.kebabName]: 1 }, c: { [P.host]: 1 }, count: 3 });
 		expect(Object.keys(out.fields.a)).toEqual(["{key}"]);
 		expect(Object.keys(out.fields.b)).toEqual(["{key}"]);
 		expect(Object.keys(out.fields.c)).toEqual(["{key}"]);
@@ -156,9 +185,9 @@ describe("version fields are the one value that is written", () => {
 	});
 
 	test("a version value in a version key is written in a nested object too", () => {
-		// A sibling keeps the parent from collapsing into `{key}` (lib-unifi#69 M2), so the nested version rule is visible.
-		const out = summary({ app: { version: "4.1.13", name: P.person }, other: { count: 1 } });
-		expect(out.fields).toEqual({ app: { version: "4.1.13", name: "string" }, other: { count: "number" } });
+		// A primitive sibling keeps the parent from collapsing into `{key}` (lib-unifi#69 R1), so the nested version rule is visible.
+		const out = summary({ app: { version: "4.1.13", name: P.person }, count: 1 });
+		expect(out.fields).toEqual({ app: { version: "4.1.13", name: "string" }, count: "number" });
 	});
 
 	test("a version key holding a number is a type", () => {
@@ -193,34 +222,42 @@ describe("the summary facts around the fields", () => {
 	test("status, media type, start page and equals-control", () => {
 		const page = "<!DOCTYPE html><html><head><title>UniFi OS</title></head></html>";
 		const control = summarizeAnswer({ status: 200, contentType: "text/html", text: page, controlText: null });
-		expect(control).toMatchObject({ http: 200, mediaType: "text/html", startPage: true, equalsControl: null });
+		expect(control).toMatchObject({ http: 200, media: "text/html", matches: { start: true, control: null } });
 		expect(control.fields).toBe(null);
 		const same = summarizeAnswer({ status: 200, contentType: "text/html", text: page, controlText: page });
-		expect(same.equalsControl).toBe(true);
+		expect(same.matches.control).toBe(true);
 		const other = summarizeAnswer({ status: 200, contentType: "text/html", text: `${page} `, controlText: page });
-		expect(other.equalsControl).toBe(false);
+		expect(other.matches.control).toBe(false);
 		const refused = summarizeAnswer({ status: 404, contentType: "text/html", text: "Cannot GET /x", controlText: page });
-		expect(refused).toMatchObject({ http: 404, startPage: false, equalsControl: false });
+		expect(refused).toMatchObject({ http: 404, matches: { start: false, control: false } });
 	});
 
 	test("a media type's parameters and case do not change the reading; a missing header is null", () => {
 		const out = summary({ a: 1 }, { contentType: "Application/JSON; charset=utf-8" });
-		expect(out.mediaType).toBe("application/json");
+		expect(out.media).toBe("application/json");
 		const bare = summarizeAnswer({ status: 200, contentType: null, text: JSON.stringify({ a: 1 }) });
-		expect(bare.mediaType).toBe(null);
+		expect(bare.media).toBe(null);
 		// A headerless body that parses still gives its fields.
 		expect(bare.fields).toEqual({ a: "number" });
 	});
 
-	test("a media type is written only as type/subtype (letters, digits, .+-); anything else is other (lib-unifi#69 S1)", () => {
+	test("a media type comes from the allow-list of real types; anything else is other (lib-unifi#69 r2 S-c)", () => {
 		const planted = summary({ a: 1 }, { contentType: `${P.host}; charset=utf-8` });
-		expect(planted.mediaType).toBe("other");
-		const half = summary({ a: 1 }, { contentType: "application/" });
-		expect(half.mediaType).toBe("other");
-		const spaced = summary({ a: 1 }, { contentType: "application/json ; charset=utf-8" });
-		expect(spaced.mediaType).toBe("application/json");
-		const rich = summary({ a: 1 }, { contentType: "application/x-protect-v1.2+json" });
-		expect(rich.mediaType).toBe("application/x-protect-v1.2+json");
+		expect(planted.media).toBe("other");
+		const addressed = summary({ a: 1 }, { contentType: "192.0.2.1/24" });
+		expect(addressed.media).toBe("other");
+		const spaced = summary({ a: 1 }, { contentType: "Application/JSON ; charset=utf-8" });
+		expect(spaced.media).toBe("application/json");
+		const html = summary({ a: 1 }, { contentType: "text/html" });
+		expect(html.media).toBe("text/html");
+		const plain = summary({ a: 1 }, { contentType: "text/plain" });
+		expect(plain.media).toBe("text/plain");
+		const octet = summary({ a: 1 }, { contentType: "application/octet-stream" });
+		expect(octet.media).toBe("application/octet-stream");
+		const problem = summary({ a: 1 }, { contentType: "application/problem+json" });
+		expect(problem.media).toBe("application/problem+json");
+		const made = summary({ a: 1 }, { contentType: "application/x-protect-v1.2+json" });
+		expect(made.media).toBe("other");
 	});
 
 	test("a body that is not JSON gives no fields and no body text", () => {

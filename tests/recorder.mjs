@@ -99,6 +99,9 @@ function fixedError(message, name = "Error") {
 	return err;
 }
 
+/** An error name as it is written: letters only, at most 40 of them — anything else was planted, and becomes `Error`. */
+export const errorNameOf = (err) => (typeof err?.name === "string" && /^[A-Za-z]{1,40}$/.test(err.name) ? err.name : "Error");
+
 /**
  * The line printed for a failed run: the error's name and code and a fixed reason, never its message (a connection error's message
  * can carry the console's address). The recorder's own fixed messages are printed as they are.
@@ -107,7 +110,7 @@ function fixedError(message, name = "Error") {
  */
 export function describeError(err) {
 	if (err?.safe === true && typeof err.message === "string") return err.message;
-	const name = typeof err?.name === "string" && /^[A-Za-z]{1,40}$/.test(err.name) ? err.name : "Error";
+	const name = errorNameOf(err);
 	const raw = err?.code ?? err?.cause?.code;
 	const code = typeof raw === "string" && /^[A-Z0-9_]{2,40}$/.test(raw) ? raw : null;
 	return `${name}${code ? ` (${code})` : ""}: the request failed; no address or detail is printed`;
@@ -160,73 +163,85 @@ function isDataKey(key) {
 
 /**
  * The shape of one parsed JSON value: field names and types, no values — except a version field's value, and only when it is digits
- * and dots. An object whose values are rows of one shape — one row included — is keyed by data (ids, MACs, names), and so is any
- * single key that is used as data: those keys are written as `{key}`, once, with one value's shape. The keys of an object of
- * same-typed primitive fields are field names (a flat row such as sysinfo's), so they stay. A map keyed by names whose values are
- * primitives is the one thing no shape rule can tell from field names: those keys are written as they are, and the mode's README
- * says the owner checks such maps.
+ * and dots. An object whose values are all containers (objects, arrays or null) is keyed by data, whatever the keys and whatever the
+ * rows' shapes (lib-unifi#69 r2 R1): one `{key}` with the first non-null value's shape. That over-hides pure containers like
+ * `{ports, system}` and whole `{meta, data}` envelopes — the safe side. The keys of an object of same-typed primitive fields are
+ * field names (a flat row such as sysinfo's), so they stay; a map keyed by names whose values are primitives is the one thing no
+ * shape rule can tell from field names, so its path goes to the summary's `check` list (lib-unifi#69 r2 S-a) for the owner to look
+ * at by hand.
  * @param {any} value
  * @param {string|undefined} key the key the value sits under (the version rule reads it)
+ * @param {string} path the path so far, relative to the answer's fields (`users.{key}.aliases`)
+ * @param {string[]|null} check where the possible name maps are collected (null when the caller does not want them)
  * @returns {unknown}
  */
-function shapeValue(value, key) {
+function shapeValue(value, key, path = "", check = null) {
 	if (value === null || typeof value !== "object") {
 		if (typeof value === "string" && key !== undefined && VERSION_KEY.test(key) && VERSION_VALUE.test(value)) return value;
 		return typeOf(value);
 	}
-	if (Array.isArray(value)) return value.length === 0 ? [] : [shapeValue(value[0])];
+	if (Array.isArray(value)) return value.length === 0 ? [] : [shapeValue(value[0], undefined, `${path}[]`, check)];
 	const keys = Object.keys(value);
-	const shapes = keys.map((k) => {
-		const row = value[k];
-		return row !== null && typeof row === "object" && !Array.isArray(row) ? Object.keys(row).sort().join("\n") : null;
-	});
-	// An object of rows: every value an object with the same keys. The keys are data, not field names. A one-row map — one camera,
-	// one user, one site — is the common case on a small device, so it is replaced like the rest.
-	if (shapes.every((shape) => shape !== null) && new Set(shapes).size === 1) return { "{key}": shapeValue(value[keys[0]]) };
+	// Every value a container — objects, arrays and null, no primitive among them: the keys are data, whatever their key sets.
+	if (keys.length > 0 && keys.every((k) => value[k] === null || typeof value[k] === "object")) {
+		const first = keys.map((k) => value[k]).find((row) => row !== null);
+		return first === undefined ? { "{key}": "null" } : { "{key}": shapeValue(first, undefined, `${path}.{key}`, check) };
+	}
+	// Every value one plain primitive type — a possible name→value map, which no shape rule can tell from a flat row of fields.
+	if (check !== null && keys.length > 0) {
+		const first = typeof value[keys[0]];
+		if ((first === "string" || first === "number" || first === "boolean") && keys.every((k) => typeof value[k] === first))
+			check.push(path || "(root)");
+	}
 	const out = {};
 	let dataSeen = false;
 	for (const k of keys) {
+		const childPath = path ? `${path}.${k}` : k;
 		if (isDataKey(k)) {
 			// More than one data key collapses into one `{key}` entry: their names are values, and only the first shape is kept.
 			if (!dataSeen) {
 				dataSeen = true;
-				out["{key}"] = shapeValue(value[k]);
+				out["{key}"] = shapeValue(value[k], undefined, `${path}.{key}`, check);
 			}
-		} else out[k] = shapeValue(value[k], k);
+		} else out[k] = shapeValue(value[k], k, childPath, check);
 	}
 	return out;
 }
 
-/** A media type as it is written: type/subtype only, letters, digits and `.+-` — anything else is header text a console planted, and becomes `other`. */
-const MEDIA_TYPE = /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/;
+/** The media types a console really sends; anything else in the header is text the console planted, and becomes `other` (lib-unifi#69 r2 S-c). */
+const MEDIA_TYPES = new Set(["application/json", "text/html", "text/plain", "application/octet-stream", "application/problem+json"]);
 
 /**
  * One answer's summary for the Protect-only mode (lib-unifi#69): the HTTP status, the media type's first type, whether the answer is
  * the UniFi OS start page, whether it equals the control answer's body, and — for JSON — the field names and types. No answer value
  * is written; versions are the one exception, and only when they are digits and dots.
  * @param {{ status: number, contentType: string|null, text: string, controlText?: string|null }} answer
- * @returns {{ http: number, mediaType: string|null, startPage: boolean, equalsControl: boolean|null, fields: unknown|null }}
+ * @returns {{ http: number, media: string|null, matches: { start: boolean, control: boolean|null }, fields: unknown|null, check: string[] }}
  */
 export function summarizeAnswer({ status, contentType, text, controlText = null }) {
-	const mediaType = (() => {
+	const media = (() => {
 		if (contentType === null || contentType === undefined || contentType === "") return null;
 		const raw = String(contentType).split(/[;,]/)[0].trim().toLowerCase();
-		return MEDIA_TYPE.test(raw) ? raw : "other";
+		return MEDIA_TYPES.has(raw) ? raw : "other";
 	})();
 	let fields = null;
+	const check = [];
 	if (typeof text === "string" && text.trim() !== "") {
 		try {
-			fields = shapeValue(JSON.parse(text));
+			fields = shapeValue(JSON.parse(text), undefined, "", check);
 		} catch {
 			fields = null;
 		}
 	}
 	return {
 		http: status,
-		mediaType,
-		startPage: isStartPage(status, contentType, typeof text === "string" ? text : ""),
-		equalsControl: controlText === null ? null : text === controlText,
-		fields
+		media,
+		matches: {
+			start: isStartPage(status, contentType, typeof text === "string" ? text : ""),
+			control: controlText === null ? null : text === controlText
+		},
+		fields,
+		check
 	};
 }
 
@@ -247,21 +262,20 @@ const ROLES = {
  * stat/sites row's `role` — the read that shows which account the recording is from.
  * @param {{ sysinfo?: unknown, official?: unknown, sites?: unknown, status?: unknown }} answers the raw answers the meta reads come
  *   from (sysinfo and sites in their envelope or bare-array shape; status the status document's `meta`)
- * @returns {{ networkVersion: string, role: "view-only"|"admin"|"unknown" }}
+ * @returns {{ network: { version: string }, role: "view-only"|"admin"|"unknown" }}
  */
 function indexMeta({ sysinfo = null, official = null, sites = null, status = null } = {}) {
 	const readings = versionReadings({ sysinfo: rowsOf(sysinfo)[0] ?? null, official, sites: rowsOf(sites)[0] ?? null, status });
 	const networkVersion = Object.entries(readings).find(([from]) => from.startsWith("network@"))?.[1] ?? "unknown";
 	const siteRow = rowsOf(sites)[0];
+	const roleWord = String(siteRow?.role ?? "")
+		.trim()
+		.toLowerCase();
 	return {
 		// A version must be its shape (two or three dotted parts): a four-part value is an address shape and a bare number a build id (lib-unifi#69 N2, N3).
-		networkVersion: VERSION_VALUE.test(networkVersion) ? networkVersion : "unknown",
-		role:
-			ROLES[
-				String(siteRow?.role ?? "")
-					.trim()
-					.toLowerCase()
-			] ?? "unknown"
+		network: { version: VERSION_VALUE.test(networkVersion) ? networkVersion : "unknown" },
+		// Own-property lookup: a role of `__proto__` or `constructor` must not reach the map's prototype (lib-unifi#69 r2 N-a).
+		role: Object.hasOwn(ROLES, roleWord) ? ROLES[roleWord] : "unknown"
 	};
 }
 
@@ -404,7 +418,7 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 				throw err;
 			}
 			// Only the error's class, never its message: a message can carry the URL or a controller answer.
-			entry.reason = err instanceof SyntaxError ? "not json" : `error ${err?.name ?? "Error"}`;
+			entry.reason = err instanceof SyntaxError ? "not json" : `error ${errorNameOf(err)}`;
 		}
 		if (raw === null) {
 			log(`read failed (${entry.reason ?? "no answer"}): <controller>${shown}${pattern}`);
@@ -626,7 +640,7 @@ const PROTECT_VARIANTS = new Set(["no-login", "session", "key"]);
  * @param {{ username: string, password: string, apiKey?: string|null }} [options.credentials]
  * @param {number} [options.timeoutMs]
  * @returns {(name: string, options?: { method?: string, variant?: "no-login"|"session"|"key" }) => Promise<{ response: Response, text: string }>} the response with its body text already read — under the request's shared time limit (lib-unifi#69 M1)
- * @throws {Error} on a name, method or variant outside the frozen rules, a second login, a session or key ask before the login, or over the request budget — always before anything is sent
+ * @throws {Error} on a name, method or variant outside the frozen rules, a second login, a without-login ask after the login or a second one for the same read, a session or key ask before the login, or over the request budget — always before anything is sent
  */
 export function protectSender({ fetch: send, baseUrl, site = "default", credentials = {}, timeoutMs = 30000 }) {
 	if (typeof send !== "function") throw fixedError("protectSender() needs a fetch");
@@ -638,6 +652,8 @@ export function protectSender({ fetch: send, baseUrl, site = "default", credenti
 	// The run's guards: the login once, and the request budget after it.
 	const loginOnce = { sent: false };
 	const afterLogin = { count: 0 };
+	// The reads asked without a login so far: once per read, before the login (lib-unifi#69 r2 S-d).
+	const noLoginAsked = new Set();
 	const headersFor = (variant) => {
 		if (variant === "no-login") return { "Accept": "application/json" };
 		if (variant === "key") return { "Accept": "application/json", ...(credentials.apiKey ? { "X-API-KEY": credentials.apiKey } : {}) };
@@ -655,14 +671,17 @@ export function protectSender({ fetch: send, baseUrl, site = "default", credenti
 		if (entry === PROTECT_LOGIN) {
 			if (loginOnce.sent) throw fixedError("the login is sent once per run");
 			loginOnce.sent = true;
+		} else if (variant === "no-login") {
+			// The without-login asks go before the login — the comparison with the session asks is the point — once per read
+			// (lib-unifi#69 r2 S-d). After the login they are refused: the sender is the guard, not the run's plan.
+			if (loginOnce.sent) throw fixedError("the without-login asks go before the login");
+			if (noLoginAsked.has(entry.name)) throw fixedError(`${entry.name} is asked without a login once per run`);
+			noLoginAsked.add(entry.name);
 		} else {
 			if (variant === "key" && entry.lane !== "official") throw fixedError("only an official read carries the API key");
-			// The budget is post-login only: the without-login asks (the pre-login plan's, for the comparison) never count against it.
-			if (variant !== "no-login") {
-				if (!loginOnce.sent) throw fixedError("the session and key reads are asked after the login");
-				if (afterLogin.count >= PROTECT_BUDGET) throw fixedError(`a run sends at most ${PROTECT_BUDGET} requests after the login`);
-				afterLogin.count += 1;
-			}
+			if (!loginOnce.sent) throw fixedError("the session and key reads are asked after the login");
+			if (afterLogin.count >= PROTECT_BUDGET) throw fixedError(`a run sends at most ${PROTECT_BUDGET} requests after the login`);
+			afterLogin.count += 1;
 		}
 		const url = `${base}${entry.path.replace("{site}", siteSegment)}`;
 		// The body read shares the request's time limit: headers arriving alone do not end it, so a console that stalls the body
@@ -700,9 +719,10 @@ export function protectSender({ fetch: send, baseUrl, site = "default", credenti
 /**
  * Runs the Protect-only mode (lib-unifi#69): asks every read once without a login — the comparison with the session asks is the
  * point — then logs in once, then asks every read with the session, the official reads also with the API key when there is one. The
- * request budget (12) counts the requests after the login only; the without-login asks come before it and are never dropped for it.
- * No answer values are written. It ends normally when every Network read is refused (a start-page answer or one that equals the
- * control answer counts as refused too).
+ * request budget (12) counts the requests after the login only; the without-login asks go before the login, once per read, and are
+ * never dropped for it. No answer values are written; the possible name→value maps are listed in `check` for the owner to look at
+ * by hand. It ends normally when every Network read is refused (a start-page answer or one that equals the control answer counts as
+ * refused too) — the note then says the Protect bootstrap's field names still need the owner's look.
  * @param {object} options
  * @param {typeof fetch} options.fetch the fetch to send with (a mock in the tests)
  * @param {string} options.baseUrl the console's origin, e.g. https://192.0.2.1
@@ -746,6 +766,8 @@ export async function recordProtectOnly({
 		throw fixedError(`the frozen read list does not fit the ${PROTECT_BUDGET}-request budget after the login; nothing was sent`);
 	// The answers the index's meta reads from.
 	const raws = { sysinfo: null, sites: null, status: null, info: null };
+	// The possible name→value maps the owner should look at, as paths into `reads` (lib-unifi#69 r2 S-a).
+	const checks = [];
 	let controlText = null;
 	let note = null;
 	const parse = (text) => {
@@ -763,10 +785,13 @@ export async function recordProtectOnly({
 		const body = {
 			_source: PROTECT_SOURCE_MARKER,
 			mode: "protect-only",
-			...meta,
+			network: meta.network,
+			role: meta.role,
 			files: ["index.json"],
-			login: { sessionCookie: ask.state.cookie !== "", tokenInBody: ask.state.tokenInBody },
-			withoutLogin: { asked: noLoginSteps.map((step) => step.read.name) },
+			login: { cookie: ask.state.cookie !== "", token: ask.state.tokenInBody },
+			asked: { "no-login": noLoginSteps.map((step) => step.read.name) },
+			// The possible name→value maps, by their path in `reads`, for the owner to look at by hand (lib-unifi#69 r2 S-a).
+			check: checks,
 			...(note ? { note } : {}),
 			reads
 		};
@@ -779,13 +804,16 @@ export async function recordProtectOnly({
 		const url = `${base}${read.path.replace("{site}", siteSegment)}`;
 		requests.push({ method: "GET", lane, pattern: read.path, url });
 		const entry = { name: read.name, variant, method: "GET", lane, pattern: read.path, status: "failed" };
+		const entryIndex = reads.length;
 		reads.push(entry);
 		try {
 			const { response, text } = await ask(read.name, { variant });
 			if (read.name === "control-path") controlText = text;
+			const summary = summarizeAnswer({ status: response.status, contentType: response.headers.get("content-type"), text, controlText });
+			for (const path of summary.check) checks.push(`reads[${entryIndex}].fields.${path}`);
 			Object.assign(entry, {
 				status: "recorded",
-				...summarizeAnswer({ status: response.status, contentType: response.headers.get("content-type"), text, controlText })
+				...summary
 			});
 			if (read.name === "network-sysinfo") raws.sysinfo = parse(text);
 			else if (read.name === "network-sites") raws.sites = parse(text);
@@ -799,7 +827,7 @@ export async function recordProtectOnly({
 				throw err;
 			}
 			// Only the error's class, never its message: a message can carry the URL or a controller answer.
-			entry.reason = err instanceof SyntaxError ? "not json" : `error ${err?.name ?? "Error"}`;
+			entry.reason = err instanceof SyntaxError ? "not json" : `error ${errorNameOf(err)}`;
 		}
 	}
 
@@ -811,6 +839,9 @@ export async function recordProtectOnly({
 		const login = await ask("login", { method: "POST" });
 		if (!login.response.ok) throw fixedError(`login failed: ${login.response.status}`);
 		// --- the reads with the session (and the key on the official reads), one after the other ---
+		// The comparison resets per pass: if the session control-path ask throws, the session reads must not compare against the
+		// without-login control text (lib-unifi#69 r2 N-c).
+		controlText = null;
 		for (const { read, variant } of withLoginSteps) await askRead(read, variant);
 		// Every Network read refused: the run ends normally, and the output says plainly that nothing in it needs checking for
 		// values — and still asks the owner to look. A start-page answer, or one that equals the control answer's body, is not a
@@ -819,10 +850,12 @@ export async function recordProtectOnly({
 		const refused = (entry) =>
 			entry.status === "failed" ||
 			(typeof entry.http === "number" && (entry.http < 200 || entry.http >= 300)) ||
-			entry.startPage === true ||
-			entry.equalsControl === true;
+			entry.matches?.start === true ||
+			entry.matches?.control === true;
 		if (reads.filter((entry) => networkReads.has(entry.name)).every(refused)) {
-			note = "every Network read was refused; nothing in this output needs checking for values; the owner should still look it over";
+			// The values are absent, but the Protect bootstrap's field names still need the owner's look (lib-unifi#69 r2 S-b).
+			note =
+				"every Network read was refused; no answer values are in this output, but the Protect bootstrap's field names still need the owner's look";
 			log(note);
 		}
 		return requests;

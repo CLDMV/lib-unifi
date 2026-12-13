@@ -97,46 +97,46 @@ const readIndex = (outDir) => JSON.parse(readFileSync(join(outDir, "index.json")
 describe("the Network version in index.json", () => {
 	test("digits and dots only, from the library's own precedence (sysinfo first)", async () => {
 		const { outDir } = await run();
-		expect(readIndex(outDir).networkVersion).toBe("9.3.43");
+		expect(readIndex(outDir).network.version).toBe("9.3.43");
 	});
 
 	test("sysinfo refusing falls to the sites row, then the status document, then the official info", async () => {
 		const { outDir } = await run({ sysinfo: null, sites: { meta: { rc: "ok" }, data: [row({ version: "9.2.10" })] } });
-		expect(readIndex(outDir).networkVersion).toBe("9.2.10");
+		expect(readIndex(outDir).network.version).toBe("9.2.10");
 		const { outDir: outDir2 } = await run({ sysinfo: null, sites: null, status: { meta: { rc: "ok", server_version: "9.1.5" } } });
-		expect(readIndex(outDir2).networkVersion).toBe("9.1.5");
+		expect(readIndex(outDir2).network.version).toBe("9.1.5");
 		const { outDir: outDir3 } = await run({ sysinfo: null, sites: null, info: { applicationVersion: "9.0.114" } });
-		expect(readIndex(outDir3).networkVersion).toBe("9.0.114");
+		expect(readIndex(outDir3).network.version).toBe("9.0.114");
 	});
 
 	test("no readable version anywhere says unknown", async () => {
 		const { outDir } = await run({ sysinfo: [{ hostname: P.host }], sites: null });
-		expect(readIndex(outDir).networkVersion).toBe("unknown");
+		expect(readIndex(outDir).network.version).toBe("unknown");
 	});
 
 	test("a version field with no leading dotted number is not read: the next source answers", async () => {
 		const { outDir } = await run({ sysinfo: [{ version: P.serial }], sites: { meta: { rc: "ok" }, data: [row({ version: "9.2.10" })] } });
-		expect(readIndex(outDir).networkVersion).toBe("9.2.10");
+		expect(readIndex(outDir).network.version).toBe("9.2.10");
 	});
 
 	test("the official info answers first when there is one", async () => {
 		const { outDir } = await run({ info: { applicationVersion: "9.0.114", hostname: P.host } });
-		expect(readIndex(outDir).networkVersion).toBe("9.0.114");
+		expect(readIndex(outDir).network.version).toBe("9.0.114");
 	});
 
 	test("a four-part value looks like an address and is not written (lib-unifi#69 N2)", async () => {
 		const { outDir } = await run({ sysinfo: [{ version: "1.2.3.4" }], sites: null });
-		expect(readIndex(outDir).networkVersion).toBe("unknown");
+		expect(readIndex(outDir).network.version).toBe("unknown");
 	});
 
 	test("a bare number is not a version (lib-unifi#69 N3)", async () => {
 		const { outDir } = await run({ sysinfo: [{ version: "1720000000" }], sites: null });
-		expect(readIndex(outDir).networkVersion).toBe("unknown");
+		expect(readIndex(outDir).network.version).toBe("unknown");
 	});
 
 	test("a two-part version is still a version", async () => {
 		const { outDir } = await run({ sysinfo: [{ version: "9.3" }], sites: null });
-		expect(readIndex(outDir).networkVersion).toBe("9.3");
+		expect(readIndex(outDir).network.version).toBe("9.3");
 	});
 });
 
@@ -166,7 +166,7 @@ describe("the account's role in index.json", () => {
 	test("the meta is there when the official lane is skipped for want of an API key", async () => {
 		const { outDir } = await run({ apiKey: null });
 		const index = readIndex(outDir);
-		expect(index.networkVersion).toBe("9.3.43");
+		expect(index.network.version).toBe("9.3.43");
 		expect(index.role).toBe("admin");
 		expect(index.files).toContain("index.json");
 	});
@@ -199,7 +199,7 @@ describe("the Protect-only mode's index.json carries the same meta", () => {
 			log: () => {}
 		});
 		const index = JSON.parse(readFileSync(join(outDir, "index.json"), "utf8"));
-		expect(index.networkVersion).toBe("9.3.43");
+		expect(index.network.version).toBe("9.3.43");
 		expect(index.role).toBe("admin");
 		expect(index.files).toEqual(["index.json"]);
 	});

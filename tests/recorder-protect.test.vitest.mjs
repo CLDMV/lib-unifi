@@ -198,9 +198,9 @@ describe("the frozen request list", () => {
 		// What actually went out is exactly the returned list, nothing more.
 		expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual(requests.map((request) => `${request.method} ${request.url}`));
 		const index = readIndex(outDir);
-		expect(index.withoutLogin.asked).toEqual(recorder.PROTECT_READS.map((read) => read.name));
+		expect(index.asked["no-login"]).toEqual(recorder.PROTECT_READS.map((read) => read.name));
 		// The budget is post-login only, so nothing is ever left out.
-		expect(index.withoutLogin).not.toHaveProperty("leftOut");
+		expect(index.asked).not.toHaveProperty("leftOut");
 	});
 
 	test("every request goes to the base origin, on a frozen path, with no query", async () => {
@@ -310,16 +310,24 @@ describe("the request guard", () => {
 		expect(calls).toHaveLength(0);
 	});
 
-	test("a without-login ask carries neither the cookie, the CSRF token nor the API key", async () => {
+	test("a without-login ask carries neither the cookie, the CSRF token nor the API key (lib-unifi#69 r2 S-d)", async () => {
 		const { fetch, calls } = mockFetch();
 		const ask = recorder.protectSender({ fetch, baseUrl: BASE, site: SITE, credentials: { ...CREDENTIALS } });
-		await ask("login", { method: "POST" });
 		await ask("network-sysinfo", { variant: "no-login" });
+		// Before the login, the same read is asked without a login once per run.
+		await expect(ask("network-sysinfo", { variant: "no-login" })).rejects.toThrow(/once per run/);
+		await ask("login", { method: "POST" });
+		const noLogin = calls.filter((call) => call.method === "GET");
+		expect(noLogin).toHaveLength(1);
 		expect(
-			Object.keys(calls.at(-1).init.headers)
+			Object.keys(noLogin[0].init.headers)
 				.map((key) => key.toLowerCase())
 				.sort()
 		).toEqual(["accept"]);
+		// Once the login is sent, a without-login ask is refused — the first ask of a read or a repeat alike.
+		await expect(ask("protect-bootstrap", { variant: "no-login" })).rejects.toThrow(/before the login/);
+		await expect(ask("network-sysinfo", { variant: "no-login" })).rejects.toThrow(/before the login/);
+		expect(calls.filter((call) => call.method === "GET")).toHaveLength(1);
 	});
 });
 
@@ -328,9 +336,9 @@ describe("what the run writes", () => {
 		const { outDir, logs } = await run();
 		const index = readIndex(outDir);
 		expect(index.mode).toBe("protect-only");
-		expect(index.networkVersion).toBe("9.3.43");
+		expect(index.network.version).toBe("9.3.43");
 		expect(index.role).toBe("admin");
-		expect(index.login).toEqual({ sessionCookie: true, tokenInBody: false });
+		expect(index.login).toEqual({ cookie: true, token: false });
 		expect(index.files).toEqual(["index.json"]);
 		expect(readdirSync(outDir)).toEqual(["index.json"]);
 		const text = readFileSync(join(outDir, "index.json"), "utf8");
@@ -352,22 +360,22 @@ describe("what the run writes", () => {
 		expect(byName["control-path"]).toMatchObject({
 			status: "recorded",
 			http: 200,
-			mediaType: "text/html",
-			startPage: true,
-			equalsControl: true
+			media: "text/html",
+			matches: { start: true, control: true }
 		});
 		expect(byName["control-path"].fields).toBe(null);
-		expect(byName["network-api"]).toMatchObject({ status: "recorded", http: 200, startPage: true, equalsControl: true });
+		expect(byName["network-api"]).toMatchObject({ status: "recorded", http: 200, matches: { start: true, control: true } });
 		// The Network reads answer JSON; their field names and types are written, their values are not.
 		expect(byName["network-sysinfo"]).toMatchObject({
 			status: "recorded",
 			http: 200,
-			mediaType: "application/json",
-			startPage: false,
-			equalsControl: false
+			media: "application/json",
+			matches: { start: false, control: false }
 		});
 		expect(byName["network-sysinfo"].fields).toEqual([{ version: "9.3.43", hostname: "string", name: "string", serial: "string" }]);
-		expect(byName["network-sites"].fields).toMatchObject({ data: [{ role: "string" }] });
+		// The sites read answers a {meta, data} envelope: under R1 a whole envelope collapses to its first container's shape
+		// (lib-unifi#69 r2) — the envelope's field names are hidden with it, the safe side.
+		expect(byName["network-sites"].fields).toEqual({ "{key}": { rc: "string" } });
 		// The bootstrap: objects keyed by an id, a MAC and a name have their keys replaced.
 		const bootstrapFields = byName["protect-bootstrap"].fields;
 		expect(bootstrapFields.version).toBe("4.1.13");
@@ -397,7 +405,7 @@ describe("answers that refuse, hang or cannot be read", () => {
 		const { outDir } = await run({ refuse: { "/stat/sysinfo": 404, "/integration/v1/info": 401 } });
 		const index = readIndex(outDir);
 		const byName = Object.fromEntries(index.reads.map((entry) => [entry.name, entry]));
-		expect(byName["network-sysinfo"]).toMatchObject({ status: "recorded", http: 404, startPage: false });
+		expect(byName["network-sysinfo"]).toMatchObject({ status: "recorded", http: 404, matches: { start: false } });
 		expect(byName["network-info"]).toMatchObject({ status: "recorded", http: 401 });
 		expect(byName["protect-bootstrap"]).toMatchObject({ status: "recorded", http: 200 });
 	});
@@ -414,7 +422,7 @@ describe("answers that refuse, hang or cannot be read", () => {
 		const { outDir } = await run({ unreadable: { "/stat/sysinfo": "not json at all {{{" } });
 		const index = readIndex(outDir);
 		const byName = Object.fromEntries(index.reads.map((entry) => [entry.name, entry]));
-		expect(byName["network-sysinfo"]).toMatchObject({ status: "recorded", http: 200, mediaType: "application/json" });
+		expect(byName["network-sysinfo"]).toMatchObject({ status: "recorded", http: 200, media: "application/json" });
 		expect(byName["network-sysinfo"].fields).toBe(null);
 	});
 
@@ -429,8 +437,9 @@ describe("answers that refuse, hang or cannot be read", () => {
 			}
 		});
 		const index = readIndex(outDir);
-		expect(index.note).toMatch(/nothing in this output needs checking for values/);
-		expect(index.note).toMatch(/look/);
+		// The values are absent, but the Protect bootstrap's field names still need the owner's look (lib-unifi#69 r2 S-b).
+		expect(index.note).toMatch(/no answer values are in this output/);
+		expect(index.note).toMatch(/field names still need the owner's look/);
 		expect(logs.some((line) => line.includes("every Network read was refused"))).toBe(true);
 		// The run ended normally: the Protect reads and the control answer are still there.
 		const byName = Object.fromEntries(index.reads.map((entry) => [entry.name, entry]));
@@ -451,7 +460,9 @@ describe("answers that refuse, hang or cannot be read", () => {
 			refuse: { "/proxy/network/api/s/": 404, "/proxy/network/api/stat/": 404, "/proxy/network/status": 404, "/integration/v1/info": 403 }
 		});
 		const index = readIndex(outDir);
-		expect(index.note).toMatch(/nothing in this output needs checking for values/);
+		// The S-b note: no answer values, and the Protect bootstrap's field names still need the owner's look.
+		expect(index.note).toMatch(/no answer values are in this output/);
+		expect(index.note).toMatch(/field names still need the owner's look/);
 	});
 });
 
@@ -522,18 +533,18 @@ describe("the base URL is an origin, nothing more (lib-unifi#69 N1)", () => {
 describe("the login outcome", () => {
 	test("a session cookie only", async () => {
 		const { outDir } = await run();
-		expect(readIndex(outDir).login).toEqual({ sessionCookie: true, tokenInBody: false });
+		expect(readIndex(outDir).login).toEqual({ cookie: true, token: false });
 	});
 
 	test("a token in the body only (#39)", async () => {
 		const { outDir } = await run({ cookieless: true, tokenInBody: true });
-		expect(readIndex(outDir).login).toEqual({ sessionCookie: false, tokenInBody: true });
+		expect(readIndex(outDir).login).toEqual({ cookie: false, token: true });
 	});
 
 	test("both — and the token value never appears", async () => {
 		const { outDir } = await run({ tokenInBody: true });
 		const index = readIndex(outDir);
-		expect(index.login).toEqual({ sessionCookie: true, tokenInBody: true });
+		expect(index.login).toEqual({ cookie: true, token: true });
 		expect(readFileSync(join(outDir, "index.json"), "utf8").includes(P.accessToken)).toBe(false);
 	});
 });
