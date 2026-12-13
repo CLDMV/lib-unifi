@@ -373,9 +373,12 @@ describe("what the run writes", () => {
 			matches: { start: false, control: false }
 		});
 		expect(byName["network-sysinfo"].fields).toEqual([{ version: "9.3.43", hostname: "string", name: "string", serial: "string" }]);
-		// The sites read answers a {meta, data} envelope: under R1 a whole envelope collapses to its first container's shape
-		// (lib-unifi#69 r2) — the envelope's field names are hidden with it, the safe side.
-		expect(byName["network-sites"].fields).toEqual({ "{key}": { rc: "string" } });
+		// The sites read answers a {meta, data} envelope: under R1 a whole envelope collapses, with every distinct child shape
+		// under {key} (lib-unifi#69 r3 S2-c) — the envelope keeps its data shape, and no key of it is shown.
+		expect(byName["network-sites"].fields).toEqual({
+			// The row's own `_id` is a data key, so it is replaced inside the row's shape too.
+			"{key}": [{ rc: "string" }, [{ desc: "string", name: "string", role: "string", "{key}": "string" }]]
+		});
 		// The bootstrap: objects keyed by an id, a MAC and a name have their keys replaced.
 		const bootstrapFields = byName["protect-bootstrap"].fields;
 		expect(bootstrapFields.version).toBe("4.1.13");
@@ -604,6 +607,8 @@ describe("a pin error in the middle of the run", () => {
 		expect(index.reads).toHaveLength(2);
 		expect(index.reads[0]).toMatchObject({ name: "control-path", status: "recorded" });
 		expect(index.reads[1]).toMatchObject({ name: "network-api", status: "stopped", reason: "tls pin" });
+		// asked lists what was actually sent — the two no-login asks the run got through, not the whole plan (lib-unifi#69 r3).
+		expect(index.asked["no-login"]).toEqual(["control-path", "network-api"]);
 	});
 });
 

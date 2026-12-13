@@ -164,11 +164,12 @@ function isDataKey(key) {
 /**
  * The shape of one parsed JSON value: field names and types, no values — except a version field's value, and only when it is digits
  * and dots. An object whose values are all containers (objects, arrays or null) is keyed by data, whatever the keys and whatever the
- * rows' shapes (lib-unifi#69 r2 R1): one `{key}` with the first non-null value's shape. That over-hides pure containers like
- * `{ports, system}` and whole `{meta, data}` envelopes — the safe side. The keys of an object of same-typed primitive fields are
- * field names (a flat row such as sysinfo's), so they stay; a map keyed by names whose values are primitives is the one thing no
- * shape rule can tell from field names, so its path goes to the summary's `check` list (lib-unifi#69 r2 S-a) for the owner to look
- * at by hand.
+ * rows' shapes (lib-unifi#69 r2 R1): one `{key}` carrying every distinct child shape, deduplicated (lib-unifi#69 r3 S2-c) — an
+ * envelope keeps its `data` shape beside its `meta` shape, and no child key is shown. A null carries no shape, so an all-null map is
+ * `{key}: "null"`. That over-hides pure containers like `{ports, system}` — the safe side. The keys of an object of primitive fields
+ * are field names (a flat row such as sysinfo's), so they stay; a map keyed by names whose values are primitives or null, in any
+ * mix, is the thing no shape rule can tell from field names (lib-unifi#69 r3 W1), so its path goes to the summary's `check` list
+ * (lib-unifi#69 r2 S-a) for the owner to look at by hand.
  * @param {any} value
  * @param {string|undefined} key the key the value sits under (the version rule reads it)
  * @param {string} path the path so far, relative to the answer's fields (`users.{key}.aliases`)
@@ -186,15 +187,26 @@ function shapeValue(value, key, path = "", check = null) {
 	const keys = Object.keys(value);
 	// Every value a container — objects, arrays and null, no primitive among them: the keys are data, whatever their key sets.
 	if (keys.length > 0 && keys.every((k) => value[k] === null || typeof value[k] === "object")) {
-		const first = keys.map((k) => value[k]).find((row) => row !== null);
-		// At the root the collapsed child is named {key} outright; deeper in it hangs off the parent's path.
-		return first === undefined ? { "{key}": "null" } : { "{key}": shapeValue(first, undefined, path ? `${path}.{key}` : "{key}", check) };
+		// At the root the collapsed child is named {key} outright; deeper in it hangs off the parent's path. Each non-null child is
+		// visited once, its shape kept when it is the first of its kind (lib-unifi#69 r3 S2-c).
+		const shapes = [];
+		for (const row of keys.map((k) => value[k])) {
+			if (row === null) continue;
+			const shape = shapeValue(row, undefined, path ? `${path}.{key}` : "{key}", check);
+			const text = JSON.stringify(shape);
+			if (!shapes.some((entry) => entry.text === text)) shapes.push({ text, shape });
+		}
+		return shapes.length === 0
+			? { "{key}": "null" }
+			: shapes.length === 1
+				? { "{key}": shapes[0].shape }
+				: { "{key}": shapes.map((entry) => entry.shape) };
 	}
-	// Every value one plain primitive type — a possible name→value map, which no shape rule can tell from a flat row of fields.
-	if (check !== null && keys.length > 0) {
-		const first = typeof value[keys[0]];
-		if ((first === "string" || first === "number" || first === "boolean") && keys.every((k) => typeof value[k] === first))
-			check.push(path || "(root)");
+	// Every value a primitive or null, in any mix — a possible name→value map, which no shape rule can tell from a flat row of
+	// fields (lib-unifi#69 r3 W1).
+	if (check !== null && keys.length > 0 && keys.every((k) => value[k] === null || typeof value[k] !== "object")) {
+		const own = path || "(root)";
+		if (!check.includes(own)) check.push(own);
 	}
 	const out = {};
 	let dataSeen = false;
@@ -657,6 +669,7 @@ export function protectSender({ fetch: send, baseUrl, site = "default", credenti
 	const afterLogin = { count: 0 };
 	// The reads asked without a login so far: once per read, before the login (lib-unifi#69 r2 S-d).
 	const noLoginAsked = new Set();
+	const noLoginSent = [];
 	const headersFor = (variant) => {
 		if (variant === "no-login") return { "Accept": "application/json" };
 		if (variant === "key") return { "Accept": "application/json", ...(credentials.apiKey ? { "X-API-KEY": credentials.apiKey } : {}) };
@@ -680,6 +693,9 @@ export function protectSender({ fetch: send, baseUrl, site = "default", credenti
 			if (loginOnce.sent) throw fixedError("the without-login asks go before the login");
 			if (noLoginAsked.has(entry.name)) throw fixedError(`${entry.name} is asked without a login once per run`);
 			noLoginAsked.add(entry.name);
+			// What was actually sent, for the index's asked list (lib-unifi#69 r3): a run that stops part-way does not claim the
+			// reads it never asked.
+			noLoginSent.push(entry.name);
 		} else {
 			if (variant === "key" && entry.lane !== "official") throw fixedError("only an official read carries the API key");
 			if (!loginOnce.sent) throw fixedError("the session and key reads are asked after the login");
@@ -714,8 +730,10 @@ export function protectSender({ fetch: send, baseUrl, site = "default", credenti
 		}
 		return { response, text };
 	}
-	// The login's outcome, for the run's index: what the login gave, never the token itself.
+	// The login's outcome, for the run's index: what the login gave, never the token itself. The without-login asks that actually
+	// went out, for the index's asked list (lib-unifi#69 r3).
 	ask.state = state;
+	ask.noLoginSent = noLoginSent;
 	return ask;
 }
 
@@ -792,7 +810,7 @@ export async function recordProtectOnly({
 			role: meta.role,
 			files: ["index.json"],
 			login: { cookie: ask.state.cookie !== "", token: ask.state.tokenInBody },
-			asked: { "no-login": noLoginSteps.map((step) => step.read.name) },
+			asked: { "no-login": ask.noLoginSent },
 			// The possible name→value maps, by their path in `reads`, for the owner to look at by hand (lib-unifi#69 r2 S-a).
 			check: checks,
 			...(note ? { note } : {}),
@@ -812,8 +830,14 @@ export async function recordProtectOnly({
 		try {
 			const { response, text } = await ask(read.name, { variant });
 			if (read.name === "control-path") controlText = text;
-			const summary = summarizeAnswer({ status: response.status, contentType: response.headers.get("content-type"), text, controlText });
-			for (const path of summary.check) checks.push(`reads[${entryIndex}].fields.${path}`);
+			const { check: checkPaths, ...summary } = summarizeAnswer({
+				status: response.status,
+				contentType: response.headers.get("content-type"),
+				text,
+				controlText
+			});
+			// The possible name maps go to the index's top-level `check` list only (lib-unifi#69 r3): the per-entry copy is not kept.
+			for (const path of checkPaths) checks.push(`reads[${entryIndex}].fields.${path}`);
 			Object.assign(entry, {
 				status: "recorded",
 				...summary

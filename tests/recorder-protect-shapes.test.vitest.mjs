@@ -120,10 +120,11 @@ describe("objects keyed by data have their keys replaced", () => {
 	});
 
 	test("rows that are not all the same shape are replaced like the rest (lib-unifi#69 R1)", () => {
-		// Real rows differ per row (optional fields): the keys are data whatever their key sets.
+		// Real rows differ per row (optional fields): the keys are data whatever their key sets, and every distinct row shape is
+		// written under {key}, deduplicated (lib-unifi#69 r3 S2-c).
 		const users = summary({ users: { examplehost: { role: "admin" }, alicename: { role: "viewer", email: "x" } }, count: 2 });
-		expect(users.fields.users).toEqual({ "{key}": { role: "string" } });
-		// A row that is null is no reason to keep the names.
+		expect(users.fields.users).toEqual({ "{key}": [{ role: "string" }, { role: "string", email: "string" }] });
+		// A row that is null is no reason to keep the names (a null carries no shape).
 		const cameras = summary({ cameras: { frontdoorcam: { id: 1 }, garagecam: null }, count: 2 });
 		expect(cameras.fields.cameras).toEqual({ "{key}": { id: "number" } });
 		// An array value is a container, not a field: the keys are data.
@@ -132,9 +133,10 @@ describe("objects keyed by data have their keys replaced", () => {
 	});
 
 	test("a pure container collapses too (lib-unifi#69 R1, the cut's cost)", () => {
-		// An envelope whose values are all objects/arrays — {meta, data} — collapses; the list's shape is hidden with it.
+		// An envelope whose values are all objects/arrays — {meta, data} — collapses, with every distinct child shape under {key}
+		// (lib-unifi#69 r3 S2-c): the envelope keeps its data shape, no key is shown.
 		const envelope = summary({ meta: { rc: "ok" }, data: [{ role: "admin" }] });
-		expect(envelope.fields).toEqual({ "{key}": { rc: "string" } });
+		expect(envelope.fields).toEqual({ "{key}": [{ rc: "string" }, [{ role: "string" }]] });
 	});
 
 	test("a map keyed by names whose values are primitives is the known trade-off: the keys are written, and the path goes to check (lib-unifi#69 S-a)", () => {
@@ -147,12 +149,23 @@ describe("objects keyed by data have their keys replaced", () => {
 		expect(one.check).toEqual(["roles"]);
 	});
 
+	test("a map whose values are primitives and null in any mix goes to check too (lib-unifi#69 r3 W1)", () => {
+		// A null value is no shape rule's friend either: the names are written and the path goes to check, like the one-type maps.
+		const seen = summary({ seen: { alicename: "x", bobname: null }, count: 2 });
+		expect(seen.fields.seen).toEqual({ alicename: "string", bobname: "null" });
+		expect(seen.check).toEqual(["seen"]);
+		const flags = summary({ flags: { alicename: "x", bobname: 3 }, count: 2 });
+		expect(flags.fields.flags).toEqual({ alicename: "string", bobname: "number" });
+		expect(flags.check).toEqual(["flags"]);
+	});
+
 	test("check paths carry no leading dot at the root; a bare array's element is the root itself (lib-unifi#69 r2 S-a)", () => {
-		// A whole-body collapse: the collapsed child is named {key}, never .{key} — the index prefixes `reads[i].fields.` onto
-		// these paths, and a leading dot would write `reads[i].fields..{key}`.
+		// A whole-body collapse: the collapsed children are named {key}, never .{key} — the index prefixes `reads[i].fields.` onto
+		// these paths, and a leading dot would write `reads[i].fields..{key}`. Every distinct child shape is written (lib-unifi#69
+		// r3 S2-c), and each child's possible name map is in check.
 		const envelope = summary({ meta: { rc: "ok" }, data: { roles: { alice: "admin", bob: "viewer" } } });
-		expect(envelope.fields).toEqual({ "{key}": { rc: "string" } });
-		expect(envelope.check).toEqual(["{key}"]);
+		expect(envelope.fields).toEqual({ "{key}": [{ rc: "string" }, { "{key}": { alice: "string", bob: "string" } }] });
+		expect(envelope.check).toEqual(["{key}", "{key}.{key}"]);
 		// A bare array: the fields value IS the array, so its element's path is the root — (root), never [].
 		const bare = summary([{ role: "admin" }, { role: "viewer" }]);
 		expect(bare.check).toEqual(["(root)"]);
