@@ -20,42 +20,46 @@
  */
 
 import { createServer } from "node:net";
+import { createSocket } from "node:dgram";
 import { createServer as createHttpsServer } from "node:https";
 
 /**
  * The dead proxy: the browser's only network setting. It accepts, counts, and destroys every socket; it never forwards, never
- * answers, and records nothing but counts and the proof names it was given.
- * @param {{ names?: string[] }} options the proof names to count (their bytes are never recorded)
- * @returns {{ port: number, count: () => number, seen: (name: string) => number, close: () => Promise<void> }}
+ * answers, and records nothing but the count.
+ * @returns {{ port: number, count: () => number, close: () => Promise<void> }}
  */
-export function startDeadProxy({ names = [] } = {}) {
+export function startDeadProxy() {
 	let connections = 0;
-	const hits = Object.fromEntries(names.map((name) => [name, 0]));
 	const server = createServer((socket) => {
 		connections++;
-		socket.on("data", (chunk) => {
-			const text = chunk.toString("latin1");
-			for (const name of names) if (text.includes(name)) hits[name]++;
-		});
 		// Refuse everything: the socket is destroyed as soon as it has been counted.
 		socket.destroy();
 	});
 	server.on("error", () => {});
-	return listenOn(server, { count: () => connections, seen: (name) => hits[name] ?? 0 });
+	return listenOn(server, { count: () => connections });
 }
 
 /**
- * The port where nothing may ever connect: WebRTC and WebTransport aim here, and the proof requires the count to stay at zero.
+ * The port where nothing may ever arrive: WebRTC's STUN and TURN bindings and WebTransport's QUIC packets are UDP, so the port is a
+ * UDP socket, and the proof requires its count to stay at zero (lib-unifi#70 r1 M4).
  * @returns {{ port: number, count: () => number, close: () => Promise<void> }}
  */
 export function startEmptyPort() {
-	let connections = 0;
-	const server = createServer((socket) => {
-		connections++;
-		socket.destroy();
+	let datagrams = 0;
+	const socket = createSocket("udp4");
+	socket.on("message", () => datagrams++);
+	socket.on("error", () => {});
+	return new Promise((resolve, reject) => {
+		socket.once("error", reject);
+		socket.bind(0, "127.0.0.1", () => {
+			const { port } = socket.address();
+			resolve({
+				port,
+				count: () => datagrams,
+				close: () => new Promise((done) => socket.close(() => done()))
+			});
+		});
 	});
-	server.on("error", () => {});
-	return listenOn(server, { count: () => connections });
 }
 
 /**

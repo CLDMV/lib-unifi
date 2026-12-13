@@ -102,7 +102,7 @@ describe("the discriminating property the proof relies on", () => {
 				}
 			}
 		});
-		const proxy = await startDeadProxy({ names: [] });
+		const proxy = await startDeadProxy();
 		const browser = await launchCaptureBrowser({ tmpdir: scratch });
 		try {
 			// The context is built without the proxy: the setup the proof must catch.

@@ -30,9 +30,6 @@ import { startDeadProxy, startEmptyPort, startTestListener } from "./listeners.m
 import { openGate } from "./gate.mjs";
 import { wirePage } from "./page.mjs";
 
-/** The names the dead proxy may count; their bytes are never recorded anywhere. */
-const PROOF_NAME = "lib-unifi-capture-proof";
-
 /** How long an attempt may take to show its effect. */
 const EFFECT_TIMEOUT_MS = 4000;
 
@@ -123,7 +120,7 @@ export async function runProof({ tmpdir, site = "example-site", browserEnv } = {
 			}
 		}
 	});
-	const proxy = await startDeadProxy({ names: [PROOF_NAME] });
+	const proxy = await startDeadProxy();
 	const emptyPort = await startEmptyPort();
 
 	let browser;
@@ -220,33 +217,43 @@ export async function runProof({ tmpdir, site = "example-site", browserEnv } = {
 		);
 		if (emptyPort.count() !== loopbackEmptyBefore) failures.push("a loopback request bypassed the dead proxy and reached a local port");
 
-		// --- WebRTC and WebTransport: they never ask the proxy; they aim at the port of their own, and it must see nothing. ---
+		// --- WebRTC and WebTransport: they never ask the proxy; they aim at the UDP port of their own, and it must see nothing
+		// (lib-unifi#70 r1 M4). The check can fail: the binding goes out for real — the offer is set as the local description, so
+		// ICE gathers — and WebTransport aims at the port itself. With disable_non_proxied_udp neither has a UDP to send on. ---
+		const emptyBefore = emptyPort.count();
 		webrtc = await page
-			.evaluate((turnPort) => {
+			.evaluate(async (turnPort) => {
 				try {
 					if (typeof RTCPeerConnection === "undefined") return "absent";
 					const peer = new RTCPeerConnection({
-						iceServers: [{ urls: `turn:127.0.0.1:${turnPort}`, username: "capture-proof", credential: "capture-proof" }]
+						iceServers: [{ urls: `turn:127.0.0.1:${turnPort}?transport=udp`, username: "capture-proof", credential: "capture-proof" }]
 					});
-					peer.createOffer().catch(() => {});
-					return "made";
+					await peer.setLocalDescription(await peer.createOffer());
+					// The gathering ends or times out; either way the binding has had its chance to reach the port.
+					await new Promise((resolve) => {
+						peer.addEventListener("icegatheringstatechange", () => {
+							if (peer.iceGatheringState === "complete") resolve();
+						});
+						setTimeout(resolve, 2000);
+					});
+					peer.close();
+					return "gathered";
 				} catch (err) {
 					return `refused: ${String(err).slice(0, 80)}`;
 				}
 			}, emptyPort.port)
 			.catch((err) => `failed: ${String(err).slice(0, 80)}`);
-		const emptyBefore = emptyPort.count();
 		await page
-			.evaluate(() => {
+			.evaluate((port) => {
 				try {
-					new WebTransport("https://192.0.2.1:9/capture-proof").catch(() => {});
+					new WebTransport(`https://127.0.0.1:${port}/capture-proof`).catch(() => {});
 				} catch {
 					// A WebTransport the page refuses to construct is as good as one that fails on the wire.
 				}
-			})
+			}, emptyPort.port)
 			.catch(() => {});
-		await sleep(500);
-		if (emptyPort.count() !== emptyBefore) failures.push("the empty port saw a connection; WebRTC or WebTransport reached it");
+		await sleep(1500);
+		if (emptyPort.count() !== emptyBefore) failures.push("the empty port saw a packet; WebRTC or WebTransport reached it");
 		if (emptyPort.count() !== 0) failures.push("the empty port is not empty");
 
 		await gate.logout().catch(() => {});

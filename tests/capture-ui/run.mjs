@@ -296,7 +296,7 @@ export async function runCapture({
 	}
 
 	// The run's browser, the same builder as the proof's.
-	proxy = await startDeadProxy({ names: [] });
+	proxy = await startDeadProxy();
 	browser = await launchImpl({ tmpdir: temp.path });
 	context = await makeContextImpl(browser, { proxyPort: proxy.port });
 	const mode = discover ? "discover" : "exact";
