@@ -186,6 +186,27 @@ describe("the answers a RADIUS batch reports (lib-unifi#68)", () => {
 		await unifi.slothlet.shutdown();
 	});
 
+	test("a standalone batch stopped by a non-JSON answer has a clean cause, and the failed entry's answer carries the raw text", async () => {
+		const routes = [
+			rowRoute("row-1", rowAnswer(1)),
+			rowRoute("row-2", { fail: true, status: 400, raw: HTML }),
+			rowRoute("row-3", rowAnswer(3)),
+			rowRoute("row-4", rowAnswer(4))
+		];
+		const { unifi } = await open("legacy", { extraRoutes: routes });
+		const err = await unifi.radius.users.create(CREATE_ROWS).catch((caught) => caught);
+		expect(err).toMatchObject({ code: "BATCH_PARTIAL", failedIndex: 1, total: 4 });
+		expect(err.message).not.toContain("CTRLTEXT");
+		expect(err.cause.message).not.toContain("CTRLTEXT");
+		expect(err.cause.message).toMatch(/answered 400 with a body that is not JSON\b/);
+		expect(err.cause.stack).not.toContain("CTRLTEXT");
+		expect(inspect(err.cause, { showHidden: true, depth: 6 })).not.toContain("CTRLTEXT");
+		expect(err.answers).toHaveLength(2);
+		expect(err.answers[0]).toEqual(rowAnswer(1));
+		expect(err.answers[1]).toEqual({ status: 400, body: HTML });
+		await unifi.slothlet.shutdown();
+	});
+
 	test("a full standalone apply batch answers each entry with its own row's answer", async () => {
 		const routes = [rowRoute("row-1", rowAnswer(1)), rowRoute("row-2", rowAnswer(2)), rowRoute("row-3", rowAnswer(3))];
 		const { unifi } = await open("legacy", { extraRoutes: routes });

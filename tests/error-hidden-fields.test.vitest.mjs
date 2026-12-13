@@ -31,11 +31,12 @@ const listRoute = (rows) => ({
 	path: /\/(radius\/users|rest\/(radiususer|account))$/,
 	body: { meta: { rc: "ok" }, data: rows }
 });
-const writeFail = (status = 400) => ({
+const HTML = "<html><body>oops CTRLTEXT example-pass-a</body></html>";
+const writeFail = ({ status = 400, raw } = {}) => ({
 	path: /\/(radius\/users|rest\/(radiususer|account))/,
 	match: ({ init }) => ["POST", "PUT", "DELETE"].includes((init?.method ?? "GET").toUpperCase()),
 	status,
-	body: CONSOLE_ENVELOPE
+	...(raw !== undefined ? { body: raw } : { body: CONSOLE_ENVELOPE })
 });
 const rowRoute = (name, answer) => ({
 	method: "POST",
@@ -61,6 +62,18 @@ describe("an error's hidden fields stay hidden from showHidden (lib-unifi#68 S6)
 		const err = await unifi.radius.users.create([{ name: "row-1", x_password: "example-pass-a" }]).catch((caught) => caught);
 		expect(err.code).toBe("API_ERROR");
 		expect(err.body).toEqual(CONSOLE_ENVELOPE);
+		expect(inspect(err, { showHidden: true, depth: 6 })).not.toContain("CTRLTEXT");
+		expect(inspect(err, { showHidden: true, depth: 6 })).not.toContain("example-pass-a");
+		expect(inspect(err)).not.toContain("CTRLTEXT");
+		expect(JSON.stringify(err)).not.toContain("CTRLTEXT");
+		await unifi.slothlet.shutdown();
+	});
+
+	test("a TransportError's raw body is not in a showHidden inspect, and still reads", async () => {
+		const { unifi } = await open({ extraRoutes: [writeFail({ raw: HTML })] });
+		const err = await unifi.radius.users.create([{ name: "row-1", x_password: "example-pass-a" }]).catch((caught) => caught);
+		expect(err.code).toBe("TRANSPORT_BODY_UNPARSEABLE");
+		expect(err.body).toBe(HTML);
 		expect(inspect(err, { showHidden: true, depth: 6 })).not.toContain("CTRLTEXT");
 		expect(inspect(err, { showHidden: true, depth: 6 })).not.toContain("example-pass-a");
 		expect(inspect(err)).not.toContain("CTRLTEXT");

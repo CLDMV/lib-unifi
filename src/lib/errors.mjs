@@ -80,8 +80,18 @@ export class ApiError extends UnifiError {
 	}
 }
 
-/** The transport itself failed: the injected fetch threw or the body was unusable. */
-export class TransportError extends UnifiError {}
+/**
+ * The transport itself failed: the injected fetch threw or the body was unusable. When the console's answer was not JSON, the raw text
+ * rides the error as `body` — kept off the enumerable surface (whatever the console echoed, passwords included), so printing the error,
+ * `JSON.stringify`, a plain `util.inspect` and a `showHidden` one never show it; `error.body` reads it. The failed request's `status`,
+ * `method` and `url` ride the error as ordinary fields, as `ApiError`'s do.
+ */
+export class TransportError extends UnifiError {
+	/** The console's raw answer text, read off the hidden-fields map: `error.body`. Null when the answer was never set. */
+	get body() {
+		return HIDDEN_FIELDS.get(this) ?? null;
+	}
+}
 
 /** The probed capability for an operation is unavailable (or no credentials cover it). */
 export class CapabilityError extends UnifiError {
@@ -224,4 +234,17 @@ export function isUnifiError(err, code) {
 	const shaped = err instanceof Error && UNIFI_ERROR_NAMES.has(err.name) && typeof err.code === "string";
 	if (!shaped) return false;
 	return code === undefined || err.code === code;
+}
+
+/**
+ * Stores a value in an error's hidden-fields map — the same map the `body`/`answers` getters read — instead of an own property, so the
+ * value stays off `util.inspect` with `showHidden` too. Callers outside this module attach hidden fields with this, never with
+ * `defineProperty`.
+ * @param {Error} error
+ * @param {unknown} value
+ * @returns {Error} the same error
+ */
+export function setHiddenField(error, value) {
+	HIDDEN_FIELDS.set(error, value);
+	return error;
 }

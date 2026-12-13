@@ -13,7 +13,7 @@
  *
  */
 
-import { ApiError, AuthError, CapabilityError, TransportError, ValidationError, findTlsPinError } from "./errors.mjs";
+import { ApiError, AuthError, CapabilityError, TransportError, ValidationError, findTlsPinError, setHiddenField } from "./errors.mjs";
 import {
 	CONTROL_PATH,
 	PROXY_NETWORK_PATH,
@@ -213,10 +213,9 @@ function tagRoute(error, routeId) {
 	return error;
 }
 
-/** Attaches the raw answer text to an error non-enumerably, as `ApiError.body` holds the parsed answer. */
+/** Attaches the raw answer text to an error's hidden-fields map, as `ApiError.body` holds the parsed answer (off showHidden too). */
 function withRawBody(error, text) {
-	Object.defineProperty(error, "body", { value: text, enumerable: false, writable: true, configurable: true });
-	return error;
+	return setHiddenField(error, text);
 }
 
 /** The most a data answer may hold (legacy and official): above the largest real list a controller sends (a device row runs to tens of KB), far below what could exhaust memory. Not configurable. */
