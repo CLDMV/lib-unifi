@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T14:37:38-08:00 (1797115058)
+ *	@Last modified time: 2026-12-12T19:50:45-08:00 (1797133845)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -23,6 +23,7 @@ import { findTlsPinError } from "./errors.mjs";
 import { ROWS } from "./rows/table.mjs";
 import { orderRows } from "./select.mjs";
 import { classify, envelopeError } from "./classify.mjs";
+import { classifyEndpointVersion, FORWARD_DOMAIN_SINCE, hasForwardDomain, versionNumber } from "./drivers/network/facts.mjs";
 
 /**
  * @fileoverview The capability probe — the port of unifi-cli's endpoint-type
@@ -45,33 +46,15 @@ import { classify, envelopeError } from "./classify.mjs";
  *    records live on `v2/api/site/{site}/static-dns` (UniFi OS) or
  *    `api/s/{site}/rest/static-dns` (older). Each ready family is tried in the walk's order and the first to answer is named in
  *    `dns.family`; a reachable static-dns collection classifies `dns.records: "legacy"`, and classifies `dns.forward: "legacy"` only
- *    when the Network application version is known to carry Forward Domain (>= 9), else `"none"`.
+ *    when the Network application version carries Forward Domain (the drivers' fact), else `"none"`.
  *    The Network version the `controller` block reports is read from the first source that has one: the official `/info`, sysinfo,
  *    the `stat/sites` row (read only when sysinfo had none) and, last, the `/status` document's `meta.server_version` (one GET, sent
  *    only when no source before it gave a version). The Protect bootstrap never feeds it.
  * 3. **None**: neither surface answered, or no credentials were given.
+ *
+ * The version bounds the probe decides from — the 7.4 UniFi OS split and Forward Domain from 9.0 — are facts of the Network drivers
+ * (`drivers/network/facts.mjs`, lib-unifi#63 step 4), read with unifi-cli's parseFloat; the probe asks for them and adds nothing.
  */
-
-/**
- * Parses a controller version into a comparable number the way unifi-cli does
- * (`parseFloat(version)`): "7.4.187" -> 7.4, "9.0.180" -> 9, null -> NaN. The
- * major-only parse was a regression — 7.4-7.x are UniFi OS builds and must
- * classify `unifi_os_v2`.
- * @param {string|null} version
- * @returns {number} NaN when the version is unreadable
- */
-function versionNumber(version) {
-	return Number.parseFloat(String(version ?? ""));
-}
-
-/**
- * unifi-cli's endpoint-version rule: Network 7.4 and later run UniFi OS.
- * @param {string|null} version
- * @returns {"unifi_os_v2"|"unifi_os_v1"}
- */
-export function classifyEndpointVersion(version) {
-	return versionNumber(version) >= 7.4 ? "unifi_os_v2" : "unifi_os_v1";
-}
 
 /**
  * True when a legacy GET answered 2xx with a body. A dedicated helper so each
@@ -284,16 +267,16 @@ async function probeLegacy(siteKey, official = null) {
 				// The family that answered (`static-dns:v2` or `static-dns:rest`), or null.
 				family: staticDnsFamily,
 				records: staticDnsReachable,
-				// Forward Domain needs a 9.x Network application (plan §1); when the
+				// Forward Domain needs a Network application that carries it (the fact, plan §1); when the
 				// version is unreadable the probe refuses to claim it. `forwardReason`
 				// says why the verdict is not a store: the DNS store could not be read,
-				// the Network version could not be read, or it is older than 9.
-				forward: staticDnsReachable && versionNumber(networkVersion) >= 9,
+				// the Network version could not be read, or it is older than the fact's floor.
+				forward: staticDnsReachable && hasForwardDomain(networkVersion),
 				forwardReason: !staticDnsReachable
 					? "dns-unread"
 					: Number.isNaN(versionNumber(networkVersion))
 						? "version-unread"
-						: versionNumber(networkVersion) < 9
+						: versionNumber(networkVersion) < versionNumber(FORWARD_DOMAIN_SINCE)
 							? "version-too-old"
 							: null
 			}

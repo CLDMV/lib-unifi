@@ -6,8 +6,8 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-12-09T18:31:42-08:00 (1796869902)
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-12T19:50:44-08:00 (1797133844)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,17 +20,18 @@
  * `"legacy"` or `"none"`), and `via` (`"auto"` | `"official"` | `"legacy"`) lets the caller override.
  *
  * Official support is a table decision, never a probe (a write cannot be probed read-only): `OFFICIAL_IP_SINCE` names, per
- * write, the first Network application version whose Integration API carries it, and stays `null` until one does. The
- * moment a version publishes one, the table gets the version and the library gets the route; nothing else changes. (The official network
+ * write, the first Network application version whose Integration API carries it, and stays `null` until one does. The fact lives
+ * with the Network drivers' facts (`drivers/network/facts.mjs`, lib-unifi#63 step 4) and is re-exported here; the moment a version
+ * publishes one, the fact gets the version and the library gets the route; nothing else changes. (The official network
  * `dhcpConfiguration`, set with `PUT networks`, 10.0.162 and later, has no static leases, reservations or MAC to IP mappings in any version
  * 9.0.99 to 11.1.61, so it is not an address write either.)
  */
 
 import { CapabilityError, ValidationError } from "./errors.mjs";
 import { hasLegacySession } from "./legacy-session.mjs";
+import { OFFICIAL_IP_SINCE } from "./drivers/network/facts.mjs";
 
-/** First application version whose Integration API sets this address (null: none published). */
-export const OFFICIAL_IP_SINCE = Object.freeze({ device: null, client: null });
+export { OFFICIAL_IP_SINCE };
 const VIAS = new Set(["auto", "official", "legacy"]);
 
 /**
