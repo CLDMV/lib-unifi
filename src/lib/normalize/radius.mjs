@@ -93,13 +93,20 @@ export function radiusUserBody(data, endpointVersion) {
 }
 
 /**
- * The request bodies a RADIUS create sends: one array body on the UniFi OS surfaces, one
- * single-object body per row on the standalone `legacy` surface, in order.
- * @param {object|object[]} data one row or an array of rows
- * @param {string|null} endpointVersion the probed endpoint version
- * @returns {Array<object|object[]>}
- * @throws {ValidationError} on no rows or a row that is not an object
+ * Refuses a row whose `_id` differs from the id the route carries (the update rows whose path has `{id}`).
+ * @param {object[]|object} body
+ * @param {string} id
+ * @returns {object[]|object} the body, as given
+ * @throws {ValidationError} VALIDATION_BODY
  */
-export function radiusUserCreateBodies(data, endpointVersion) {
-	return endpointVersion === "legacy" ? radiusObjectBodies(data) : [radiusArrayBody(data)];
+export function sameId(body, id) {
+	for (const row of Array.isArray(body) ? body : [body]) {
+		if (row._id !== undefined && row._id !== id) {
+			throw new ValidationError(
+				"VALIDATION_BODY",
+				`a row's _id (${JSON.stringify(row._id)}) differs from the id argument (${JSON.stringify(id)})`
+			);
+		}
+	}
+	return body;
 }
