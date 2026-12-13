@@ -420,6 +420,10 @@ export function createLegacyAuth(auth) {
 
 		// --- Step 1: the UniFi OS console driver's login (the baseUrl's own port, 443 by default) ---
 		const os = await consoleLoginAttempt(attempt);
+		// r7 M-1, the step-1 await boundary: the shutdown landed while the UniFi OS login was on the wire — the attempt has resolved, and
+		// nothing of it is kept. Checked BEFORE the session write, so the refusal is login's own boundary (the sweep pins that frame) and
+		// never a late session write's — and step 2, the password body POST to :8443, never runs.
+		if (closed) throw shutdownRefusal();
 		if (os.session) {
 			startSession(key, os.session);
 			epoch += 1;
@@ -432,24 +436,18 @@ export function createLegacyAuth(auth) {
 		// and if neither step succeeds the mismatch is thrown, not an AuthError that reads as a refused password.
 		const osPinError = os.pinError ?? null;
 
-		// r7 M-1, the step-1 await boundary: the shutdown landed while the UniFi
-		// OS login was on the wire — the credentials are already gone, so no
-		// session is stored (setSession refuses too) and step 2 — the password
-		// body POST to :8443 — never runs.
-		if (closed) throw shutdownRefusal();
-
 		// --- Step 2: the standalone driver's login on :8443 ---
 		const legacy = await standaloneLoginAttempt(attempt);
+		// r7 M-1, the step-2 await boundary: the shutdown landed while the
+		// legacy attempt was on the wire — the attempt has resolved and nothing
+		// of it is kept. This very throw is the answer, never AUTH_LOGIN_FAILED.
+		if (closed) throw shutdownRefusal();
 		if (legacy.session) {
 			startSession(key, legacy.session);
 			epoch += 1;
 			// A summary here too — the unifises cookie stays in the session.
 			return { loginType: "legacy" };
 		}
-		// r7 M-1, the step-2 await boundary: the shutdown landed while the
-		// legacy attempt was on the wire — the shutdown refusal (this very
-		// throw, or setSession's) is the answer, never AUTH_LOGIN_FAILED.
-		if (closed) throw shutdownRefusal();
 		endSession(key);
 		const pinFailure = osPinError ?? findTlsPinError(legacy.error);
 		if (pinFailure) throw pinFailure;
