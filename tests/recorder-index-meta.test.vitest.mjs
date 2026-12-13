@@ -123,6 +123,21 @@ describe("the Network version in index.json", () => {
 		const { outDir } = await run({ info: { applicationVersion: "9.0.114", hostname: P.host } });
 		expect(readIndex(outDir).networkVersion).toBe("9.0.114");
 	});
+
+	test("a four-part value looks like an address and is not written (lib-unifi#69 N2)", async () => {
+		const { outDir } = await run({ sysinfo: [{ version: "1.2.3.4" }], sites: null });
+		expect(readIndex(outDir).networkVersion).toBe("unknown");
+	});
+
+	test("a bare number is not a version (lib-unifi#69 N3)", async () => {
+		const { outDir } = await run({ sysinfo: [{ version: "1720000000" }], sites: null });
+		expect(readIndex(outDir).networkVersion).toBe("unknown");
+	});
+
+	test("a two-part version is still a version", async () => {
+		const { outDir } = await run({ sysinfo: [{ version: "9.3" }], sites: null });
+		expect(readIndex(outDir).networkVersion).toBe("9.3");
+	});
 });
 
 describe("the account's role in index.json", () => {

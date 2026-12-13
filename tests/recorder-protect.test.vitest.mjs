@@ -91,13 +91,15 @@ function answer(path) {
 
 /**
  * A mock fetch: answers from `answer()`, keeps every call, and sends nothing anywhere. `refuse` maps a path fragment to a status,
- * `throwing` and `hang` list path fragments, `unreadable` maps one to a body that is not JSON.
+ * `throwing` and `hang` list path fragments, `unreadable` maps one to a body that is not JSON, and `stallBody` lists fragments whose
+ * answer's headers arrive but whose body never does (lib-unifi#69 M1).
  */
 function mockFetch({
 	refuse = {},
 	throwing = [],
 	hang = [],
 	unreadable = {},
+	stallBody = [],
 	cookieless = false,
 	tokenInBody = false,
 	failLogin = false
@@ -109,6 +111,7 @@ function mockFetch({
 		const path = new URL(String(url)).pathname;
 		if (method === "POST" && path === "/api/auth/login") {
 			if (failLogin) return new Response("{}", { status: 403 });
+			if (stallBody.some((needle) => path.includes(needle))) return stalledResponse();
 			const headers = {};
 			if (!cookieless) headers["set-cookie"] = `TOKEN=${P.cookie}; path=/; httponly`;
 			headers["x-csrf-token"] = P.csrf;
@@ -118,11 +121,24 @@ function mockFetch({
 			if (path.includes(needle)) return new Response('{"detail":"refused"}', { status });
 		if (throwing.some((needle) => path.includes(needle))) throw new TypeError(`boom ${P.host} ${P.ip}`);
 		if (hang.some((needle) => path.includes(needle))) return new Promise(() => {});
+		if (stallBody.some((needle) => path.includes(needle))) return stalledResponse();
 		for (const [needle, body] of Object.entries(unreadable))
 			if (path.includes(needle)) return new Response(body, { status: 200, headers: { "content-type": "application/json" } });
 		return answer(path);
 	};
 	return { fetch: fetchMock, calls };
+}
+
+/** A 200 whose headers arrive and whose body never does: one byte, then the stream stays open (lib-unifi#69 M1). */
+function stalledResponse() {
+	return new Response(
+		new ReadableStream({
+			start(controller) {
+				controller.enqueue(new TextEncoder().encode("{"));
+			}
+		}),
+		{ status: 200, headers: { "content-type": "application/json" } }
+	);
 }
 
 let scratch;
@@ -164,23 +180,27 @@ describe("the frozen request list", () => {
 		}
 	});
 
-	test("the run logs in once and asks the trimmed plan: the without-login asks are left out, and index.json says which", async () => {
+	test("the plan asks every read first without a login, then the login, then with the session (lib-unifi#69 S4)", async () => {
 		const { requests, calls, outDir } = await run();
 		const nonGet = requests.filter((request) => request.method !== "GET");
 		expect(nonGet).toHaveLength(1);
 		expect(nonGet[0]).toMatchObject({ method: "POST", pattern: "/api/auth/login", lane: "login" });
+		// The login is the tenth request: nine without-login asks go first — the comparison with the session asks is the point.
+		expect(requests[9]).toBe(nonGet[0]);
 		expect(calls.filter((call) => call.method === "POST")).toHaveLength(1);
-		// The reads: nine names, `info` asked twice (with the session, then with the API key).
 		const gets = requests.filter((request) => request.method === "GET");
-		expect(gets).toHaveLength(10);
+		expect(gets).toHaveLength(19); // 9 without a login + 9 with the session + 1 with the API key
+		// The first nine are the without-login asks, in the frozen list's order.
+		expect(gets.slice(0, 9).map((request) => request.pattern)).toEqual(recorder.PROTECT_READS.map((read) => read.path));
 		const names = gets.map((request) => request.pattern);
 		for (const read of recorder.PROTECT_READS) expect(names, read.name).toContain(read.path);
-		expect(names.filter((path) => path === "/proxy/network/integration/v1/info")).toHaveLength(2);
+		expect(names.filter((path) => path === "/proxy/network/integration/v1/info")).toHaveLength(3); // without login, session, key
 		// What actually went out is exactly the returned list, nothing more.
 		expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual(requests.map((request) => `${request.method} ${request.url}`));
 		const index = readIndex(outDir);
-		expect(index.withoutLogin.asked).toEqual([]);
-		expect(index.withoutLogin.leftOut).toEqual(recorder.PROTECT_READS.map((read) => read.name));
+		expect(index.withoutLogin.asked).toEqual(recorder.PROTECT_READS.map((read) => read.name));
+		// The budget is post-login only, so nothing is ever left out.
+		expect(index.withoutLogin).not.toHaveProperty("leftOut");
 	});
 
 	test("every request goes to the base origin, on a frozen path, with no query", async () => {
@@ -208,12 +228,28 @@ describe("the frozen request list", () => {
 			expect(keysOf(call), call.url).toEqual(["accept", "x-api-key"]);
 			expect(call.init.headers["X-API-KEY"]).toBe(CREDENTIALS.apiKey);
 		}
-		const withSession = calls.filter((call) => call.method === "GET" && !call.init.headers?.["X-API-KEY"]);
+		const withSession = calls.filter((call) => call.method === "GET" && call.init.headers?.Cookie);
 		expect(withSession.length).toBe(9);
 		for (const call of withSession) {
 			expect(keysOf(call), call.url).toEqual(["accept", "cookie", "x-csrf-token"]);
 			expect(call.init.headers.Cookie).toBe(`TOKEN=${P.cookie}`);
 		}
+		// The without-login asks carry none of the three.
+		const withoutLogin = calls.filter((call) => call.method === "GET" && !call.init.headers?.Cookie && !call.init.headers?.["X-API-KEY"]);
+		expect(withoutLogin.length).toBe(9);
+		for (const call of withoutLogin) expect(keysOf(call), call.url).toEqual(["accept"]);
+	});
+
+	test("the frozen list is frozen (lib-unifi#69 S2)", () => {
+		expect(Object.isFrozen(recorder.PROTECT_READS)).toBe(true);
+		for (const read of recorder.PROTECT_READS) expect(Object.isFrozen(read), read.name).toBe(true);
+		expect(Object.isFrozen(recorder.PROTECT_LOGIN)).toBe(true);
+	});
+
+	test("every request is sent with redirect: manual (lib-unifi#69)", async () => {
+		const { calls } = await run();
+		expect(calls.length).toBeGreaterThan(0);
+		for (const call of calls) expect(call.init.redirect, call.url).toBe("manual");
 	});
 });
 
@@ -239,9 +275,20 @@ describe("the request guard", () => {
 		const { fetch, calls } = mockFetch();
 		const ask = recorder.protectSender({ fetch, baseUrl: BASE, site: SITE, credentials: { ...CREDENTIALS } });
 		const first = await ask("login", { method: "POST" });
-		expect(first.status).toBe(200);
+		expect(first.response.status).toBe(200);
 		await expect(ask("login", { method: "POST" })).rejects.toThrow(/once/);
 		expect(calls.filter((call) => call.method === "POST")).toHaveLength(1);
+		expect(calls).toHaveLength(1);
+	});
+
+	test("a session or key ask before the login throws with nothing sent (lib-unifi#69)", async () => {
+		const { fetch, calls } = mockFetch();
+		const ask = recorder.protectSender({ fetch, baseUrl: BASE, site: SITE, credentials: { ...CREDENTIALS } });
+		await expect(ask("network-sysinfo", { variant: "session" })).rejects.toThrow(/after the login/);
+		await expect(ask("network-info", { variant: "key" })).rejects.toThrow(/after the login/);
+		expect(calls).toHaveLength(0);
+		// A without-login ask before the login is the point of the pre-login plan.
+		await ask("network-sysinfo", { variant: "no-login" });
 		expect(calls).toHaveLength(1);
 	});
 
@@ -396,6 +443,80 @@ describe("answers that refuse, hang or cannot be read", () => {
 		const index = readIndex(outDir);
 		expect(index.note).toBeUndefined();
 	});
+
+	test("a start-page answer counts as refused for the note (lib-unifi#69 S3)", async () => {
+		// `/proxy/network/api` keeps answering the UniFi OS start page; every other Network read is refused. The note says every
+		// Network read was refused anyway — a start page is not a Network answer.
+		const { outDir } = await run({
+			refuse: { "/proxy/network/api/s/": 404, "/proxy/network/api/stat/": 404, "/proxy/network/status": 404, "/integration/v1/info": 403 }
+		});
+		const index = readIndex(outDir);
+		expect(index.note).toMatch(/nothing in this output needs checking for values/);
+	});
+});
+
+describe("a stalled body cannot hang the run (lib-unifi#69 M1)", () => {
+	test("a read whose body stalls after the headers ends within the timeout, and the run goes on", async () => {
+		const started = Date.now();
+		const { outDir } = await run({ stallBody: ["/stat/device"], timeoutMs: 100 });
+		expect(Date.now() - started).toBeLessThan(5000);
+		const index = readIndex(outDir);
+		const devices = index.reads.filter((entry) => entry.name === "network-devices");
+		expect(devices.some((entry) => entry.status === "failed" && entry.reason === "error TimeoutError")).toBe(true);
+		// The reads after the stalled one still ran.
+		const byName = Object.fromEntries(index.reads.map((entry) => [entry.name, entry]));
+		expect(byName["protect-bootstrap"]).toMatchObject({ status: "recorded" });
+	});
+
+	test("a login whose body stalls ends the run with the timeout, and index.json is still written", async () => {
+		const started = Date.now();
+		const { fetch, calls } = mockFetch({ stallBody: ["/api/auth/login"] });
+		await expect(
+			recorder.recordProtectOnly({
+				fetch,
+				baseUrl: BASE,
+				site: SITE,
+				credentials: { ...CREDENTIALS },
+				outDir: join(scratch, "out"),
+				log: () => {},
+				timeoutMs: 100
+			})
+		).rejects.toMatchObject({ name: "TimeoutError" });
+		expect(Date.now() - started).toBeLessThan(5000);
+		// The nine without-login asks went out first; the stalled login is the tenth request and the run stopped there.
+		expect(calls).toHaveLength(10);
+		expect(calls[9]).toMatchObject({ method: "POST" });
+		expect(new URL(calls[9].url).pathname).toBe("/api/auth/login");
+		expect(readIndex(join(scratch, "out")).mode).toBe("protect-only");
+	});
+});
+
+describe("the base URL is an origin, nothing more (lib-unifi#69 N1)", () => {
+	test.each([
+		["a path", "https://192.0.2.1/manage"],
+		["a query", `${BASE}/?x=1`],
+		["a fragment", `${BASE}/#x`]
+	])("%s in BASE_URL is refused before anything is sent", async (_name, baseUrl) => {
+		const { fetch, calls } = mockFetch();
+		await expect(
+			recorder.recordProtectOnly({
+				fetch,
+				baseUrl,
+				site: SITE,
+				credentials: { ...CREDENTIALS },
+				outDir: join(scratch, "out"),
+				log: () => {}
+			})
+		).rejects.toThrow(/^BASE_URL is not a valid http\(s\) URL/);
+		expect(calls).toHaveLength(0);
+	});
+
+	test("a trailing slash is accepted and the request goes to the origin", async () => {
+		const { fetch, calls } = mockFetch();
+		const ask = recorder.protectSender({ fetch, baseUrl: `${BASE}/`, site: SITE, credentials: { ...CREDENTIALS } });
+		await ask("network-api", { variant: "no-login" });
+		expect(new URL(calls[0].url).origin).toBe(BASE);
+	});
 });
 
 describe("the login outcome", () => {
@@ -435,10 +556,12 @@ describe("a pin error in the middle of the run", () => {
 				log() {}
 			})
 		).rejects.toMatchObject({ name: "TlsPinError", code: "TLS_PIN_MISMATCH" });
+		// The without-login asks go first now, so the mismatch hits on the second no-login ask.
 		expect(urls).toHaveLength(2);
 		const index = readIndex(outDir);
-		expect(index.reads).toHaveLength(1);
-		expect(index.reads[0]).toMatchObject({ name: "control-path", status: "stopped", reason: "tls pin" });
+		expect(index.reads).toHaveLength(2);
+		expect(index.reads[0]).toMatchObject({ name: "control-path", status: "recorded" });
+		expect(index.reads[1]).toMatchObject({ name: "network-api", status: "stopped", reason: "tls pin" });
 	});
 });
 
@@ -455,8 +578,10 @@ describe("a failed login stops the run before any read", () => {
 				log: () => {}
 			})
 		).rejects.toThrow(/login failed: 403/);
-		expect(calls).toHaveLength(1);
-		expect(calls[0]).toMatchObject({ method: "POST" });
-		expect(new URL(calls[0].url).pathname).toBe("/api/auth/login");
+		// The nine without-login asks went out first (they need no login); the failed login is the tenth request, and nothing after it.
+		expect(calls).toHaveLength(10);
+		expect(calls[9]).toMatchObject({ method: "POST" });
+		expect(new URL(calls[9].url).pathname).toBe("/api/auth/login");
+		for (const call of calls.slice(0, 9)) expect(call.init.headers?.Cookie, call.url).toBeUndefined();
 	});
 });

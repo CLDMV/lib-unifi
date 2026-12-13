@@ -58,7 +58,8 @@ describe("field names and types, no values", () => {
 			uplink: { ip: "string", mac: "string", speed: "number" },
 			rows: [{ a: "string" }],
 			empty: [],
-			deep: { middle: { leaf: "string" } }
+			// `deep` is a one-entry map of objects (lib-unifi#69 M2): its one key is replaced like any row-map's, over-hiding on the safe side.
+			deep: { "{key}": { leaf: "string" } }
 		});
 	});
 
@@ -98,6 +99,26 @@ describe("objects keyed by data have their keys replaced", () => {
 		expect(out.fields).toEqual({ name: "string", "{key}": { ip: "string" }, note: "string" });
 	});
 
+	test("a single-entry map keyed by a name is replaced too (lib-unifi#69 M2)", () => {
+		// Nested under a sibling — the bootstrap's shape — the map's own key is the one replaced.
+		const nested = summary({ cameras: { [P.kebabName]: { host: P.host, rtsps: P.stream } }, sites: { count: 2 } });
+		expect(Object.keys(nested.fields.cameras)).toEqual(["{key}"]);
+		expect(nested.fields.cameras["{key}"]).toEqual({ host: "string", rtsps: "string" });
+		// As the whole body, the rule applies at both levels: the field name and the row key are both hidden (the safe side).
+		const whole = summary({ users: { [P.host]: { role: "admin" } } });
+		expect(whole.fields).toEqual({ "{key}": { "{key}": { role: "string" } } });
+	});
+
+	test("a map keyed by names whose values are primitives is the known trade-off: the keys are written (lib-unifi#69 M2)", () => {
+		// No shape rule can tell a name→primitive map from a flat row of fields. Nested under a sibling, keys shaped like field
+		// names stay, and the mode's README says the owner checks such maps; it is not a claim that nothing needs looking at.
+		// (As the whole body, or under a key whose values are all objects, it collapses into `{key}` like any row-map.)
+		const roles = summary({ roles: { alice: "admin", bob: "viewer" }, counts: { cameras: 3 } });
+		expect(roles.fields.roles).toEqual({ alice: "string", bob: "string" });
+		const one = summary({ roles: { alice: "admin" }, counts: { cameras: 3 } });
+		expect(one.fields.roles).toEqual({ alice: "string" });
+	});
+
 	test("a uuid key, a hyphenated name and a dotted name are data keys too", () => {
 		const out = summary({ a: { [P.uuid]: 1 }, b: { [P.kebabName]: 1 }, c: { [P.host]: 1 } });
 		expect(Object.keys(out.fields.a)).toEqual(["{key}"]);
@@ -135,8 +156,9 @@ describe("version fields are the one value that is written", () => {
 	});
 
 	test("a version value in a version key is written in a nested object too", () => {
-		const out = summary({ app: { version: "4.1.13", name: P.person } });
-		expect(out.fields).toEqual({ app: { version: "4.1.13", name: "string" } });
+		// A sibling keeps the parent from collapsing into `{key}` (lib-unifi#69 M2), so the nested version rule is visible.
+		const out = summary({ app: { version: "4.1.13", name: P.person }, other: { count: 1 } });
+		expect(out.fields).toEqual({ app: { version: "4.1.13", name: "string" }, other: { count: "number" } });
 	});
 
 	test("a version key holding a number is a type", () => {
@@ -188,6 +210,17 @@ describe("the summary facts around the fields", () => {
 		expect(bare.mediaType).toBe(null);
 		// A headerless body that parses still gives its fields.
 		expect(bare.fields).toEqual({ a: "number" });
+	});
+
+	test("a media type is written only as type/subtype (letters, digits, .+-); anything else is other (lib-unifi#69 S1)", () => {
+		const planted = summary({ a: 1 }, { contentType: `${P.host}; charset=utf-8` });
+		expect(planted.mediaType).toBe("other");
+		const half = summary({ a: 1 }, { contentType: "application/" });
+		expect(half.mediaType).toBe("other");
+		const spaced = summary({ a: 1 }, { contentType: "application/json ; charset=utf-8" });
+		expect(spaced.mediaType).toBe("application/json");
+		const rich = summary({ a: 1 }, { contentType: "application/x-protect-v1.2+json" });
+		expect(rich.mediaType).toBe("application/x-protect-v1.2+json");
 	});
 
 	test("a body that is not JSON gives no fields and no body text", () => {

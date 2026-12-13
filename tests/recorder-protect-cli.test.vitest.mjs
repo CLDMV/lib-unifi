@@ -99,10 +99,12 @@ describe("--protect on the command line", () => {
 		const { code, output } = await runCli(server, { env: { UNIFI_SPKI_PIN: own.pin }, args: ["--protect"] });
 		expect(code, output).toBe(0);
 		expect(output).not.toMatch(/WARNING/);
-		expect(server.stats.requests[0]).toMatchObject({ method: "POST", path: "/api/auth/login" });
-		expect(server.stats.requests.slice(1).every((request) => request.method === "GET")).toBe(true);
+		// The without-login asks go first; the login is the tenth request, the session asks follow it.
+		expect(server.stats.requests[9]).toMatchObject({ method: "POST", path: "/api/auth/login" });
+		expect(server.stats.requests.slice(0, 9).every((request) => request.method === "GET")).toBe(true);
+		expect(server.stats.requests.slice(10).every((request) => request.method === "GET")).toBe(true);
 		// The budget: at most 12 requests after the login.
-		expect(server.stats.requests.length).toBeLessThanOrEqual(13);
+		expect(server.stats.requests.length).toBeLessThanOrEqual(9 + 1 + 12);
 		const index = JSON.parse(readFileSync(join(scratch, "out", "index.json"), "utf8"));
 		expect(index.mode).toBe("protect-only");
 		expect(index.networkVersion).toBe("unknown");
