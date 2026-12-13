@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T19:24:33-08:00 (1797132273)
+ *	@Last modified time: 2026-12-12T20:45:33-08:00 (1797137133)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -34,6 +34,9 @@ export default routes({ name: "console-any", app: "network", api: "controller", 
 		surface: "unifi-os",
 		network: null,
 		listAt: "$",
+		// What the answer can't do without (lib-unifi#63 step 7a): the answer IS the list, with at least one row that has an `id` (stat/sta
+		// has `_id`, the v2 rows have `id` and `user_id`).
+		valid: { list: "$", row: { id: "string" } },
 		fallback: true,
 		confidence: "cli",
 		sources: [`${PROBE_SCRIPT}:216-223 (probe script)`, `${REC} (the recorded shape)`],
@@ -80,6 +83,8 @@ export default routes({ name: "console-any", app: "network", api: "controller", 
 		surface: "unifi-os",
 		network: null,
 		listAt: "network_devices",
+		// What the answer can't do without (lib-unifi#63 step 7a): a list at `network_devices` with at least one row that has an `_id`.
+		valid: { list: "network_devices", row: { _id: "string" } },
 		fallback: true,
 		confidence: "cli",
 		sources: [`${UNIFIED}:43`, `${REC} (the recorded shape)`],
