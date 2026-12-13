@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T18:30:13-08:00 (1797042613)
+ *	@Last modified time: 2026-12-12T20:06:38-08:00 (1797134798)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -29,15 +29,11 @@
 
 import { isIpv4, repairedIpv4 } from "../ipv4.mjs";
 import { ValidationError } from "../errors.mjs";
+import { FORWARD_DOMAIN_TYPE, OFFICIAL_TYPES } from "../drivers/official.mjs";
+import { LEGACY_FORWARD_TYPE } from "../drivers/controller.mjs";
 
-/** Official policy types. */
-export const OFFICIAL_TYPES = ["A_RECORD", "AAAA_RECORD", "CNAME_RECORD", "MX_RECORD", "TXT_RECORD", "SRV_RECORD", "FORWARD_DOMAIN"];
-
-/** The official type discriminator for a Forward Domain policy. */
-export const FORWARD_DOMAIN_TYPE = "FORWARD_DOMAIN";
-
-/** The legacy static-DNS record type spelling for a forward rule. */
-export const LEGACY_FORWARD_TYPE = "forward";
+// The type words are the APIs' own (lib-unifi#63 step 5), asked from the per-API drivers; re-exported here so the old imports keep working.
+export { FORWARD_DOMAIN_TYPE, LEGACY_FORWARD_TYPE, OFFICIAL_TYPES };
 
 /**
  * Normalizes one official DNS policy.
@@ -72,7 +68,7 @@ export function officialPolicyFromRow(policy) {
 			data.priority = policy.priority ?? null;
 			data.weight = policy.weight ?? null;
 			break;
-		case "FORWARD_DOMAIN":
+		case FORWARD_DOMAIN_TYPE:
 			data.ipAddress = repairedIpv4(policy.ipAddress ?? null);
 			break;
 		default:

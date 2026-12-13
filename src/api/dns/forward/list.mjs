@@ -6,15 +6,16 @@
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
- *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-11-28T03:44:10-08:00 (1795866250)
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-12T20:06:31-08:00 (1797134791)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 import { self } from "@cldmv/slothlet/runtime";
-import { FORWARD_DOMAIN_TYPE, LEGACY_FORWARD_TYPE } from "../../../lib/normalize/dns-record.mjs";
+import { FORWARD_DOMAIN_TYPE } from "../../../lib/drivers/official.mjs";
+import { LEGACY_FORWARD_TYPE } from "../../../lib/drivers/controller.mjs";
 import { walkRead } from "../../../lib/crud.mjs";
 import { forwardListUnavailable, recordsUnavailable } from "../../../lib/dns.mjs";
 

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T00:02:31-08:00 (1796889751)
+ *	@Last modified time: 2026-12-12T20:06:34-08:00 (1797134794)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -35,37 +35,20 @@
  * `route`: a failure past the first page is terminal, because the route clearly exists, and an error with no `route` is terminal already.
  *
  * @typedef {{ outcome: "answered"|"empty"|"refused"|"terminal", writeState: "not-applied"|"unknown"|null, status: number|null, controllerCode: string|null, errorCode: string|null }} Classification
+ *
+ * What each API does differently is not decided here: the controller's refusal codes and error envelope (`AUTH_CODES`, `CODE_SHAPE`,
+ * `v2CodesOf`, `envelopeError`, `listAtOf`, `isSessionCode`) are the controller drivers' (`drivers/controller.mjs`), the official's
+ * validation-code rule the official driver's (`drivers/official.mjs`) — both re-exported here so the old imports keep working
+ * (lib-unifi#63 step 5). The flow — which status means what — is the shared part and stays.
  */
 
-import { ApiError, findTlsPinError } from "./errors.mjs";
+import { findTlsPinError } from "./errors.mjs";
+import { CODE_SHAPE, envelopeError, isSessionCode, listAtOf } from "./drivers/controller.mjs";
+import { isValidationCode } from "./drivers/official.mjs";
 
-/** `meta.msg` codes that mean the session or the permission is wrong, not the route: every row would say the same. */
-export const AUTH_CODES = Object.freeze(["api.err.LoginRequired", "api.err.NoPermission", "api.err.Unauthorized"]);
-
-/** The site is wrong, so every row would say the same. */
-const NO_SITE_CONTEXT = "api.err.NoSiteContext";
-
-/** A controller code is kept in an attempt record only when it has this shape; free text can carry names, tokens or ids. */
-export const CODE_SHAPE = /^api\.[A-Za-z0-9_.-]{1,96}$/;
-
-/**
- * The controller code and numeric error code of a `/v2/api/` body: the body's own `code` string when it has the controller-code shape
- * (`api.err.NoPermission`), else the `errorCode` as text; and the numeric `errorCode` apart, so a 401 or 403 in it is never lost.
- * @param {any} body
- * @returns {{ controllerCode: string|null, v2ErrorCode: number|null }}
- */
-export function v2CodesOf(body) {
-	if (!body || typeof body !== "object" || Array.isArray(body)) return { controllerCode: null, v2ErrorCode: null };
-	const numeric = Number(body.errorCode);
-	const v2ErrorCode = body.errorCode != null && Number.isFinite(numeric) ? numeric : null;
-	const shaped = typeof body.code === "string" && CODE_SHAPE.test(body.code) ? body.code : null;
-	return { controllerCode: shaped ?? (body.errorCode != null ? String(body.errorCode) : null), v2ErrorCode };
-}
+export { AUTH_CODES, CODE_SHAPE, envelopeError, listAtOf, v2CodesOf } from "./drivers/controller.mjs";
 
 const keepCode = (code) => (typeof code === "string" && CODE_SHAPE.test(code) ? code : null);
-
-/** Whether a legacy envelope code names the session, the permission or the site. */
-const isSessionCode = (code) => code === NO_SITE_CONTEXT || AUTH_CODES.includes(code);
 
 /**
  * Whether a body has no readable list: nothing at all, or an envelope-shaped object (`meta` or `data` present) whose `data` is not an array.
@@ -77,47 +60,11 @@ function unreadable(body) {
 	return ("meta" in body || "data" in body) && !Array.isArray(body.data);
 }
 
-/**
- * The array a row's answer holds where the row says it is (`row.listAt`): the body itself for `"$"`, else the array under that key of an
- * object body. Null when it is not an array there.
- * @param {any} body
- * @param {string} listAt
- * @returns {any[]|null}
- */
-export function listAtOf(body, listAt) {
-	const found = listAt === "$" ? body : body !== null && typeof body === "object" && !Array.isArray(body) ? body[listAt] : undefined;
-	return Array.isArray(found) ? found : null;
-}
-
 /** The array an answer carries, when it carries one: a bare array, or an object with a `data` array. */
 function listOf(body) {
 	if (Array.isArray(body)) return body;
 	if (body && typeof body === "object" && Array.isArray(body.data)) return body.data;
 	return null;
-}
-
-/**
- * Builds the ApiError for a legacy 2xx answer whose body is really a failure: a `meta.rc: "error"` envelope, or a `/v2/api/` body with an
- * `errorCode`. The error is tagged with the row and carries no part of the body except the controller's own code.
- * @param {unknown} body
- * @param {{ id: string, lane: string, path?: string|null }} row
- * @returns {ApiError|null} null when the body is not a failure (or the row is official)
- */
-export function envelopeError(body, row) {
-	if (row.lane !== "legacy" || !body || typeof body !== "object") return null;
-	let code;
-	let v2ErrorCode = null;
-	if (body.meta?.rc === "error") code = typeof body.meta.msg === "string" ? body.meta.msg : null;
-	else if (typeof row.path === "string" && row.path.startsWith("v2/api/") && !Array.isArray(body) && body.errorCode != null)
-		({ controllerCode: code, v2ErrorCode } = v2CodesOf(body));
-	else return null;
-	return Object.assign(
-		new ApiError(200, code, `${row.id} answered 200 with an error ${body.meta?.rc === "error" ? "envelope" : "code"}`, { body }),
-		{
-			route: row.id,
-			v2ErrorCode
-		}
-	);
 }
 
 /** Builds a classification. */
@@ -147,7 +94,7 @@ function classifyStatus(error, row) {
 	if (status === 400 && create) return out("terminal", "not-applied");
 	if (status === 400) {
 		if (row.lane === "legacy") return out("refused", "not-applied");
-		return typeof code === "string" && code.includes(".validation.") ? out("terminal", "not-applied") : out("refused", "not-applied");
+		return isValidationCode(code) ? out("terminal", "not-applied") : out("refused", "not-applied");
 	}
 	if (status === 404 || status === 405) return out("refused", "not-applied");
 	if (status >= 400 && status < 500) return out("terminal", "not-applied");

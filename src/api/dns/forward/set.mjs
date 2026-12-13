@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T18:30:06-08:00 (1797042606)
+ *	@Last modified time: 2026-12-12T20:06:31-08:00 (1797134791)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -18,7 +18,9 @@ import { ValidationError } from "../../../lib/errors.mjs";
 import { walkRead, walkWrite } from "../../../lib/crud.mjs";
 import { canonicalIpv4 } from "../../../lib/ipv4.mjs";
 import { forwardUnavailable } from "../../../lib/dns.mjs";
-import { FORWARD_DOMAIN_TYPE, LEGACY_FORWARD_TYPE, isDomainName, isIpLiteral } from "../../../lib/normalize/dns-record.mjs";
+import { isDomainName, isIpLiteral } from "../../../lib/normalize/dns-record.mjs";
+import { FORWARD_DOMAIN_TYPE } from "../../../lib/drivers/official.mjs";
+import { LEGACY_FORWARD_TYPE } from "../../../lib/drivers/controller.mjs";
 
 /**
  * @fileoverview `dns.forward.set({ domain, target }, options)` — the

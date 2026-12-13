@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T19:58:26-08:00 (1796961506)
+ *	@Last modified time: 2026-12-12T20:06:35-08:00 (1797134795)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -24,6 +24,8 @@ import { lanesForOp } from "./lanes.mjs";
 import { formsOf, walk } from "./walk.mjs";
 import { listAtOf } from "./classify.mjs";
 import { runProbe } from "./probe.mjs";
+import { ID_KEY as OFFICIAL_ID_KEY, OFFICIAL_ID, officialPageShape } from "./drivers/official.mjs";
+import { CONTROLLER_ID, ID_KEY as CONTROLLER_ID_KEY } from "./drivers/controller.mjs";
 
 /**
  * @fileoverview The shared collection operations behind the thin leaves, r5
@@ -48,6 +50,13 @@ import { runProbe } from "./probe.mjs";
  * (`capabilities().official === true`); a legacy-only leaf needs the probed
  * legacy session (`capabilities().legacyLogin === true`). Dual-path leaves
  * resolve per capability in the leaf itself.
+ *
+ * What the two APIs do differently is not decided here: the id shapes and the
+ * id fields, the official paged envelope and the controller's error envelope
+ * live in the per-API drivers (`drivers/official.mjs`, `drivers/controller.mjs`,
+ * lib-unifi#63 step 5), and this file asks them for the shapes it guards on.
+ * The gates themselves (this file's official and legacy gate helpers) and the
+ * walk machinery are shared and stay.
  */
 
 /**
@@ -199,13 +208,7 @@ export async function officialPages(leafName, options = {}) {
 	for (let page = 0; page < maxPages; page++) {
 		const offset = items.length;
 		const body = await pageRoute(leafName, { offset, ...(row ? { row, pageNumber: page + 1 } : {}) });
-		if (
-			!body ||
-			typeof body !== "object" ||
-			!Array.isArray(body.data) ||
-			typeof body.totalCount !== "number" ||
-			typeof body.count !== "number"
-		) {
+		if (!officialPageShape(body)) {
 			throw new TransportError("TRANSPORT_PAGE_INCOMPLETE", `list page at offset ${offset} of ${leafName} has no data/totalCount/count`);
 		}
 		if (total >= 0 && body.totalCount !== total) {
@@ -364,11 +367,6 @@ export function legacyOnly(capability, report) {
 	);
 }
 
-/** An official Integration API id. */
-const UUID_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/** A legacy controller's own record id (a Mongo ObjectId). */
-const OBJECT_ID = /^[0-9a-f]{24}$/i;
-
 /**
  * The lane an id-bearing operation uses for one id. The lane that returned the id wins (recorded from every list read, per instance, not
  * scoped to the connection token, so a re-login or a transient refusal that moved the list reads to the other lane does not move the id).
@@ -390,8 +388,8 @@ export async function laneForId(listOp, probed, id, options = {}) {
 	const text = String(id).trim();
 	const lane = idLanes.get(composedSettings().site, collectionOf(listOp), text) ?? (await laneOf(listOp, probed, options));
 	// The shape guard covers a remembered lane too: an id in the other lane's format is refused whichever way the lane was chosen.
-	if (lane === "legacy" && UUID_ID.test(text)) throw idLaneError("official", "legacy");
-	if (lane === "official" && OBJECT_ID.test(text)) throw idLaneError("legacy", "official");
+	if (lane === "legacy" && OFFICIAL_ID.test(text)) throw idLaneError("official", "legacy");
+	if (lane === "official" && CONTROLLER_ID.test(text)) throw idLaneError("legacy", "official");
 	return lane;
 }
 
@@ -402,7 +400,7 @@ export async function laneForId(listOp, probed, id, options = {}) {
  * @throws {ValidationError} VALIDATION_ID_LANE
  */
 export function officialIdGuard(id) {
-	if (OBJECT_ID.test(String(id).trim())) throw idLaneError("legacy", "official");
+	if (CONTROLLER_ID.test(String(id).trim())) throw idLaneError("legacy", "official");
 }
 
 /**
@@ -416,9 +414,9 @@ function idLaneError(format, route) {
 	return new ValidationError("VALIDATION_ID_LANE", `this id is in the ${format} format and can't be sent to the ${route} route`);
 }
 
-/** The ids a list answer carries: each lane's own key only (`id` on the official lane, `_id` on the legacy one). */
+/** The ids a list answer carries: each lane's own key only (the APIs' own id fields, from the per-API drivers). */
 function idsOf(rows, lane) {
-	const key = lane === "official" ? "id" : "_id";
+	const key = lane === "official" ? OFFICIAL_ID_KEY : CONTROLLER_ID_KEY;
 	const ids = [];
 	for (const item of Array.isArray(rows) ? rows : []) {
 		if (typeof item?.[key] === "string" && item[key] !== "") ids.push(item[key]);
