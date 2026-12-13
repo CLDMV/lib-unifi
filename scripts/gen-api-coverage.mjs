@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T14:56:09-08:00 (1797116169)
+ *	@Last modified time: 2026-12-12T19:24:27-08:00 (1797132267)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -24,6 +24,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { ROWS } from "../src/lib/rows/table.mjs";
+import { DRIVER_OF } from "../src/lib/drivers/index.mjs";
 import { OFFICIAL_QUERY_SLOTS } from "../src/lib/rows/plans.mjs";
 
 /** The marker that opens the generated section. */
@@ -97,15 +98,15 @@ export function generatedSection(rows) {
 		"",
 		"## Row table",
 		"",
-		`Every route the library can send, one row per operation, lane and route: ${rows.length} rows for ${operations} operations. Within an operation the rows are in walk order, newest first. **Network** is the version range the row is known to serve (\`unknown\` is reached only by the walk). **Ready** is \`no\` for a row that is kept for the record and not sent yet, with the issue that makes it ready. **Confidence** is the strongest source for the range: \`rec\` a recording, or an answer seen on a real console and cited on the row; \`doc\` a documented route, \`cli\` unifi-cli's own check, \`guess\` unverified. **Verified** means a recording, or an answer seen on a real console and cited on the row, shows the row answering. Paths are relative to the session prefix (legacy) or the site (official), \`root\` meaning the Integration API root.`,
+		`Every route the library can send, one row per operation, lane and route: ${rows.length} rows for ${operations} operations. Within an operation the rows are in walk order, newest first. **Network** is the version range the row is known to serve (\`unknown\` is reached only by the walk). **Driver** is the version driver that holds the row (\`<app>/<api>/<name>\`, lib-unifi#63). **Ready** is \`no\` for a row that is kept for the record and not sent yet, with the issue that makes it ready. **Confidence** is the strongest source for the range: \`rec\` a recording, or an answer seen on a real console and cited on the row; \`doc\` a documented route, \`cli\` unifi-cli's own check, \`guess\` unverified. **Verified** means a recording, or an answer seen on a real console and cited on the row, shows the row answering. Paths are relative to the session prefix (legacy) or the site (official), \`root\` meaning the Integration API root.`,
 		""
 	];
 	for (const [group, groupRows] of groups) {
 		lines.push(
 			`### ${group}`,
 			"",
-			"| Operation | # | Row | Request | Lane | Surface | Network | Ready | Confidence | Verified |",
-			"| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"
+			"| Operation | # | Row | Request | Lane | Surface | Network | Driver | Ready | Confidence | Verified |",
+			"| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"
 		);
 		const seen = new Map();
 		for (const row of groupRows) {
@@ -113,7 +114,7 @@ export function generatedSection(rows) {
 			seen.set(row.op, order);
 			const ready = row.ready ? "yes" : `no${row.blockedBy ? ` (${row.blockedBy})` : ""}`;
 			lines.push(
-				`| \`${row.op}\` | ${order} | \`${row.id}\` | ${cell(requestOf(row))} | ${row.lane} | ${row.surface} | ${rangeOf(row.network)} | ${cell(ready)} | ${row.confidence} | ${row.verified ? "yes" : "no"} |`
+				`| \`${row.op}\` | ${order} | \`${row.id}\` | ${cell(requestOf(row))} | ${row.lane} | ${row.surface} | ${rangeOf(row.network)} | ${DRIVER_OF[row.id] ?? "?"} | ${cell(ready)} | ${row.confidence} | ${row.verified ? "yes" : "no"} |`
 			);
 		}
 		lines.push("");

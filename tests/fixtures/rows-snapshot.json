@@ -1,0 +1,4694 @@
+{
+	"source": "src/lib/rows/table.mjs at b2788a1 (captured before the step-1 move of lib-unifi#63)",
+	"rows": [
+		{
+			"id": "networks.list@official:networks",
+			"op": "networks.list",
+			"lane": "official",
+			"family": "networks:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "networks",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": true,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": []
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "legacy",
+					"key": "network_config"
+				}
+			],
+			"id": "networks.list@legacy:rest-networkconf",
+			"op": "networks.list",
+			"family": "networkconf",
+			"method": "GET",
+			"path": "api/s/{site}/rest/networkconf",
+			"confidence": "cli",
+			"sources": ["unifi-cli lib/api/map/map.mjs:80"],
+			"verified": true
+		},
+		{
+			"id": "networks.get@official:networks-id",
+			"op": "networks.get",
+			"lane": "official",
+			"family": "networks:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "networks/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": true,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": []
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [],
+			"id": "networks.get@legacy:rest-networkconf-id",
+			"op": "networks.get",
+			"family": "networkconf",
+			"method": "GET",
+			"path": "api/s/{site}/rest/networkconf/{id}",
+			"confidence": "doc",
+			"sources": ["lib-unifi docs/api-coverage.md row (not in unifi-cli)"],
+			"verified": false
+		},
+		{
+			"id": "networks.update@official:networks-id",
+			"op": "networks.update",
+			"lane": "official",
+			"family": "networks:official",
+			"kind": "update",
+			"method": "PUT",
+			"path": "networks/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"lane": "legacy",
+			"kind": "update",
+			"prefix": "session",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "legacy",
+					"key": "network_config_update"
+				}
+			],
+			"id": "networks.update@legacy:rest-networkconf-id",
+			"op": "networks.update",
+			"family": "networkconf",
+			"method": "PUT",
+			"path": "api/s/{site}/rest/networkconf/{id}",
+			"confidence": "doc",
+			"sources": ["lib-unifi docs/api-coverage.md row"],
+			"verified": false
+		},
+		{
+			"id": "clients.list@official:clients",
+			"op": "clients.list",
+			"lane": "official",
+			"family": "clients:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "clients",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": true,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": []
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "legacy",
+					"key": "client_list"
+				}
+			],
+			"id": "clients.list@legacy:stat-sta",
+			"op": "clients.list",
+			"family": "clients:stat",
+			"method": "GET",
+			"path": "api/s/{site}/stat/sta",
+			"confidence": "cli",
+			"sources": ["unifi-cli lib/api/map/map.mjs:75"],
+			"verified": true
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "unifi-os",
+			"network": null,
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": [],
+			"id": "clients.list@legacy:v2-clients-active",
+			"op": "clients.list",
+			"family": "clients:v2",
+			"method": "GET",
+			"path": "v2/api/site/{site}/clients/active",
+			"listAt": "$",
+			"fallback": true,
+			"confidence": "cli",
+			"sources": ["unifi-cli scripts/testCameras.mjs:216-223 (probe script)", "lib-unifi#1 recording (the recorded shape)"],
+			"verified": true
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "unifi-os",
+			"network": null,
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": false,
+			"blockedBy": "needs a capture and a normaliser",
+			"derived": false,
+			"evidence": [],
+			"compat": [],
+			"id": "clients.records@legacy:v2-clients-history",
+			"op": "clients.records",
+			"family": "clients:v2",
+			"method": "GET",
+			"path": "v2/api/site/{site}/clients/history",
+			"confidence": "cli",
+			"sources": ["unifi-cli scripts/testCameras.mjs (probe script)"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "legacy",
+					"key": "client_records"
+				}
+			],
+			"id": "clients.records@legacy:rest-user",
+			"op": "clients.records",
+			"family": "clients:user",
+			"method": "GET",
+			"path": "api/s/{site}/rest/user",
+			"confidence": "cli",
+			"sources": ["unifi-cli scripts/testCameras.mjs (probe script)", "lib-unifi row"],
+			"verified": true
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "any",
+			"network": null,
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": false,
+			"blockedBy": "needs a capture and a normaliser",
+			"derived": false,
+			"evidence": [],
+			"compat": [],
+			"id": "clients.records@legacy:stat-alluser",
+			"op": "clients.records",
+			"family": "clients:stat",
+			"method": "GET",
+			"path": "api/s/{site}/stat/alluser",
+			"confidence": "cli",
+			"sources": ["unifi-cli scripts/testCameras.mjs (probe script)"],
+			"verified": false
+		},
+		{
+			"id": "clients.get@official:clients-id",
+			"op": "clients.get",
+			"lane": "official",
+			"family": "clients:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "clients/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": true,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": []
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "legacy",
+					"key": "client_detail"
+				}
+			],
+			"id": "clients.get@legacy:stat-user-mac",
+			"op": "clients.get",
+			"family": "clients:stat",
+			"method": "GET",
+			"path": "api/s/{site}/stat/user/{id}",
+			"confidence": "cli",
+			"sources": ["unifi-cli lib/api/map/map.mjs:76"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "update",
+			"prefix": "session",
+			"surface": "unifi-os",
+			"network": null,
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": false,
+			"blockedBy": "id semantics and body unknown (lib-unifi#33 Q3)",
+			"derived": false,
+			"evidence": [],
+			"compat": [],
+			"id": "clients.fixed.ip.set@legacy:v2-client-patch",
+			"op": "clients.fixed.ip.set",
+			"family": "clients:v2",
+			"method": "PATCH",
+			"path": "v2/api/site/{site}/client/{id}",
+			"confidence": "cli",
+			"sources": ["unifi-cli lib/api/map/map.mjs:47 (commented out)"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "update",
+			"prefix": "session",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": ["with-network-id", "without-network-id"],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "legacy",
+					"key": "client_update"
+				}
+			],
+			"id": "clients.fixed.ip.set@legacy:rest-user-id",
+			"op": "clients.fixed.ip.set",
+			"family": "clients:user",
+			"method": "PUT",
+			"path": "api/s/{site}/rest/user/{id}",
+			"confidence": "cli",
+			"sources": ["unifi-cli tasks/auto-ip.mjs:470-477", "go-unifi", "Art-of-WiFi UniFi-API-client (network_id)"],
+			"verified": false
+		},
+		{
+			"id": "devices.list@official:devices",
+			"op": "devices.list",
+			"lane": "official",
+			"family": "devices:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "devices",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": true,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": []
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "legacy",
+					"key": "device_list"
+				}
+			],
+			"id": "devices.list@legacy:stat-device",
+			"op": "devices.list",
+			"family": "devices:stat",
+			"method": "GET",
+			"path": "api/s/{site}/stat/device",
+			"confidence": "cli",
+			"sources": ["unifi-cli lib/api/map/map.mjs:70"],
+			"verified": true
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "unifi-os",
+			"network": null,
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "unifi_os_v2",
+					"key": "device_list_mini"
+				}
+			],
+			"id": "devices.list@legacy:v2-device",
+			"op": "devices.list",
+			"family": "devices:v2",
+			"method": "GET",
+			"path": "v2/api/site/{site}/device",
+			"listAt": "network_devices",
+			"fallback": true,
+			"confidence": "cli",
+			"sources": ["unifi-cli lib/api/map/map.mjs:43", "lib-unifi#1 recording (the recorded shape)"],
+			"verified": true
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "unifi-os",
+			"network": null,
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": false,
+			"blockedBy": "answered 404 in the recording; the singular v2-device row serves this read",
+			"derived": false,
+			"evidence": [
+				{
+					"outcome": "refused",
+					"status": 404,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": [],
+			"id": "devices.list@legacy:v2-devices",
+			"op": "devices.list",
+			"family": "devices:v2",
+			"method": "GET",
+			"path": "v2/api/site/{site}/devices",
+			"confidence": "cli",
+			"sources": ["unifi-cli scripts/testCameras.mjs:224 (probe script)"],
+			"verified": false
+		},
+		{
+			"id": "devices.get@official:devices-id",
+			"op": "devices.get",
+			"lane": "official",
+			"family": "devices:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "devices/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": true,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": []
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "legacy",
+					"key": "device_detail"
+				}
+			],
+			"id": "devices.get@legacy:stat-device-mac",
+			"op": "devices.get",
+			"family": "devices:stat",
+			"method": "GET",
+			"path": "api/s/{site}/stat/device/{id}",
+			"confidence": "cli",
+			"sources": ["unifi-cli lib/api/map/map.mjs"],
+			"verified": true
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "legacy",
+					"key": "device_stat"
+				}
+			],
+			"id": "devices.statistics.list@legacy:stat-device",
+			"op": "devices.statistics.list",
+			"family": "devices:stat",
+			"method": "GET",
+			"path": "api/s/{site}/stat/device",
+			"confidence": "cli",
+			"sources": ["unifi-cli lib/api/map/map.mjs:72"],
+			"verified": true
+		},
+		{
+			"lane": "legacy",
+			"kind": "update",
+			"prefix": "session",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "legacy",
+					"key": "device_update"
+				}
+			],
+			"id": "devices.config.update@legacy:rest-device-id",
+			"op": "devices.config.update",
+			"family": "devices:rest",
+			"method": "PUT",
+			"path": "api/s/{site}/rest/device/{id}",
+			"confidence": "doc",
+			"sources": ["Art-of-WiFi UniFi-API-client set_device_settings_base", "go-unifi updateDevice"],
+			"verified": false
+		},
+		{
+			"id": "dns.records.list@official:dns-policies",
+			"op": "dns.records.list",
+			"lane": "official",
+			"family": "dns:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "dns/policies",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": true,
+			"evidence": [
+				{
+					"outcome": "empty",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": []
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "unifi-os",
+			"network": {
+				"min": "8.2",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [
+				{
+					"outcome": "empty",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				},
+				{
+					"outcome": "empty",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "unknown (10 or later)",
+					"role": "admin",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "unifi_os_v2",
+					"key": "static_dns_list"
+				}
+			],
+			"id": "dns.records.list@legacy:v2-static-dns",
+			"op": "dns.records.list",
+			"family": "static-dns:v2",
+			"method": "GET",
+			"path": "v2/api/site/{site}/static-dns",
+			"confidence": "doc",
+			"sources": ["DNS records shipped in Network 8.2.93 (community reposts of the release notes; medium confidence)", "go-unifi"],
+			"verified": true
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [
+				{
+					"outcome": "refused",
+					"status": 400,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				},
+				{
+					"outcome": "refused",
+					"status": 400,
+					"surface": "unifi-os",
+					"network": "unknown (10 or later)",
+					"role": "admin",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "unifi_os_v1",
+					"key": "static_dns_list"
+				},
+				{
+					"type": "network",
+					"bucket": "legacy",
+					"key": "static_dns_list"
+				}
+			],
+			"id": "dns.records.list@legacy:rest-static-dns",
+			"op": "dns.records.list",
+			"family": "static-dns:rest",
+			"method": "GET",
+			"path": "api/s/{site}/rest/static-dns",
+			"confidence": "guess",
+			"sources": ["lib-unifi table only (no public source, lib-unifi#10)"],
+			"verified": false
+		},
+		{
+			"id": "dns.forward.create@official:dns-policies",
+			"op": "dns.forward.create",
+			"lane": "official",
+			"family": "dns:official",
+			"kind": "create",
+			"method": "POST",
+			"path": "dns/policies",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"lane": "legacy",
+			"kind": "create",
+			"prefix": "session",
+			"surface": "unifi-os",
+			"network": {
+				"min": "8.2",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "unifi_os_v2",
+					"key": "static_dns_create"
+				}
+			],
+			"id": "dns.forward.create@legacy:v2-static-dns",
+			"op": "dns.forward.create",
+			"family": "static-dns:v2",
+			"method": "POST",
+			"path": "v2/api/site/{site}/static-dns",
+			"confidence": "doc",
+			"sources": ["DNS records shipped in Network 8.2.93 (medium confidence)", "go-unifi"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "create",
+			"prefix": "session",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "unifi_os_v1",
+					"key": "static_dns_create"
+				},
+				{
+					"type": "network",
+					"bucket": "legacy",
+					"key": "static_dns_create"
+				}
+			],
+			"id": "dns.forward.create@legacy:rest-static-dns",
+			"op": "dns.forward.create",
+			"family": "static-dns:rest",
+			"method": "POST",
+			"path": "api/s/{site}/rest/static-dns",
+			"confidence": "guess",
+			"sources": ["lib-unifi table only (no public source, lib-unifi#10)"],
+			"verified": false
+		},
+		{
+			"id": "dns.forward.update@official:dns-policies-id",
+			"op": "dns.forward.update",
+			"lane": "official",
+			"family": "dns:official",
+			"kind": "update",
+			"method": "PUT",
+			"path": "dns/policies/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"lane": "legacy",
+			"kind": "update",
+			"prefix": "session",
+			"surface": "unifi-os",
+			"network": {
+				"min": "8.2",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "unifi_os_v2",
+					"key": "static_dns_update"
+				}
+			],
+			"id": "dns.forward.update@legacy:v2-static-dns-id",
+			"op": "dns.forward.update",
+			"family": "static-dns:v2",
+			"method": "PUT",
+			"path": "v2/api/site/{site}/static-dns/{id}",
+			"confidence": "doc",
+			"sources": ["DNS records shipped in Network 8.2.93 (medium confidence)", "go-unifi"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "update",
+			"prefix": "session",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "unifi_os_v1",
+					"key": "static_dns_update"
+				},
+				{
+					"type": "network",
+					"bucket": "legacy",
+					"key": "static_dns_update"
+				}
+			],
+			"id": "dns.forward.update@legacy:rest-static-dns-id",
+			"op": "dns.forward.update",
+			"family": "static-dns:rest",
+			"method": "PUT",
+			"path": "api/s/{site}/rest/static-dns/{id}",
+			"confidence": "guess",
+			"sources": ["lib-unifi table only (no public source, lib-unifi#10)"],
+			"verified": false
+		},
+		{
+			"id": "dns.records.delete@official:dns-policies-id",
+			"op": "dns.records.delete",
+			"lane": "official",
+			"family": "dns:official",
+			"kind": "delete",
+			"method": "DELETE",
+			"path": "dns/policies/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"lane": "legacy",
+			"kind": "delete",
+			"prefix": "session",
+			"surface": "unifi-os",
+			"network": {
+				"min": "8.2",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "unifi_os_v2",
+					"key": "static_dns_delete"
+				}
+			],
+			"id": "dns.records.delete@legacy:v2-static-dns-id",
+			"op": "dns.records.delete",
+			"family": "static-dns:v2",
+			"method": "DELETE",
+			"path": "v2/api/site/{site}/static-dns/{id}",
+			"confidence": "doc",
+			"sources": ["DNS records shipped in Network 8.2.93 (medium confidence)", "go-unifi"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "delete",
+			"prefix": "session",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "unifi_os_v1",
+					"key": "static_dns_delete"
+				},
+				{
+					"type": "network",
+					"bucket": "legacy",
+					"key": "static_dns_delete"
+				}
+			],
+			"id": "dns.records.delete@legacy:rest-static-dns-id",
+			"op": "dns.records.delete",
+			"family": "static-dns:rest",
+			"method": "DELETE",
+			"path": "api/s/{site}/rest/static-dns/{id}",
+			"confidence": "guess",
+			"sources": ["lib-unifi table only (no public source, lib-unifi#10)"],
+			"verified": false
+		},
+		{
+			"id": "sites.list@official:sites",
+			"op": "sites.list",
+			"lane": "official",
+			"family": "sites:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "sites",
+			"prefix": "official-root",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": true,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": []
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "legacy",
+					"key": "sites_list"
+				}
+			],
+			"id": "sites.list@legacy:stat-sites",
+			"op": "sites.list",
+			"family": "sites:stat",
+			"method": "GET",
+			"path": "api/stat/sites",
+			"confidence": "cli",
+			"sources": ["unifi-cli lib/api/map/map.mjs:68"],
+			"verified": true
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "legacy",
+					"key": "port_config"
+				}
+			],
+			"id": "switching.ports.list@legacy:rest-portconf",
+			"op": "switching.ports.list",
+			"family": "portconf",
+			"method": "GET",
+			"path": "api/s/{site}/rest/portconf",
+			"confidence": "cli",
+			"sources": ["unifi-cli lib/api/map/map.mjs:79"],
+			"verified": true
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "unifi-os",
+			"network": {
+				"min": "7.4",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "unifi_os_v2",
+					"key": "radius_list"
+				}
+			],
+			"id": "radius.users.list@legacy:v2-radius-users",
+			"op": "radius.users.list",
+			"family": "radius:v2",
+			"method": "GET",
+			"path": "v2/api/site/{site}/radius/users",
+			"confidence": "cli",
+			"sources": ["unifi-cli lib/api/map/map.mjs:31 (the 7.4 split; no release note pins it)"],
+			"verified": true
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "unifi-os",
+			"network": {
+				"min": null,
+				"max": "7.4"
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "unifi_os_v1",
+					"key": "radius_list"
+				}
+			],
+			"id": "radius.users.list@legacy:rest-radiususer",
+			"op": "radius.users.list",
+			"family": "radius:radiususer",
+			"method": "GET",
+			"path": "api/s/{site}/rest/radiususer",
+			"confidence": "cli",
+			"sources": ["unifi-cli lib/api/map/map.mjs:53 (no public source documents rest/radiususer)"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "standalone",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "legacy",
+					"key": "radius_list"
+				}
+			],
+			"id": "radius.users.list@legacy:rest-account",
+			"op": "radius.users.list",
+			"family": "radius:account",
+			"method": "GET",
+			"path": "api/s/{site}/rest/account",
+			"confidence": "doc",
+			"sources": ["unifi-cli lib/api/map/map.mjs:63", "Art-of-WiFi UniFi-API-client"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "create",
+			"prefix": "session",
+			"surface": "unifi-os",
+			"network": {
+				"min": "7.4",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "unifi_os_v2",
+					"key": "radius_add"
+				}
+			],
+			"id": "radius.users.create@legacy:v2-batch-add",
+			"op": "radius.users.create",
+			"family": "radius:v2",
+			"method": "POST",
+			"path": "v2/api/site/{site}/radius/users/batch_add",
+			"confidence": "cli",
+			"sources": ["unifi-cli lib/api/map/map.mjs"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "create",
+			"prefix": "session",
+			"surface": "unifi-os",
+			"network": {
+				"min": null,
+				"max": "7.4"
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "unifi_os_v1",
+					"key": "radius_add"
+				}
+			],
+			"id": "radius.users.create@legacy:rest-radiususer",
+			"op": "radius.users.create",
+			"family": "radius:radiususer",
+			"method": "POST",
+			"path": "api/s/{site}/rest/radiususer",
+			"confidence": "cli",
+			"sources": ["unifi-cli lib/api/map/map.mjs (array body unverified)"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "create",
+			"prefix": "session",
+			"surface": "standalone",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": true,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "legacy",
+					"key": "radius_add"
+				}
+			],
+			"id": "radius.users.create@legacy:rest-account",
+			"op": "radius.users.create",
+			"family": "radius:account",
+			"method": "POST",
+			"path": "api/s/{site}/rest/account",
+			"confidence": "doc",
+			"sources": ["Art-of-WiFi UniFi-API-client create_radius_account (one object per request; unifi-cli sent an array)"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "update",
+			"prefix": "session",
+			"surface": "unifi-os",
+			"network": {
+				"min": "7.4",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "unifi_os_v2",
+					"key": "radius_update"
+				}
+			],
+			"id": "radius.users.update@legacy:v2-batch-update",
+			"op": "radius.users.update",
+			"family": "radius:v2",
+			"method": "PUT",
+			"path": "v2/api/site/{site}/radius/users/batch_update",
+			"confidence": "cli",
+			"sources": ["unifi-cli lib/api/map/map.mjs"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "update",
+			"prefix": "session",
+			"surface": "unifi-os",
+			"network": {
+				"min": null,
+				"max": "7.4"
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "unifi_os_v1",
+					"key": "radius_update"
+				}
+			],
+			"id": "radius.users.update@legacy:rest-radiususer-id",
+			"op": "radius.users.update",
+			"family": "radius:radiususer",
+			"method": "PUT",
+			"path": "api/s/{site}/rest/radiususer/{id}",
+			"confidence": "cli",
+			"sources": ["unifi-cli lib/api/map/map.mjs"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "update",
+			"prefix": "session",
+			"surface": "standalone",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "legacy",
+					"key": "radius_update"
+				}
+			],
+			"id": "radius.users.update@legacy:rest-account-id",
+			"op": "radius.users.update",
+			"family": "radius:account",
+			"method": "PUT",
+			"path": "api/s/{site}/rest/account/{id}",
+			"confidence": "doc",
+			"sources": ["unifi-cli lib/api/map/map.mjs", "Art-of-WiFi UniFi-API-client"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "delete",
+			"prefix": "session",
+			"surface": "unifi-os",
+			"network": {
+				"min": "7.4",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "unifi_os_v2",
+					"key": "radius_delete"
+				}
+			],
+			"id": "radius.users.delete@legacy:v2-radius-users-id",
+			"op": "radius.users.delete",
+			"family": "radius:v2",
+			"method": "DELETE",
+			"path": "v2/api/site/{site}/radius/users/{id}",
+			"confidence": "cli",
+			"sources": ["unifi-cli lib/api/map/map.mjs"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "delete",
+			"prefix": "session",
+			"surface": "unifi-os",
+			"network": {
+				"min": null,
+				"max": "7.4"
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "unifi_os_v1",
+					"key": "radius_delete"
+				}
+			],
+			"id": "radius.users.delete@legacy:rest-radiususer-id",
+			"op": "radius.users.delete",
+			"family": "radius:radiususer",
+			"method": "DELETE",
+			"path": "api/s/{site}/rest/radiususer/{id}",
+			"confidence": "cli",
+			"sources": ["unifi-cli lib/api/map/map.mjs"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "delete",
+			"prefix": "session",
+			"surface": "standalone",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "legacy",
+					"key": "radius_delete"
+				}
+			],
+			"id": "radius.users.delete@legacy:rest-account-id",
+			"op": "radius.users.delete",
+			"family": "radius:account",
+			"method": "DELETE",
+			"path": "api/s/{site}/rest/account/{id}",
+			"confidence": "cli",
+			"sources": ["unifi-cli lib/api/map/map.mjs"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "unifi-os",
+			"network": {
+				"min": "7.4",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "inconclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [
+				{
+					"outcome": "refused",
+					"status": 404,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				},
+				{
+					"outcome": "refused",
+					"status": 404,
+					"surface": "unifi-os",
+					"network": "unknown (10 or later)",
+					"role": "admin",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "unifi_os_v2",
+					"key": "admin_list"
+				}
+			],
+			"id": "admins.list@legacy:v2-user",
+			"op": "admins.list",
+			"family": "admins:v2",
+			"method": "GET",
+			"path": "v2/api/site/{site}/user",
+			"confidence": "guess",
+			"sources": ["unifi-cli lib/api/map/map.mjs:39 (no task calls it; the 7.4 floor is unifi-cli's undocumented split)"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "inconclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [
+				{
+					"outcome": "empty",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "unknown (10 or later)",
+					"role": "admin",
+					"ref": "lib-unifi#1 recording"
+				},
+				{
+					"outcome": "denied",
+					"status": 403,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": [],
+			"id": "admins.list@legacy:stat-admin",
+			"op": "admins.list",
+			"family": "admins:stat",
+			"method": "GET",
+			"path": "api/stat/admin",
+			"confidence": "doc",
+			"sources": ["Art-of-WiFi UniFi-API-client list_all_admins (lib-unifi#11)"],
+			"verified": true
+		},
+		{
+			"lane": "legacy",
+			"kind": "read-command",
+			"prefix": "session",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "inconclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [],
+			"id": "admins.list@legacy:cmd-sitemgr",
+			"op": "admins.list",
+			"family": "admins:sitemgr",
+			"method": "POST",
+			"path": "api/s/{site}/cmd/sitemgr",
+			"confidence": "doc",
+			"sources": ["Art-of-WiFi UniFi-API-client list_admins (lib-unifi#11)"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "standalone",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "inconclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [
+				{
+					"outcome": "refused",
+					"status": 404,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				},
+				{
+					"outcome": "refused",
+					"status": 404,
+					"surface": "unifi-os",
+					"network": "unknown (10 or later)",
+					"role": "admin",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "legacy",
+					"key": "admin_list"
+				}
+			],
+			"id": "admins.list@legacy:rest-admin",
+			"op": "admins.list",
+			"family": "admins:rest",
+			"method": "GET",
+			"path": "api/s/{site}/rest/admin",
+			"confidence": "guess",
+			"sources": ["unifi-cli lib/api/map/map.mjs:69"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "unifi-os",
+			"network": null,
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "inconclusive",
+			"ready": false,
+			"blockedBy": "lib-unifi#32",
+			"derived": false,
+			"evidence": [],
+			"compat": [],
+			"id": "admins.list@legacy:console-users",
+			"op": "admins.list",
+			"family": "admins:console",
+			"method": "GET",
+			"path": null,
+			"confidence": "guess",
+			"sources": ["none found yet (lib-unifi#32): a UniFi OS console-level admin read outside /proxy/network"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "unifi-os",
+			"network": {
+				"min": "7.4",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "unifi_os_v2",
+					"key": "admin_detail"
+				}
+			],
+			"id": "admins.get@legacy:v2-user-id",
+			"op": "admins.get",
+			"family": "admins:v2",
+			"method": "GET",
+			"path": "v2/api/site/{site}/user/{id}",
+			"confidence": "guess",
+			"sources": ["unifi-cli lib/api/map/map.mjs:40 (the list sibling was refused on 10 or later)"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": true,
+			"evidence": [],
+			"compat": [],
+			"id": "admins.get@legacy:from-list",
+			"op": "admins.get",
+			"family": "admins:derived",
+			"method": "GET",
+			"path": null,
+			"confidence": "guess",
+			"sources": ["derived from admins.list (no source of its own)"],
+			"verified": false
+		},
+		{
+			"id": "info@official:info",
+			"op": "info",
+			"lane": "official",
+			"family": "info:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "info",
+			"prefix": "official-root",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": true,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": []
+		},
+		{
+			"id": "networks.create@official:networks",
+			"op": "networks.create",
+			"lane": "official",
+			"family": "networks:official",
+			"kind": "create",
+			"method": "POST",
+			"path": "networks",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "networks.delete@official:networks-id",
+			"op": "networks.delete",
+			"lane": "official",
+			"family": "networks:official",
+			"kind": "delete",
+			"method": "DELETE",
+			"path": "networks/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "clients.guest.authorize@official:clients-id-actions",
+			"op": "clients.guest.authorize",
+			"lane": "official",
+			"family": "clients:official",
+			"kind": "action",
+			"method": "POST",
+			"path": "clients/{id}/actions",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "clients.guest.unauthorize@official:clients-id-actions",
+			"op": "clients.guest.unauthorize",
+			"lane": "official",
+			"family": "clients:official",
+			"kind": "action",
+			"method": "POST",
+			"path": "clients/{id}/actions",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "devices.adopt@official:devices",
+			"op": "devices.adopt",
+			"lane": "official",
+			"family": "devices:official",
+			"kind": "create",
+			"method": "POST",
+			"path": "devices",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "devices.forget@official:devices-id",
+			"op": "devices.forget",
+			"lane": "official",
+			"family": "devices:official",
+			"kind": "delete",
+			"method": "DELETE",
+			"path": "devices/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "devices.action@official:devices-id-actions",
+			"op": "devices.action",
+			"lane": "official",
+			"family": "devices:official",
+			"kind": "action",
+			"method": "POST",
+			"path": "devices/{id}/actions",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "devices.port.action@official:devices-id-interfaces-ports-portIdx-actions",
+			"op": "devices.port.action",
+			"lane": "official",
+			"family": "devices:official",
+			"kind": "action",
+			"method": "POST",
+			"path": "devices/{id}/interfaces/ports/{portIdx}/actions",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "devices.tags.list@official:device-tags",
+			"op": "devices.tags.list",
+			"lane": "official",
+			"family": "device-tags:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "device-tags",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": true,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": []
+		},
+		{
+			"id": "devices.pending.list@official:pending-devices",
+			"op": "devices.pending.list",
+			"lane": "official",
+			"family": "pending-devices:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "pending-devices",
+			"prefix": "official-root",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": true,
+			"evidence": [
+				{
+					"outcome": "empty",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": []
+		},
+		{
+			"id": "devices.statistics.latest@official:devices-id-statistics-latest",
+			"op": "devices.statistics.latest",
+			"lane": "official",
+			"family": "devices:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "devices/{id}/statistics/latest",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": true,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": []
+		},
+		{
+			"id": "dns.records.create@official:dns-policies",
+			"op": "dns.records.create",
+			"lane": "official",
+			"family": "dns:official",
+			"kind": "create",
+			"method": "POST",
+			"path": "dns/policies",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "dns.records.get@official:dns-policies-id",
+			"op": "dns.records.get",
+			"lane": "official",
+			"family": "dns:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "dns/policies/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "dns.records.update@official:dns-policies-id",
+			"op": "dns.records.update",
+			"lane": "official",
+			"family": "dns:official",
+			"kind": "update",
+			"method": "PUT",
+			"path": "dns/policies/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "dns.forward.list@official:dns-policies",
+			"op": "dns.forward.list",
+			"lane": "official",
+			"family": "dns:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "dns/policies",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "firewall.policies.list@official:firewall-policies",
+			"op": "firewall.policies.list",
+			"lane": "official",
+			"family": "firewall:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "firewall/policies",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "firewall.policies.create@official:firewall-policies",
+			"op": "firewall.policies.create",
+			"lane": "official",
+			"family": "firewall:official",
+			"kind": "create",
+			"method": "POST",
+			"path": "firewall/policies",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "firewall.policies.get@official:firewall-policies-id",
+			"op": "firewall.policies.get",
+			"lane": "official",
+			"family": "firewall:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "firewall/policies/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "firewall.policies.update@official:firewall-policies-id",
+			"op": "firewall.policies.update",
+			"lane": "official",
+			"family": "firewall:official",
+			"kind": "update",
+			"method": "PUT",
+			"path": "firewall/policies/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "firewall.policies.patch@official:firewall-policies-id",
+			"op": "firewall.policies.patch",
+			"lane": "official",
+			"family": "firewall:official",
+			"kind": "update",
+			"method": "PATCH",
+			"path": "firewall/policies/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "firewall.policies.delete@official:firewall-policies-id",
+			"op": "firewall.policies.delete",
+			"lane": "official",
+			"family": "firewall:official",
+			"kind": "delete",
+			"method": "DELETE",
+			"path": "firewall/policies/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "firewall.policies.ordering.get@official:firewall-policies-ordering",
+			"op": "firewall.policies.ordering.get",
+			"lane": "official",
+			"family": "firewall:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "firewall/policies/ordering",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [
+				{
+					"outcome": "refused",
+					"status": 400,
+					"surface": "unifi-os",
+					"network": "unknown (10 or later)",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": []
+		},
+		{
+			"id": "firewall.policies.ordering.set@official:firewall-policies-ordering",
+			"op": "firewall.policies.ordering.set",
+			"lane": "official",
+			"family": "firewall:official",
+			"kind": "update",
+			"method": "PUT",
+			"path": "firewall/policies/ordering",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "firewall.zones.list@official:firewall-zones",
+			"op": "firewall.zones.list",
+			"lane": "official",
+			"family": "firewall:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "firewall/zones",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": true,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": []
+		},
+		{
+			"id": "firewall.zones.create@official:firewall-zones",
+			"op": "firewall.zones.create",
+			"lane": "official",
+			"family": "firewall:official",
+			"kind": "create",
+			"method": "POST",
+			"path": "firewall/zones",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "firewall.zones.get@official:firewall-zones-id",
+			"op": "firewall.zones.get",
+			"lane": "official",
+			"family": "firewall:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "firewall/zones/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "firewall.zones.update@official:firewall-zones-id",
+			"op": "firewall.zones.update",
+			"lane": "official",
+			"family": "firewall:official",
+			"kind": "update",
+			"method": "PUT",
+			"path": "firewall/zones/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "firewall.zones.delete@official:firewall-zones-id",
+			"op": "firewall.zones.delete",
+			"lane": "official",
+			"family": "firewall:official",
+			"kind": "delete",
+			"method": "DELETE",
+			"path": "firewall/zones/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "firewall.acl.list@official:acl-rules",
+			"op": "firewall.acl.list",
+			"lane": "official",
+			"family": "acl-rules:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "acl-rules",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": true,
+			"evidence": [
+				{
+					"outcome": "empty",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": []
+		},
+		{
+			"id": "firewall.acl.create@official:acl-rules",
+			"op": "firewall.acl.create",
+			"lane": "official",
+			"family": "acl-rules:official",
+			"kind": "create",
+			"method": "POST",
+			"path": "acl-rules",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "firewall.acl.get@official:acl-rules-id",
+			"op": "firewall.acl.get",
+			"lane": "official",
+			"family": "acl-rules:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "acl-rules/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "firewall.acl.update@official:acl-rules-id",
+			"op": "firewall.acl.update",
+			"lane": "official",
+			"family": "acl-rules:official",
+			"kind": "update",
+			"method": "PUT",
+			"path": "acl-rules/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "firewall.acl.delete@official:acl-rules-id",
+			"op": "firewall.acl.delete",
+			"lane": "official",
+			"family": "acl-rules:official",
+			"kind": "delete",
+			"method": "DELETE",
+			"path": "acl-rules/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "firewall.acl.ordering.get@official:acl-rules-ordering",
+			"op": "firewall.acl.ordering.get",
+			"lane": "official",
+			"family": "acl-rules:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "acl-rules/ordering",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": true,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": []
+		},
+		{
+			"id": "firewall.acl.ordering.set@official:acl-rules-ordering",
+			"op": "firewall.acl.ordering.set",
+			"lane": "official",
+			"family": "acl-rules:official",
+			"kind": "update",
+			"method": "PUT",
+			"path": "acl-rules/ordering",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "firewall.matching.list@official:traffic-matching-lists",
+			"op": "firewall.matching.list",
+			"lane": "official",
+			"family": "traffic-matching-lists:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "traffic-matching-lists",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": true,
+			"evidence": [
+				{
+					"outcome": "empty",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": []
+		},
+		{
+			"id": "firewall.matching.create@official:traffic-matching-lists",
+			"op": "firewall.matching.create",
+			"lane": "official",
+			"family": "traffic-matching-lists:official",
+			"kind": "create",
+			"method": "POST",
+			"path": "traffic-matching-lists",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "firewall.matching.get@official:traffic-matching-lists-id",
+			"op": "firewall.matching.get",
+			"lane": "official",
+			"family": "traffic-matching-lists:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "traffic-matching-lists/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "firewall.matching.update@official:traffic-matching-lists-id",
+			"op": "firewall.matching.update",
+			"lane": "official",
+			"family": "traffic-matching-lists:official",
+			"kind": "update",
+			"method": "PUT",
+			"path": "traffic-matching-lists/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "firewall.matching.delete@official:traffic-matching-lists-id",
+			"op": "firewall.matching.delete",
+			"lane": "official",
+			"family": "traffic-matching-lists:official",
+			"kind": "delete",
+			"method": "DELETE",
+			"path": "traffic-matching-lists/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "wlans.list@official:wifi-broadcasts",
+			"op": "wlans.list",
+			"lane": "official",
+			"family": "wifi:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "wifi/broadcasts",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": true,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": []
+		},
+		{
+			"id": "wlans.create@official:wifi-broadcasts",
+			"op": "wlans.create",
+			"lane": "official",
+			"family": "wifi:official",
+			"kind": "create",
+			"method": "POST",
+			"path": "wifi/broadcasts",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "wlans.get@official:wifi-broadcasts-id",
+			"op": "wlans.get",
+			"lane": "official",
+			"family": "wifi:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "wifi/broadcasts/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": true,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": []
+		},
+		{
+			"id": "wlans.update@official:wifi-broadcasts-id",
+			"op": "wlans.update",
+			"lane": "official",
+			"family": "wifi:official",
+			"kind": "update",
+			"method": "PUT",
+			"path": "wifi/broadcasts/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "wlans.delete@official:wifi-broadcasts-id",
+			"op": "wlans.delete",
+			"lane": "official",
+			"family": "wifi:official",
+			"kind": "delete",
+			"method": "DELETE",
+			"path": "wifi/broadcasts/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "hotspot.vouchers.list@official:hotspot-vouchers",
+			"op": "hotspot.vouchers.list",
+			"lane": "official",
+			"family": "hotspot:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "hotspot/vouchers",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": true,
+			"evidence": [
+				{
+					"outcome": "empty",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": []
+		},
+		{
+			"id": "hotspot.vouchers.create@official:hotspot-vouchers",
+			"op": "hotspot.vouchers.create",
+			"lane": "official",
+			"family": "hotspot:official",
+			"kind": "create",
+			"method": "POST",
+			"path": "hotspot/vouchers",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "hotspot.vouchers.get@official:hotspot-vouchers-id",
+			"op": "hotspot.vouchers.get",
+			"lane": "official",
+			"family": "hotspot:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "hotspot/vouchers/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "hotspot.vouchers.delete@official:hotspot-vouchers-id",
+			"op": "hotspot.vouchers.delete",
+			"lane": "official",
+			"family": "hotspot:official",
+			"kind": "delete",
+			"method": "DELETE",
+			"path": "hotspot/vouchers/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "hotspot.vouchers.purge@official:hotspot-vouchers",
+			"op": "hotspot.vouchers.purge",
+			"lane": "official",
+			"family": "hotspot:official",
+			"kind": "delete",
+			"method": "DELETE",
+			"path": "hotspot/vouchers",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "radius.profiles.list@official:radius-profiles",
+			"op": "radius.profiles.list",
+			"lane": "official",
+			"family": "radius:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "radius/profiles",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": true,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": []
+		},
+		{
+			"id": "switching.lags.list@official:switching-lags",
+			"op": "switching.lags.list",
+			"lane": "official",
+			"family": "switching:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "switching/lags",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": true,
+			"evidence": [
+				{
+					"outcome": "empty",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": []
+		},
+		{
+			"id": "switching.lags.get@official:switching-lags-id",
+			"op": "switching.lags.get",
+			"lane": "official",
+			"family": "switching:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "switching/lags/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "switching.stacks.list@official:switching-switch-stacks",
+			"op": "switching.stacks.list",
+			"lane": "official",
+			"family": "switching:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "switching/switch-stacks",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": true,
+			"evidence": [
+				{
+					"outcome": "empty",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": []
+		},
+		{
+			"id": "switching.stacks.get@official:switching-switch-stacks-id",
+			"op": "switching.stacks.get",
+			"lane": "official",
+			"family": "switching:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "switching/switch-stacks/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "switching.mclag.list@official:switching-mc-lag-domains",
+			"op": "switching.mclag.list",
+			"lane": "official",
+			"family": "switching:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "switching/mc-lag-domains",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": true,
+			"evidence": [
+				{
+					"outcome": "empty",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": []
+		},
+		{
+			"id": "switching.mclag.get@official:switching-mc-lag-domains-id",
+			"op": "switching.mclag.get",
+			"lane": "official",
+			"family": "switching:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "switching/mc-lag-domains/{id}",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"id": "vpn.servers.list@official:vpn-servers",
+			"op": "vpn.servers.list",
+			"lane": "official",
+			"family": "vpn:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "vpn/servers",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": true,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": []
+		},
+		{
+			"id": "vpn.tunnels.list@official:vpn-site-to-site-tunnels",
+			"op": "vpn.tunnels.list",
+			"lane": "official",
+			"family": "vpn:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "vpn/site-to-site-tunnels",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": true,
+			"evidence": [
+				{
+					"outcome": "empty",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": []
+		},
+		{
+			"id": "wan.list@official:wans",
+			"op": "wan.list",
+			"lane": "official",
+			"family": "wans:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "wans",
+			"prefix": "official-site",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": true,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": []
+		},
+		{
+			"id": "dpi.applications.list@official:dpi-applications",
+			"op": "dpi.applications.list",
+			"lane": "official",
+			"family": "dpi:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "dpi/applications",
+			"prefix": "official-root",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": true,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": []
+		},
+		{
+			"id": "dpi.categories.list@official:dpi-categories",
+			"op": "dpi.categories.list",
+			"lane": "official",
+			"family": "dpi:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "dpi/categories",
+			"prefix": "official-root",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": true,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"role": "view-only",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": []
+		},
+		{
+			"id": "countries.list@official:countries",
+			"op": "countries.list",
+			"lane": "official",
+			"family": "countries:official",
+			"kind": "read",
+			"method": "GET",
+			"path": "countries",
+			"prefix": "official-root",
+			"surface": "any",
+			"network": {
+				"min": "9.0",
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"confidence": "doc",
+			"sources": ["Integration API reference (specs 9.0.99-11.1.61)"],
+			"verified": false,
+			"evidence": [],
+			"compat": []
+		},
+		{
+			"lane": "legacy",
+			"kind": "action",
+			"prefix": "origin-root",
+			"surface": "unifi-os",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": [],
+			"id": "session.login@legacy:unifi-os",
+			"op": "session.login",
+			"family": "session",
+			"method": "POST",
+			"path": "/api/auth/login",
+			"confidence": "rec",
+			"sources": ["lib-unifi#1 recording", "community clients"],
+			"verified": true
+		},
+		{
+			"lane": "legacy",
+			"kind": "action",
+			"prefix": "origin-root",
+			"surface": "standalone",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [],
+			"id": "session.login@legacy:standalone",
+			"op": "session.login",
+			"family": "session",
+			"method": "POST",
+			"path": "/api/login",
+			"confidence": "doc",
+			"sources": ["unifi-cli lib/api/login.mjs:150-200", "Art-of-WiFi UniFi-API-client"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "action",
+			"prefix": "origin-root",
+			"surface": "unifi-os",
+			"network": null,
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": false,
+			"blockedBy": "lib-unifi#39",
+			"derived": false,
+			"evidence": [],
+			"compat": [],
+			"id": "session.login@legacy:body-token",
+			"op": "session.login",
+			"family": "session",
+			"method": "POST",
+			"path": "/api/auth/login",
+			"confidence": "cli",
+			"sources": ["unifi-cli scripts/testCameras.mjs:181-182 (access_token in the login body as the TOKEN cookie)"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "origin-root",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [],
+			"id": "detect.root@legacy:origin-root",
+			"op": "detect.root",
+			"family": "detect",
+			"method": "GET",
+			"path": "/",
+			"confidence": "doc",
+			"sources": [
+				"Kane610/aiounifi connectivity.py (check_unifi_os)",
+				"unpoller/unifi unifi.go (checkNewStyleAPI)",
+				"Art-of-WiFi UniFi-API-client Client.php (login)"
+			],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "origin-root",
+			"surface": "standalone",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [],
+			"id": "detect.status@legacy:status",
+			"op": "detect.status",
+			"family": "detect",
+			"method": "GET",
+			"path": "/status",
+			"confidence": "doc",
+			"sources": ["unpoller/unifi types.go (APIStatusPath, ServerStatus)", "Art-of-WiFi UniFi-API-client Client.php (stat_status)"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "origin-root",
+			"surface": "unifi-os",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [],
+			"id": "detect.status@legacy:proxy-status",
+			"op": "detect.status",
+			"family": "detect",
+			"method": "GET",
+			"path": "/proxy/network/status",
+			"confidence": "doc",
+			"sources": ["unpoller/unifi types.go (APIStatusPath, ServerStatus)", "Art-of-WiFi UniFi-API-client Client.php (stat_status)"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": [
+				{
+					"type": "network",
+					"bucket": "unifi_os_v1",
+					"key": "site_info"
+				}
+			],
+			"id": "detect.sysinfo@legacy:stat-sysinfo",
+			"op": "detect.sysinfo",
+			"family": "detect",
+			"method": "GET",
+			"path": "api/s/{site}/stat/sysinfo",
+			"confidence": "cli",
+			"sources": ["unifi-cli", "lib-unifi#1 recording"],
+			"verified": true
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "11.1.61",
+					"ref": "lib-unifi#1 recording"
+				}
+			],
+			"compat": [],
+			"id": "detect.sites@legacy:stat-sites",
+			"op": "detect.sites",
+			"family": "detect",
+			"method": "GET",
+			"path": "api/stat/sites",
+			"confidence": "cli",
+			"sources": ["unifi-cli"],
+			"verified": true
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "origin-root",
+			"surface": "unifi-os",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [
+				{
+					"outcome": "denied",
+					"status": 401,
+					"surface": "unifi-os",
+					"network": "unknown",
+					"ref": "lib-unifi#59 (a UniFi OS 6.0 console, seen without a login)"
+				},
+				{
+					"outcome": "refused",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "unknown",
+					"ref": "lib-unifi#59 (a UniFi OS 6.0 console, seen without a login)"
+				}
+			],
+			"compat": [],
+			"id": "detect.host@legacy:proxy-network",
+			"op": "detect.host",
+			"family": "detect",
+			"method": "GET",
+			"path": "/proxy/network/api",
+			"confidence": "rec",
+			"sources": ["unifi-cli", "lib-unifi#59 (a UniFi OS 6.0 console, seen without a login)"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "origin-root",
+			"surface": "unifi-os",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [
+				{
+					"outcome": "denied",
+					"status": 401,
+					"surface": "unifi-os",
+					"network": "unknown",
+					"ref": "lib-unifi#59 (a UniFi OS 6.0 console, seen without a login)"
+				},
+				{
+					"outcome": "refused",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "unknown",
+					"ref": "lib-unifi#59 (a UniFi OS 6.0 console, seen without a login)"
+				}
+			],
+			"compat": [],
+			"id": "detect.host@legacy:proxy-protect",
+			"op": "detect.host",
+			"family": "detect",
+			"method": "GET",
+			"path": "/proxy/protect/api",
+			"confidence": "rec",
+			"sources": ["unifi-cli", "lib-unifi#59 (a UniFi OS 6.0 console, seen without a login)"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "origin-root",
+			"surface": "unifi-os",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "unknown",
+					"ref": "lib-unifi#59 (a UniFi OS 6.0 console, seen without a login)"
+				}
+			],
+			"compat": [],
+			"id": "detect.system@legacy:api-system",
+			"op": "detect.system",
+			"family": "detect",
+			"method": "GET",
+			"path": "/api/system",
+			"confidence": "rec",
+			"sources": ["lib-unifi#59 (a UniFi OS 6.0 console, seen without a login)"],
+			"verified": true
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "origin-root",
+			"surface": "unifi-os",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [
+				{
+					"outcome": "answered",
+					"status": 200,
+					"surface": "unifi-os",
+					"network": "unknown",
+					"ref": "lib-unifi#59 (a UniFi OS 6.0 console, seen without a login)"
+				}
+			],
+			"compat": [],
+			"id": "detect.control@legacy:proxy-no-such-app",
+			"op": "detect.control",
+			"family": "detect",
+			"method": "GET",
+			"path": "/proxy/no-such-app/api",
+			"confidence": "rec",
+			"sources": ["lib-unifi#59 (a UniFi OS 6.0 console, seen without a login)"],
+			"verified": true
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "origin-root",
+			"surface": "unifi-os",
+			"network": null,
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": false,
+			"blockedBy": "needs a standalone capture first",
+			"derived": false,
+			"evidence": [],
+			"compat": [],
+			"id": "detect.info@legacy:proxy-api-info",
+			"op": "detect.info",
+			"family": "detect",
+			"method": "GET",
+			"path": "/proxy/network/api/info",
+			"confidence": "cli",
+			"sources": ["unifi-cli lib/api/controller.mjs:198-245 (dead code)"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "origin-root",
+			"surface": "standalone",
+			"network": null,
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": false,
+			"blockedBy": "needs a standalone capture first",
+			"derived": false,
+			"evidence": [],
+			"compat": [],
+			"id": "detect.info@legacy:api-info",
+			"op": "detect.info",
+			"family": "detect",
+			"method": "GET",
+			"path": "/api/info",
+			"confidence": "cli",
+			"sources": ["unifi-cli lib/api/controller.mjs:198-245 (dead code)"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "origin-root",
+			"surface": "unifi-os",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [],
+			"id": "detect.bootstrap@legacy:protect-api-bootstrap",
+			"op": "detect.bootstrap",
+			"family": "detect",
+			"method": "GET",
+			"path": "/proxy/protect/api/bootstrap",
+			"confidence": "cli",
+			"sources": ["unifi-cli", "lib-unifi#57 (Protect is served under /proxy/protect/, not under the Network prefix)"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "standalone",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": true,
+			"blockedBy": null,
+			"derived": false,
+			"evidence": [],
+			"compat": [],
+			"id": "detect.bootstrap@legacy:bootstrap",
+			"op": "detect.bootstrap",
+			"family": "detect",
+			"method": "GET",
+			"path": "api/bootstrap",
+			"confidence": "cli",
+			"sources": ["unifi-cli"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": false,
+			"blockedBy": "out of scope (Protect, served under /proxy/protect/ rather than the session prefix); kept so a later version lifts the row",
+			"derived": false,
+			"evidence": [],
+			"compat": [
+				{
+					"type": "protect",
+					"bucket": "unifi_protect_os_v2",
+					"key": "site_info"
+				}
+			],
+			"id": "protect.info@legacy:bootstrap",
+			"op": "protect.info",
+			"family": "protect",
+			"method": "GET",
+			"path": "api/bootstrap",
+			"confidence": "cli",
+			"sources": ["unifi-cli lib/api/map/map.mjs:19"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "read",
+			"prefix": "session",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": false,
+			"blockedBy": "out of scope (Protect, served under /proxy/protect/ rather than the session prefix); kept so a later version lifts the row",
+			"derived": false,
+			"evidence": [],
+			"compat": [
+				{
+					"type": "protect",
+					"bucket": "unifi_protect_os_v2",
+					"key": "site_info_v2"
+				}
+			],
+			"id": "protect.info@legacy:v2-info",
+			"op": "protect.info",
+			"family": "protect",
+			"method": "GET",
+			"path": "v2/api/site/{site}/info",
+			"confidence": "cli",
+			"sources": ["unifi-cli lib/api/map/map.mjs:20"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "update",
+			"prefix": "session",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": false,
+			"blockedBy": "out of scope (Protect, served under /proxy/protect/ rather than the session prefix); kept so a later version lifts the row",
+			"derived": false,
+			"evidence": [],
+			"compat": [
+				{
+					"type": "protect",
+					"bucket": "unifi_protect_os_v2",
+					"key": "camera_patch"
+				}
+			],
+			"id": "protect.camera.patch@legacy:cameras-id",
+			"op": "protect.camera.patch",
+			"family": "protect",
+			"method": "PATCH",
+			"path": "api/cameras/{id}",
+			"confidence": "cli",
+			"sources": ["unifi-cli lib/api/map/map.mjs:21"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "action",
+			"prefix": "session",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": false,
+			"blockedBy": "out of scope (Protect, served under /proxy/protect/ rather than the session prefix); kept so a later version lifts the row",
+			"derived": false,
+			"evidence": [],
+			"compat": [
+				{
+					"type": "protect",
+					"bucket": "unifi_protect_os_v2",
+					"key": "camera_reboot"
+				}
+			],
+			"id": "protect.camera.reboot@legacy:cameras-id-reboot",
+			"op": "protect.camera.reboot",
+			"family": "protect",
+			"method": "POST",
+			"path": "api/cameras/{id}/reboot",
+			"confidence": "cli",
+			"sources": ["unifi-cli lib/api/map/map.mjs:22"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "action",
+			"prefix": "session",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": false,
+			"blockedBy": "out of scope (Protect, served under /proxy/protect/ rather than the session prefix); kept so a later version lifts the row",
+			"derived": false,
+			"evidence": [],
+			"compat": [
+				{
+					"type": "protect",
+					"bucket": "unifi_protect_os_v2",
+					"key": "camera_resolution_scale_hd"
+				}
+			],
+			"id": "protect.camera.scale.hd@legacy:cameras-id-hd",
+			"op": "protect.camera.scale.hd",
+			"family": "protect",
+			"method": "POST",
+			"path": "api/cameras/{id}/resolutionScale/HD",
+			"confidence": "cli",
+			"sources": ["unifi-cli lib/api/map/map.mjs:23"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "action",
+			"prefix": "session",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": false,
+			"blockedBy": "out of scope (Protect, served under /proxy/protect/ rather than the session prefix); kept so a later version lifts the row",
+			"derived": false,
+			"evidence": [],
+			"compat": [
+				{
+					"type": "protect",
+					"bucket": "unifi_protect_os_v2",
+					"key": "camera_resolution_scale_2k"
+				}
+			],
+			"id": "protect.camera.scale.2k@legacy:cameras-id-2k",
+			"op": "protect.camera.scale.2k",
+			"family": "protect",
+			"method": "POST",
+			"path": "api/cameras/{id}/resolutionScale/2K",
+			"confidence": "cli",
+			"sources": ["unifi-cli lib/api/map/map.mjs:24"],
+			"verified": false
+		},
+		{
+			"lane": "legacy",
+			"kind": "action",
+			"prefix": "session",
+			"surface": "any",
+			"network": {
+				"min": null,
+				"max": null
+			},
+			"os": null,
+			"forms": [],
+			"batch": false,
+			"empty": "conclusive",
+			"ready": false,
+			"blockedBy": "out of scope (Protect, served under /proxy/protect/ rather than the session prefix); kept so a later version lifts the row",
+			"derived": false,
+			"evidence": [],
+			"compat": [
+				{
+					"type": "protect",
+					"bucket": "unifi_protect_os_v2",
+					"key": "camera_resolution_scale_4k"
+				}
+			],
+			"id": "protect.camera.scale.4k@legacy:cameras-id-4k",
+			"op": "protect.camera.scale.4k",
+			"family": "protect",
+			"method": "POST",
+			"path": "api/cameras/{id}/resolutionScale/4K",
+			"confidence": "cli",
+			"sources": ["unifi-cli lib/api/map/map.mjs:25"],
+			"verified": false
+		}
+	]
+}
