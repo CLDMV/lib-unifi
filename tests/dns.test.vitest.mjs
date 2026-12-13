@@ -198,7 +198,8 @@ describe("dns.forward.set", () => {
 		await expect(unifi.dns.forward.set({ domain: "lan.example.com", target: "192.0.2.53" })).rejects.toMatchObject({
 			code: "CAPABILITY_UNAVAILABLE",
 			capability: "dns.forward",
-			hint: expect.stringContaining("9.x")
+			reason: "version-too-old",
+			hint: "the console update is a step for the operator"
 		});
 		await unifi.slothlet.shutdown();
 	});

@@ -314,7 +314,7 @@ describe("after a refresh that lost the version, the next call retries once", ()
 		expect(retried.controller.network.from).toBe("official.applicationVersion");
 		// The DNS verdicts name the lane that is open, not the official one the report says is unusable.
 		expect(retried.official).toBe(false);
-		expect(retried.dns).toEqual(refreshed.dns);
+		expect(retried.dns).toEqual({ ...refreshed.dns, forwardReason: "dns-unread" });
 		expect(retried.dns.records).toBe("legacy");
 		await unifi.slothlet.shutdown();
 	});
