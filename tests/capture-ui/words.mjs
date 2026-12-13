@@ -22,12 +22,12 @@
  */
 
 import { EXACT_READS } from "./reads-data.mjs";
+import { SCRUB_KEYS } from "../helpers/scrub.mjs";
 
 /**
  * The committed known words. The endpoint table's own segments and query names come from `reads-data.mjs`; the field names and line
  * labels are the reviewed additions: the base answer keys, the role fields, the made-up rows' fields, and the run's own output
- * labels. (The design also names the scrubber's keys as a source; that union needs an approved export line in the scrub helper, so it
- * is pending in PROPOSED-TESTS.md and the list here stays the endpoint table plus these additions until then.)
+ * labels; and the scrub helper's own allow-list keys join them through its approved `SCRUB_KEYS` export (SIGNOFF-70).
  */
 const KNOWN_FIELD_LIST = [
 	// The base answer keys and the run's own labels.
@@ -94,7 +94,7 @@ const KNOWN_FIELD_LIST = [
 	"hours"
 ];
 
-const KNOWN_FIELDS = new Set(KNOWN_FIELD_LIST);
+const KNOWN_FIELDS = new Set([...KNOWN_FIELD_LIST, ...SCRUB_KEYS]);
 
 /** The endpoint table's segments: the words a path on the exact list is made of. */
 const KNOWN_SEGMENTS = new Set(

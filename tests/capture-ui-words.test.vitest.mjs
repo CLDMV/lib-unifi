@@ -29,6 +29,11 @@ describe("known words only, on the screen and in the JSON", () => {
 		expect(maskLine("plantedFieldName: number")).toBe("{field}: number");
 	});
 
+	test("the scrub helper's own keys are known words too (SIGNOFF-70)", () => {
+		// `tunnel_type` is on the RADIUS allow-list in tests/helpers/scrub.mjs but was not on the reviewed additions list.
+		expect(maskLine("tunnel_type: number")).toBe("tunnel_type: number");
+	});
+
 	test("path segments and query names mask the same way; query numbers only for the four listed names", () => {
 		expect(maskPath("/proxy/network/api/s/{site}/stat/sysinfo")).toBe("/proxy/network/api/s/{site}/stat/sysinfo");
 		expect(maskPath("/proxy/network/api/s/{site}/stat/plantedSegment")).toBe("/proxy/network/api/s/{site}/stat/{segment}");
