@@ -198,7 +198,10 @@ function shapeValue(value, key, path = "", check = null) {
 		const children = keys.map((k) => value[k]).filter((row) => row !== null);
 		const distinct = [];
 		for (const row of children) {
-			const text = JSON.stringify(shapeValue(row, undefined, "", null));
+			// The dedupe key carries the row's own check result (lib-unifi#69 dev2-nits F1): a primitive-or-null name map can share
+			// its shape text with a mixed row, and dropping it as a duplicate would drop its check pointer with it.
+			const local = [];
+			const text = JSON.stringify([shapeValue(row, undefined, "", local), local]);
 			if (!distinct.some((entry) => entry.text === text)) distinct.push({ text, row });
 		}
 		if (children.length === 0) return { "{key}": "null" };
