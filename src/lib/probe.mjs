@@ -538,9 +538,8 @@ async function probe(retryOf = null) {
 				code: err?.status === 401 ? "OFFICIAL_UNAUTHORIZED" : err?.code === "OFFICIAL_NO_API_KEY" ? err.code : "OFFICIAL_UNREACHABLE",
 				message: err?.message ?? String(err)
 			};
-			// The Forward Domain store was never read (lib-unifi#66): the reason is dns-unread until the legacy half (which may run and
-			// read one) sets its own.
-			result.dns.forwardReason = "dns-unread";
+			// The Forward Domain reason needs nothing here: a store the legacy half found keeps its null reason, and an unread one is
+			// stamped dns-unread after both halves (the S1 stamp below) — an early throw here must not overwrite either.
 		}
 	}
 

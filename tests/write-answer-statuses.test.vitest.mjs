@@ -60,8 +60,8 @@ const rowRoute = (name, status) => ({
 	body: { meta: { rc: "ok" }, data: [{ _id: `a1a2b3c4d5e6f7a8b9c0d1${name.slice(-1).padStart(2, "0")}`, name }] }
 });
 
-async function open({ rows = [existing(1, "user-a"), existing(3, "user-old")], extraRoutes = [] } = {}) {
-	const fetch = mockFetch([...extraRoutes, listRoute(rows), ...legacyRoutes({ login: "legacy", sysinfo: null, sites: false })]);
+async function open({ rows = [existing(1, "user-a"), existing(3, "user-old")], extraRoutes = [], fetch = null } = {}) {
+	fetch ??= mockFetch([...extraRoutes, listRoute(rows), ...legacyRoutes({ login: "legacy", sysinfo: null, sites: false })]);
 	const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
 	return { unifi, fetch };
 }
@@ -107,6 +107,24 @@ describe("the answer statuses the console sent (lib-unifi#68 r2)", () => {
 		const result = await unifi.radius.users.sync.apply(plan, keep);
 		const del = result.results.find((entry) => entry.action === "delete");
 		expect(del).toMatchObject({ status: "applied", answer: { status: 201, body: { meta: { rc: "ok" } } } });
+		await unifi.slothlet.shutdown();
+	});
+
+	test("a 204 with no body on an applied update answers { status: 204, body: null } (lib-unifi#68 r2)", async () => {
+		// The shared mock cannot answer 204 — undici refuses a body on a null-body status — so a small wrapper answers the applied
+		// update itself, with an empty body, the way a console's 204 looks.
+		const base = mockFetch([
+			listRoute([existing(1, "user-a"), existing(3, "user-old")]),
+			...legacyRoutes({ login: "legacy", sysinfo: null, sites: false })
+		]);
+		const fetch = (url, init) =>
+			init?.method === "PUT" && new URL(String(url)).pathname.endsWith(id(1)) ? new Response(null, { status: 204 }) : base(url, init);
+		const { unifi } = await open({ fetch });
+		const list = [wanted("user-a", { vlan: 40 })];
+		const plan = await unifi.radius.users.sync.plan(list, { prune: true });
+		const result = await unifi.radius.users.sync.apply(plan, list);
+		const update = result.results.find((entry) => entry.action === "update");
+		expect(update).toMatchObject({ status: "applied", answer: { status: 204, body: null } });
 		await unifi.slothlet.shutdown();
 	});
 
