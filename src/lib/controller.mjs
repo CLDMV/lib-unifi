@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T14:56:14-08:00 (1797116174)
+ *	@Last modified time: 2026-12-12T20:21:00-08:00 (1797135660)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -20,6 +20,11 @@
  * Selection reads only this block. The report's deprecated `endpointVersion` is computed elsewhere, exactly as before, and nothing here
  * reads it.
  *
+ * Where a version is read from is the drivers' knowledge (lib-unifi#63 step 6): the Network version's sources are the Network base
+ * driver's (`drivers/network/controller/base.mjs`), the UniFi OS version's the console driver's (`drivers/unifi-os/console.mjs`) —
+ * asked by name, the order they have always been read in. Which signals decide the surface stays here: it is the selection, not a
+ * source.
+ *
  * Surface, strongest signal first. The first signal that decides sets it; later ones are listed in `surfaceFrom` when they agree and in
  * `conflicts` when they do not:
  *
@@ -29,6 +34,8 @@
  * 4. the Integration API answering at the default base (an official-only instance): `unifi-os`. A caller-configured base says nothing.
  */
 
+import { networkSources } from "./drivers/network/controller/base.mjs";
+import { osSources } from "./drivers/unifi-os/console.mjs";
 import { parseVersion } from "./version.mjs";
 
 /** Login types the probe reports, mapped to a surface. */
@@ -61,25 +68,6 @@ function firstReadable(sources) {
 
 /** A plain object, else an empty one: what a probe read can be anything, a version field is only read from an object. */
 const plain = (value) => (value !== null && typeof value === "object" && !Array.isArray(value) ? value : {});
-
-/**
- * The places a Network version can be read from, best first: the official `/info`, sysinfo, the `stat/sites` row (read only when sysinfo
- * gave no version), and last the `/status` document's `meta` (read only when nothing before it gave a version).
- */
-const networkSources = (sysinfo, official, sites, status) => [
-	{ from: "official.applicationVersion", value: official?.applicationVersion },
-	{ from: "sysinfo.version", value: sysinfo.version },
-	{ from: "sysinfo.server_version", value: sysinfo.server_version },
-	{ from: "sites.version", value: sites.version },
-	{ from: "sites.server_version", value: sites.server_version },
-	{ from: "status.server_version", value: status.server_version }
-];
-
-/** The places a UniFi OS version can be read from, best first. */
-const osSources = (sysinfo) => [
-	{ from: "sysinfo.console_display_version", value: sysinfo.console_display_version },
-	{ from: "sysinfo.udm_version", value: sysinfo.udm_version }
-];
 
 /**
  * Every version a probe could read, each under the source it came from, not only the one the controller block chose. The row cache compares

@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T21:19:52-08:00 (1796879992)
+ *	@Last modified time: 2026-12-12T20:21:00-08:00 (1797135660)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -31,12 +31,10 @@ import { readSpkiPinsOption } from "./tls/pins.mjs";
  * tests/credentials.test.vitest.mjs).
  */
 
-/** Legacy API prefix on a UniFi OS console (the Network app is proxied). */
-export const UNIFI_OS_PREFIX = "/proxy/network/";
-/** Where the Protect application is served on a UniFi OS console: the probe's Protect bootstrap check asks it, and nothing else does. */
-export const PROTECT_PREFIX = "/proxy/protect/";
-/** Prefix on a standalone legacy controller (UniFi Network on its own host). */
-export const LEGACY_PREFIX = "/";
+/** The prefixes are the surfaces' own (lib-unifi#63 step 6), asked from the drivers; re-exported here so the old imports keep working. */
+export { UNIFI_OS_PREFIX } from "./drivers/unifi-os/console.mjs";
+export { PROTECT_PREFIX } from "./drivers/protect/base.mjs";
+export { LEGACY_PREFIX } from "./drivers/unifi-os/standalone.mjs";
 /** Where the official Integration API is served on a UniFi OS console. */
 export const OFFICIAL_BASE_PATH = "/proxy/network/integration/v1";
 

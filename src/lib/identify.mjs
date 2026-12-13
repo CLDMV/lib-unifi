@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T14:56:15-08:00 (1797116175)
+ *	@Last modified time: 2026-12-12T20:21:03-08:00 (1797135663)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,6 +22,10 @@
  * Every request is a bare `GET` with `redirect: "manual"`, a timeout and no credential: no cookie,
  * no `X-API-KEY`, no `Authorization`, no CSRF token. Response bodies are read through a size limit,
  * and the wait for the response and each body read are tied to the timeout. The fetch is injected (or, with `tls.spkiPins`, built here on `node:https` and closed when the check ends).
+ *
+ * The paths are the surfaces' own (lib-unifi#63 step 6): the proxy paths and `/api/system` are the console driver's
+ * (`drivers/unifi-os/console.mjs`), `/status` and `/manage` the standalone driver's (`drivers/unifi-os/standalone.mjs`) — asked by
+ * name; the request order and the evidence records are this check's own and stay.
  *
  * Request order, fewest requests first, at most four:
  *
@@ -70,7 +74,17 @@
 
 import { resolveConfig } from "./config.mjs";
 import { findTlsPinError } from "./errors.mjs";
-import { isConsoleSystemInfo, isManagePage, isProxyNotFound, isStartPage, isStatusShape } from "./drivers/unifi-os/console.mjs";
+import {
+	isConsoleSystemInfo,
+	isManagePage,
+	isProxyNotFound,
+	isStartPage,
+	isStatusShape,
+	PROXY_NETWORK_PATH,
+	PROXY_PROTECT_PATH,
+	SYSTEM_INFO_PATH
+} from "./drivers/unifi-os/console.mjs";
+import { MANAGE_PATH, STATUS_PATH } from "./drivers/unifi-os/standalone.mjs";
 import { pinnedFetchFor } from "./tls/pinned-fetch.mjs";
 
 /** The most bytes read from any one response body. */
@@ -281,7 +295,7 @@ export function redirectsToManage(location, origin) {
 	if (typeof location !== "string" || location === "") return false;
 	try {
 		const target = new URL(location, origin);
-		return target.origin === origin && (target.pathname === "/manage" || target.pathname.startsWith("/manage/"));
+		return target.origin === origin && (target.pathname === MANAGE_PATH || target.pathname.startsWith(`${MANAGE_PATH}/`));
 	} catch {
 		return false;
 	}
@@ -416,8 +430,8 @@ async function identify({ fetchFn, origin, timeoutMs }) {
 	if (rootIsOk) {
 		let inconclusive = false;
 		for (const [signal, path] of [
-			["proxy-network-api", "/proxy/network/api"],
-			["proxy-protect-api", "/proxy/protect/api"]
+			["proxy-network-api", PROXY_NETWORK_PATH],
+			["proxy-protect-api", PROXY_PROTECT_PATH]
 		]) {
 			const outcome = await check(signal, path, false, (text, status) => isProxyNotFound(status, text));
 			if (outcome.matched) return finish("unifi-os");
@@ -430,7 +444,7 @@ async function identify({ fetchFn, origin, timeoutMs }) {
 		// `Cannot GET /api` mark, so the last word is its own system-info answer: a 2xx JSON body with a non-empty text `hardware.shortname`
 		// is a console (lib-unifi#59, seen without a login). A failure, a 401, a 403, a 429 or a 5xx there is inconclusive, like on the
 		// proxy paths.
-		const system = await check("system-info", "/api/system", true, (text, status) => isConsoleSystemInfo(status, text));
+		const system = await check("system-info", SYSTEM_INFO_PATH, true, (text, status) => isConsoleSystemInfo(status, text));
 		if (system.matched) return finish("unifi-os");
 		if (system.failed || system.status >= 500 || system.status === 401 || system.status === 403 || system.status === 429) {
 			inconclusive = true;
@@ -439,7 +453,7 @@ async function identify({ fetchFn, origin, timeoutMs }) {
 	}
 
 	// 3. Any other root answer: the status document a standalone Network application serves without a login.
-	const status = await check("status-meta", "/status", true, (text) => {
+	const status = await check("status-meta", STATUS_PATH, true, (text) => {
 		try {
 			return isStatusShape(JSON.parse(text));
 		} catch {

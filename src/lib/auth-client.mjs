@@ -7,18 +7,30 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T14:37:36-08:00 (1797115056)
+ *	@Last modified time: 2026-12-12T20:21:00-08:00 (1797135660)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 import { ApiError, AuthError, CapabilityError, TransportError, ValidationError, findTlsPinError } from "./errors.mjs";
-import { CONTROL_PATH, appState, isLoginRedirect, isProxyNotFoundAnywhere } from "./drivers/unifi-os/console.mjs";
-import { LEGACY_PREFIX, PROTECT_PREFIX, UNIFI_OS_PREFIX } from "./config.mjs";
+import {
+	CONTROL_PATH,
+	PROXY_NETWORK_PATH,
+	PROXY_PROTECT_PATH,
+	UNIFI_OS_PREFIX,
+	appState,
+	isLoginRedirect,
+	isProxyNotFoundAnywhere,
+	loginAttempt as consoleLoginAttempt
+} from "./drivers/unifi-os/console.mjs";
+import { LEGACY_PREFIX, loginAttempt as standaloneLoginAttempt } from "./drivers/unifi-os/standalone.mjs";
+import { BOOTSTRAP_PATH, PROTECT_PREFIX } from "./drivers/protect/base.mjs";
+import { SITES_PATH, SYSINFO_PATH } from "./drivers/network/controller/base.mjs";
 import { joinSiteUrl, resolveUrl } from "./url.mjs";
 import { fillTemplate } from "./endpoints.mjs";
 import { v2CodesOf } from "./classify.mjs";
+import { dropBody } from "./http.mjs";
 import { ROWS } from "./rows/table.mjs";
 import { deriveLegacyPlans, deriveOfficialPlans, OFFICIAL_QUERY_SLOTS } from "./rows/plans.mjs";
 
@@ -59,9 +71,11 @@ import { deriveLegacyPlans, deriveOfficialPlans, OFFICIAL_QUERY_SLOTS } from "./
  * CSRF token, the origin the login succeeded on) are written by `login` alone,
  * so no reachable path can point the session at another origin.
  *
- * The login is the port of unifi-cli's `lib/api/login/login.mjs` (UniFi OS on
- * `:443`, legacy fallback on `:8443` with the `unifises` cookie and a Referer
- * header); the request path is the port of `lib/api/request/request.mjs`
+ * The login is the port of unifi-cli's `lib/api/login/login.mjs`; its two
+ * variants — the UniFi OS attempt on `:443` and the legacy fallback on
+ * `:8443` with the `unifises` cookie and a Referer header — are the UniFi OS
+ * drivers' own (lib-unifi#63 step 6), asked by name and run here; the
+ * request path is the port of `lib/api/request/request.mjs`
  * (cookie + CSRF headers, self re-login on a missing session and once on a
  * 401). The offline/skip-login cache read becomes fixture replay in the test
  * harness; `process.exit` paths become typed errors.
@@ -198,53 +212,10 @@ function tagRoute(error, routeId) {
 	return error;
 }
 
-/**
- * Collects Set-Cookie values from a fetch Response across Node versions.
- * @param {Response} res
- * @returns {string[]}
- */
-function setCookies(res) {
-	if (typeof res.headers.getSetCookie === "function") return res.headers.getSetCookie();
-	const single = res.headers.get("set-cookie");
-	return single ? [single] : [];
-}
-
-/**
- * Joins Set-Cookie values into a Cookie header value (name=value pairs only).
- * @param {string[]} cookies
- * @returns {string}
- */
-function cookieHeader(cookies) {
-	return cookies
-		.map((cookie) => cookie.split(";")[0].trim())
-		.filter(Boolean)
-		.join("; ");
-}
-
 /** The most a data answer may hold (legacy and official): above the largest real list a controller sends (a device row runs to tens of KB), far below what could exhaust memory. Not configurable. */
 const MAX_BODY_BYTES = 64 * 1024 * 1024;
 /** The most of a host detection answer that is read: the markers (the `Cannot GET /api` text, the start page marks, the JSON error) are a few bytes; the rest is dropped. */
 const MAX_DETECT_BODY_BYTES = 65536;
-
-/**
- * Releases a response body that will not be read, never awaiting it and never throwing.
- * @param {Response} res
- */
-function dropBody(res) {
-	try {
-		const body = res.body;
-		if (typeof body?.cancel === "function") body.cancel()?.catch?.(() => {});
-		// A Node stream body (node-fetch v2, for one) is drained: destroying the PassThrough node-fetch hands out leaves the underlying
-		// response open until the request times out, while resume() lets it finish and free its socket.
-		else if (typeof body?.resume === "function") {
-			// Nobody reads the stream any more, so an error it emits while draining has no listener: swallow it, or it crashes the process.
-			body.on?.("error", () => {});
-			body.resume();
-		}
-	} catch {
-		// Nothing left to release.
-	}
-}
 
 /**
  * Reads an async-iterable body (a Node `Readable`) as text under the same cap as the web-stream reader: past `limit` the stream is
@@ -414,12 +385,15 @@ export function createLegacyAuth(auth) {
 	}
 
 	/**
-	 * Logs the legacy account in and stores the session for the site. The UniFi
-	 * OS attempt runs first (on the baseUrl's own port — 443 by default); on
-	 * failure the legacy controller attempt runs on `:8443`. Both URLs are
-	 * built from the configured `baseUrl` with `new URL()` — there is no host
-	 * override, so the credentials can only be sent to the configured origin.
-	 * Both attempts failing throws AuthError("AUTH_LOGIN_FAILED").
+	 * Logs the legacy account in and stores the session for the site. The two
+	 * login variants are the drivers' own (lib-unifi#63 step 6): the UniFi OS
+	 * console's attempt (on the baseUrl's own port — 443 by default) runs
+	 * first, and on failure the standalone controller's attempt on `:8443`.
+	 * Both URLs are built by the attempts from the configured `baseUrl` with
+	 * `new URL()` — there is no host override, so the credentials can only be
+	 * sent to the configured origin. The closure runs them and stores what
+	 * they return; nothing here builds a login URL itself. Both attempts
+	 * failing throws AuthError("AUTH_LOGIN_FAILED").
 	 */
 	async function login(siteKey) {
 		// The `closed` check (r7/r8 M-1) comes FIRST: after a shutdown a login
@@ -435,57 +409,28 @@ export function createLegacyAuth(auth) {
 
 		const key = siteKey || auth.site;
 		const startedAt = Date.now();
-		let osError;
+		const attempt = {
+			fetch: auth.fetch,
+			baseUrl: auth.baseUrl,
+			username,
+			password,
+			loginTimeoutMs: auth.loginTimeoutMs,
+			userAgent: auth.userAgent
+		};
+
+		// --- Step 1: the UniFi OS console driver's login (the baseUrl's own port, 443 by default) ---
+		const os = await consoleLoginAttempt(attempt);
+		if (os.session) {
+			startSession(key, os.session);
+			epoch += 1;
+			// The answer is a summary (review M-1): the cookies and the CSRF
+			// token live in the session state and are never returned.
+			return { loginType: "unifi_os" };
+		}
+		const osError = os.error;
 		// A pin mismatch in step 1 is remembered: step 2 still tries (it sends nothing unless that port's key is pinned too),
 		// and if neither step succeeds the mismatch is thrown, not an AuthError that reads as a refused password.
-		let osPinError = null;
-
-		// --- Step 1: UniFi OS login on the baseUrl's own port (443 by default) ---
-		const osLoginUrl = new URL("/api/auth/login", auth.baseUrl);
-		// The legacy fallback port is explicit: unifi-cli's legacy controllers answer on :8443.
-		const legacyLoginUrl = new URL("/api/login", auth.baseUrl);
-		legacyLoginUrl.port = "8443";
-		try {
-			const res = await auth.fetch(osLoginUrl.toString(), {
-				method: "POST",
-				headers: {
-					"Content-Type": "application/json",
-					"Accept": "application/json",
-					"User-Agent": auth.userAgent
-				},
-				body: JSON.stringify({ username, password }),
-				signal: AbortSignal.timeout(auth.loginTimeoutMs),
-				// The login body must never be replayed to a redirect target (M-A).
-				redirect: "manual"
-			});
-			const cookies = cookieHeader(setCookies(res));
-			const csrfToken = res.headers.get("x-csrf-token");
-			// Only the headers are used; the body is released unread.
-			dropBody(res);
-			if (res.ok && cookies) {
-				startSession(key, {
-					cookies,
-					csrfToken: csrfToken ?? null,
-					loggedIn: true,
-					// The origin the session's cookies were issued for — every later
-					// legacy request goes here, port included. ONLY login writes it.
-					hostUrl: osLoginUrl.origin,
-					loginType: "unifi_os",
-					apiPrefix: UNIFI_OS_PREFIX
-				});
-				epoch += 1;
-				// The answer is a summary (review M-1): the cookies and the CSRF
-				// token live in the session state and are never returned.
-				return { loginType: "unifi_os" };
-			}
-			osError = new AuthError(
-				"AUTH_LOGIN_FAILED",
-				`UniFi OS login to ${osLoginUrl} answered ${res.status}${cookies ? "" : " with no session cookie"}`
-			);
-		} catch (err) {
-			osPinError = findTlsPinError(err);
-			osError = new AuthError("AUTH_LOGIN_FAILED", `UniFi OS login to ${osLoginUrl} failed: ${err?.message ?? err}`);
-		}
+		const osPinError = os.pinError ?? null;
 
 		// r7 M-1, the step-1 await boundary: the shutdown landed while the UniFi
 		// OS login was on the wire — the credentials are already gone, so no
@@ -493,56 +438,24 @@ export function createLegacyAuth(auth) {
 		// body POST to :8443 — never runs.
 		if (closed) throw shutdownRefusal();
 
-		// --- Step 2: legacy controller login on :8443 ---
-		try {
-			const res = await auth.fetch(legacyLoginUrl.toString(), {
-				method: "POST",
-				headers: {
-					"Content-Type": "application/json",
-					"Accept": "application/json",
-					"User-Agent": auth.userAgent,
-					"Referer": `${legacyLoginUrl.origin}/login`
-				},
-				body: JSON.stringify({ username, password }),
-				signal: AbortSignal.timeout(auth.loginTimeoutMs),
-				redirect: "manual"
-			});
-			const cookies = setCookies(res);
-			// Only the headers are used; the body is released unread.
-			const csrf = res.headers.get("x-csrf-token");
-			dropBody(res);
-			if (res.ok && cookies.some((cookie) => cookie.toLowerCase().startsWith("unifises"))) {
-				const header = cookieHeader(cookies);
-				startSession(key, {
-					cookies: header,
-					csrfToken: csrf ?? null,
-					loggedIn: true,
-					// The fallback origin — the classic controller answered on :8443,
-					// and every later legacy request must carry that port.
-					hostUrl: legacyLoginUrl.origin,
-					loginType: "legacy",
-					apiPrefix: LEGACY_PREFIX
-				});
-				epoch += 1;
-				// A summary here too — the unifises cookie stays in the session.
-				return { loginType: "legacy" };
-			}
-			throw new AuthError(
-				"AUTH_LOGIN_FAILED",
-				`legacy login to ${legacyLoginUrl} answered ${res.status}${cookies.length ? "" : " with no session cookie"}`
-			);
-		} catch (err) {
-			// r7 M-1, the step-2 await boundary: the shutdown landed while the
-			// legacy attempt was on the wire — the shutdown refusal (this very
-			// throw, or setSession's) is the answer, never AUTH_LOGIN_FAILED.
-			if (closed) throw shutdownRefusal();
-			endSession(key);
-			const pinFailure = osPinError ?? findTlsPinError(err);
-			if (pinFailure) throw pinFailure;
-			throw new AuthError("AUTH_LOGIN_FAILED", `login failed after ${Date.now() - startedAt}ms total (UniFi OS + legacy attempts)`, {
-				attempts: [osError?.message, err?.message].filter(Boolean)
-			});
+		// --- Step 2: the standalone driver's login on :8443 ---
+		const legacy = await standaloneLoginAttempt(attempt);
+		if (legacy.session) {
+			startSession(key, legacy.session);
+			epoch += 1;
+			// A summary here too — the unifises cookie stays in the session.
+			return { loginType: "legacy" };
 		}
+		// r7 M-1, the step-2 await boundary: the shutdown landed while the
+		// legacy attempt was on the wire — the shutdown refusal (this very
+		// throw, or setSession's) is the answer, never AUTH_LOGIN_FAILED.
+		if (closed) throw shutdownRefusal();
+		endSession(key);
+		const pinFailure = osPinError ?? findTlsPinError(legacy.error);
+		if (pinFailure) throw pinFailure;
+		throw new AuthError("AUTH_LOGIN_FAILED", `login failed after ${Date.now() - startedAt}ms total (UniFi OS + legacy attempts)`, {
+			attempts: [osError?.message, legacy.error?.message].filter(Boolean)
+		});
 	}
 
 	/** True when the site has a usable legacy session (cookie present). */
@@ -744,11 +657,13 @@ export function createLegacyAuth(auth) {
 		"session.meta": ({ siteKey } = {}) => meta(siteKey),
 		"session.setMeta": ({ siteKey, patch } = {}) => (setMeta(siteKey, patch), meta(siteKey)),
 		"session.clearAll": () => (clearAll(), null),
-		"detect.sysinfo": ({ siteKey } = {}) => detectCheck(`api/s/${siteSegment(siteKey)}/stat/sysinfo`, siteKey),
-		"detect.sites": ({ siteKey } = {}) => detectCheck("api/stat/sites", siteKey),
+		// The fixed paths are the drivers' own (lib-unifi#63 step 6): the sysinfo and sites checks the Network base's, the bootstrap
+		// Protect's — the site segment is percent-encoded here (review S-B), the paths are never a caller's.
+		"detect.sysinfo": ({ siteKey } = {}) => detectCheck(SYSINFO_PATH.replace("{site}", siteSegment(siteKey)), siteKey),
+		"detect.sites": ({ siteKey } = {}) => detectCheck(SITES_PATH, siteKey),
 		// The Protect bootstrap: Protect is its own application on a UniFi OS console, so this one check is sent under `/proxy/protect/`, not
 		// under the Network prefix; a standalone controller answers it at `/api/bootstrap`. The prefix is fixed here, never a caller's.
-		"detect.bootstrap": ({ siteKey } = {}) => detectCheck("api/bootstrap", siteKey, { protect: true }),
+		"detect.bootstrap": ({ siteKey } = {}) => detectCheck(BOOTSTRAP_PATH, siteKey, { protect: true }),
 		// The status document: `/status` on a standalone controller, `/proxy/network/status` on a UniFi OS console (the session's prefix decides).
 		"detect.status": ({ siteKey } = {}) => detectCheck("status", siteKey),
 		"detect.host": ({ siteKey } = {}) => detectHost(siteKey)
@@ -916,11 +831,11 @@ export function createLegacyAuth(auth) {
 				return { failed: true, status: null, text: "", contentType: null, loginRedirect: false };
 			}
 		};
-		const network = await answerOf("/proxy/network/api");
+		const network = await answerOf(PROXY_NETWORK_PATH);
 		if (!network.failed && isProxyNotFoundAnywhere(network.status, network.text)) return "udm";
 		const control = await answerOf(CONTROL_PATH);
 		if (appState(network, control, false).state === "found") return "udm";
-		const protect = await answerOf("/proxy/protect/api");
+		const protect = await answerOf(PROXY_PROTECT_PATH);
 		if (!protect.failed && isProxyNotFoundAnywhere(protect.status, protect.text)) return "nvr";
 		if (appState(protect, control, false).state === "found" && appState(network, control, true).state === "not-found") return "nvr";
 		return "unknown";

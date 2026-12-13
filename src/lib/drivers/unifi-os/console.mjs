@@ -7,15 +7,15 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T14:56:15-08:00 (1797116175)
+ *	@Last modified time: 2026-12-12T20:21:02-08:00 (1797135662)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 /**
- * @fileoverview The shared UniFi OS answer rules (lib-unifi#59): pure functions over one HTTP answer — no requests, no version checks — so
- * everything that decides from a console's answers decides the same way. `identifyController` (src/lib/identify.mjs) decides `unifi-os`
+ * @fileoverview The shared UniFi OS answer rules (lib-unifi#59): pure functions over one HTTP answer — so everything that decides from a
+ * console's answers decides the same way. `identifyController` (src/lib/identify.mjs) decides `unifi-os`
  * from the start page and `/api/system`; the probe's `detect.host` (src/lib/auth-client.mjs) decides `udm`/`nvr` from the application
  * answers; `discoverController` (#59) reuses the same rules for its applications. Everything known here was seen on real devices without a
  * login (lib-unifi#59, seen on a UniFi OS 6.0 console): the root start page carries `UNIFI_OS_MANIFEST` or
@@ -23,7 +23,90 @@
  * `/proxy/<app>/api` with 401 and a JSON `error` object, and one it answers `not-found` gives the start page, the same as a made-up
  * name. One control request (`CONTROL_PATH`) asks for a name that cannot exist: an application is only judged `found` or `not-found` when
  * the control answered with the start page — otherwise this console behaves in a way that has not been seen, and the answer is `unknown`.
+ *
+ * The console's own login variant, prefixes and detection paths live here too (lib-unifi#63 step 6): what a UniFi OS console asks for at
+ * login, the prefix its Network application is served under, the proxy paths its detection answers on and the places its OS version is
+ * read from. The credential closure asks for them by name, runs the attempt it returns and stores what it says — the attempt itself
+ * holds no session state and sends the login to the one URL built from the passed base origin, nothing else.
  */
+
+import { AuthError, findTlsPinError } from "../../errors.mjs";
+import { cookieHeader, dropBody, setCookies } from "../../http.mjs";
+
+/** The prefix a UniFi OS console serves its Network application under (the Network app is proxied). */
+export const UNIFI_OS_PREFIX = "/proxy/network/";
+
+/** The proxy path of the Network application: the first answer `detect.host` asks for. */
+export const PROXY_NETWORK_PATH = "/proxy/network/api";
+
+/** The proxy path of the Protect application: `detect.host`'s third answer. */
+export const PROXY_PROTECT_PATH = "/proxy/protect/api";
+
+/** The path whose JSON answer names a console: `identifyController`'s last request, a 2xx with a text `hardware.shortname`. */
+export const SYSTEM_INFO_PATH = "/api/system";
+
+/** The places a UniFi OS version can be read from, best first. */
+export const osSources = (sysinfo) => [
+	{ from: "sysinfo.console_display_version", value: sysinfo.console_display_version },
+	{ from: "sysinfo.udm_version", value: sysinfo.udm_version }
+];
+
+/**
+ * The UniFi OS login attempt (unifi-cli's UniFi OS step): a POST to `/api/auth/login` on the base URL's own port (443 by default), the
+ * JSON body the only place the credentials go, `redirect: "manual"` so the login body is never replayed to a redirect target (M-A).
+ * Only the answer's headers are read — the session cookie and the CSRF token — and the body is released unread. The attempt holds no
+ * state: the closure stores what it returns.
+ * @param {{ fetch: typeof fetch, baseUrl: string, username: string, password: string, loginTimeoutMs: number, userAgent: string }} input
+ * @returns {Promise<{ session: object } | { error: AuthError, pinError: unknown }>} the session fields on success, else the
+ *   `AUTH_LOGIN_FAILED` error it has always answered and a remembered pin mismatch (null when the failure was not one)
+ */
+export async function loginAttempt({ fetch, baseUrl, username, password, loginTimeoutMs, userAgent }) {
+	const loginUrl = new URL("/api/auth/login", baseUrl);
+	try {
+		const res = await fetch(loginUrl.toString(), {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				"Accept": "application/json",
+				"User-Agent": userAgent
+			},
+			body: JSON.stringify({ username, password }),
+			signal: AbortSignal.timeout(loginTimeoutMs),
+			// The login body must never be replayed to a redirect target (M-A).
+			redirect: "manual"
+		});
+		const cookies = cookieHeader(setCookies(res));
+		const csrfToken = res.headers.get("x-csrf-token");
+		// Only the headers are used; the body is released unread.
+		dropBody(res);
+		if (res.ok && cookies) {
+			return {
+				session: {
+					cookies,
+					csrfToken: csrfToken ?? null,
+					loggedIn: true,
+					// The origin the session's cookies were issued for — every later
+					// legacy request goes here, port included. ONLY login writes it.
+					hostUrl: loginUrl.origin,
+					loginType: "unifi_os",
+					apiPrefix: UNIFI_OS_PREFIX
+				}
+			};
+		}
+		return {
+			error: new AuthError(
+				"AUTH_LOGIN_FAILED",
+				`UniFi OS login to ${loginUrl} answered ${res.status}${cookies ? "" : " with no session cookie"}`
+			),
+			pinError: null
+		};
+	} catch (err) {
+		return {
+			error: new AuthError("AUTH_LOGIN_FAILED", `UniFi OS login to ${loginUrl} failed: ${err?.message ?? err}`),
+			pinError: findTlsPinError(err)
+		};
+	}
+}
 
 /** The path whose answer can never be an application's: the control every round of application decisions is judged against. */
 export const CONTROL_PATH = "/proxy/no-such-app/api";
