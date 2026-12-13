@@ -19,40 +19,40 @@
  * version where they differ is DESIGN-63 step 10. A trailing "/actions" POST is an action, a collection POST a create.
  */
 
-import { answered, empty, refused, OLDER_NETWORK, KIND_BY_METHOD, slugOf, routes } from "../../row.mjs";
+import { RECORDED_NETWORK, answered, empty, refused, OLDER_NETWORK, KIND_BY_METHOD, slugOf, routes } from "../../row.mjs";
 
 export const OFFICIAL_SOURCE = "Integration API reference (specs 9.0.99-11.1.61)";
 
 /** Recorded evidence on the official lane, by op (OS 11.1.61, View Only). */
 const OFFICIAL_EVIDENCE = {
-	"networks.list": [answered("view-only")],
-	"networks.get": [answered("view-only")],
-	"clients.list": [answered("view-only")],
-	"clients.get": [answered("view-only")],
-	"devices.list": [answered("view-only")],
-	"devices.get": [answered("view-only")],
-	"dns.records.list": [empty("view-only")],
-	"sites.list": [answered("view-only")],
-	info: [answered("view-only")],
-	"devices.tags.list": [answered("view-only")],
-	"devices.statistics.latest": [answered("view-only")],
-	"dpi.applications.list": [answered("view-only")],
-	"dpi.categories.list": [answered("view-only")],
-	"firewall.zones.list": [answered("view-only")],
-	"firewall.acl.ordering.get": [answered("view-only")],
-	"radius.profiles.list": [answered("view-only")],
-	"vpn.servers.list": [answered("view-only")],
-	"wan.list": [answered("view-only")],
-	"wlans.list": [answered("view-only")],
-	"wlans.get": [answered("view-only")],
-	"firewall.acl.list": [empty("view-only")],
-	"hotspot.vouchers.list": [empty("view-only")],
-	"devices.pending.list": [empty("view-only")],
-	"switching.lags.list": [empty("view-only")],
-	"switching.stacks.list": [empty("view-only")],
-	"switching.mclag.list": [empty("view-only")],
-	"firewall.matching.list": [empty("view-only")],
-	"vpn.tunnels.list": [empty("view-only")],
+	"networks.list": [answered("view-only", RECORDED_NETWORK)],
+	"networks.get": [answered("view-only", RECORDED_NETWORK)],
+	"clients.list": [answered("view-only", RECORDED_NETWORK)],
+	"clients.get": [answered("view-only", RECORDED_NETWORK)],
+	"devices.list": [answered("view-only", RECORDED_NETWORK)],
+	"devices.get": [answered("view-only", RECORDED_NETWORK)],
+	"dns.records.list": [empty("view-only", RECORDED_NETWORK)],
+	"sites.list": [answered("view-only", RECORDED_NETWORK)],
+	info: [answered("view-only", RECORDED_NETWORK)],
+	"devices.tags.list": [answered("view-only", RECORDED_NETWORK)],
+	"devices.statistics.latest": [answered("view-only", RECORDED_NETWORK)],
+	"dpi.applications.list": [answered("view-only", RECORDED_NETWORK)],
+	"dpi.categories.list": [answered("view-only", RECORDED_NETWORK)],
+	"firewall.zones.list": [answered("view-only", RECORDED_NETWORK)],
+	"firewall.acl.ordering.get": [answered("view-only", RECORDED_NETWORK)],
+	"radius.profiles.list": [answered("view-only", RECORDED_NETWORK)],
+	"vpn.servers.list": [answered("view-only", RECORDED_NETWORK)],
+	"wan.list": [answered("view-only", RECORDED_NETWORK)],
+	"wlans.list": [answered("view-only", RECORDED_NETWORK)],
+	"wlans.get": [answered("view-only", RECORDED_NETWORK)],
+	"firewall.acl.list": [empty("view-only", RECORDED_NETWORK)],
+	"hotspot.vouchers.list": [empty("view-only", RECORDED_NETWORK)],
+	"devices.pending.list": [empty("view-only", RECORDED_NETWORK)],
+	"switching.lags.list": [empty("view-only", RECORDED_NETWORK)],
+	"switching.stacks.list": [empty("view-only", RECORDED_NETWORK)],
+	"switching.mclag.list": [empty("view-only", RECORDED_NETWORK)],
+	"firewall.matching.list": [empty("view-only", RECORDED_NETWORK)],
+	"vpn.tunnels.list": [empty("view-only", RECORDED_NETWORK)],
 	// The 11.1.61 recording asked with the query and doesn't show this 400; it is known only from the first recordings.
 	"firewall.policies.ordering.get": [refused(400, "view-only", OLDER_NETWORK)]
 };

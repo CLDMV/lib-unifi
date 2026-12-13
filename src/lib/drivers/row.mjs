@@ -74,7 +74,7 @@ export const AOW = "Art-of-WiFi UniFi-API-client";
 export const RECORDED_NETWORK = "11.1.61";
 export const OLDER_NETWORK = "unknown (10 or later)";
 
-export const ev = (outcome, status, role, network = RECORDED_NETWORK) => ({
+export const ev = (outcome, status, role, network) => ({
 	outcome,
 	status,
 	surface: "unifi-os",

@@ -20,7 +20,7 @@
  * are ready and serve reads on a console whose base route cannot answer; the rest are held back.
  */
 
-import { PROBE_SCRIPT, UNIFIED, REC, answered, refused, compatOf, legacy, routes } from "../../row.mjs";
+import { PROBE_SCRIPT, RECORDED_NETWORK, UNIFIED, REC, answered, refused, compatOf, legacy, routes } from "../../row.mjs";
 
 export default routes({ name: "console-any", app: "network", api: "controller", surface: "unifi-os", versions: null }, [
 	// A fallback behind stat/sta, written after it for the same reason as the v2 device row. It can list fewer clients than stat/sta (the
@@ -38,7 +38,7 @@ export default routes({ name: "console-any", app: "network", api: "controller", 
 		confidence: "cli",
 		sources: [`${PROBE_SCRIPT}:216-223 (probe script)`, `${REC} (the recorded shape)`],
 		verified: true,
-		evidence: [answered()]
+		evidence: [answered(null, RECORDED_NETWORK)]
 	}),
 	legacy({
 		id: "clients.records@legacy:v2-clients-history",
@@ -84,7 +84,7 @@ export default routes({ name: "console-any", app: "network", api: "controller", 
 		confidence: "cli",
 		sources: [`${UNIFIED}:43`, `${REC} (the recorded shape)`],
 		verified: true,
-		evidence: [answered()],
+		evidence: [answered(null, RECORDED_NETWORK)],
 		compat: [compatOf("network", "unifi_os_v2", "device_list_mini")]
 	}),
 	legacy({
@@ -98,7 +98,7 @@ export default routes({ name: "console-any", app: "network", api: "controller", 
 		confidence: "cli",
 		sources: [`${PROBE_SCRIPT}:224 (probe script)`],
 		verified: false,
-		evidence: [refused(404)],
+		evidence: [refused(404, null, RECORDED_NETWORK)],
 		ready: false,
 		blockedBy: "answered 404 in the recording; the singular v2-device row serves this read"
 	}),

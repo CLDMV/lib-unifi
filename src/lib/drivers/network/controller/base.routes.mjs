@@ -20,7 +20,7 @@
  * range (`network: null`, never range-matched) while the driver's default is any version.
  */
 
-import { answered, empty, refused, denied, LEGACY, legacy, routes } from "../../row.mjs";
+import { RECORDED_NETWORK, answered, empty, refused, denied, LEGACY, legacy, routes } from "../../row.mjs";
 
 export default routes({ name: "base", app: "network", api: "controller", surface: "any", versions: { min: null, max: null } }, [
 	// networks
@@ -33,7 +33,7 @@ export default routes({ name: "base", app: "network", api: "controller", surface
 		confidence: "cli",
 		sources: ["unifi-cli lib/api/map/map.mjs:80"],
 		verified: true,
-		evidence: [answered()],
+		evidence: [answered(null, RECORDED_NETWORK)],
 		compat: [LEGACY("legacy", "network_config")]
 	}),
 	legacy({
@@ -67,7 +67,7 @@ export default routes({ name: "base", app: "network", api: "controller", surface
 		confidence: "cli",
 		sources: ["unifi-cli lib/api/map/map.mjs:75"],
 		verified: true,
-		evidence: [answered()],
+		evidence: [answered(null, RECORDED_NETWORK)],
 		compat: [LEGACY("legacy", "client_list")]
 	}),
 	legacy({
@@ -79,7 +79,7 @@ export default routes({ name: "base", app: "network", api: "controller", surface
 		confidence: "cli",
 		sources: ["unifi-cli scripts/testCameras.mjs (probe script)", "lib-unifi row"],
 		verified: true,
-		evidence: [answered()],
+		evidence: [answered(null, RECORDED_NETWORK)],
 		compat: [LEGACY("legacy", "client_records")]
 	}),
 	legacy({
@@ -128,7 +128,7 @@ export default routes({ name: "base", app: "network", api: "controller", surface
 		confidence: "cli",
 		sources: ["unifi-cli lib/api/map/map.mjs:70"],
 		verified: true,
-		evidence: [answered()],
+		evidence: [answered(null, RECORDED_NETWORK)],
 		compat: [LEGACY("legacy", "device_list")]
 	}),
 	legacy({
@@ -140,7 +140,7 @@ export default routes({ name: "base", app: "network", api: "controller", surface
 		confidence: "cli",
 		sources: ["unifi-cli lib/api/map/map.mjs"],
 		verified: true,
-		evidence: [answered()],
+		evidence: [answered(null, RECORDED_NETWORK)],
 		compat: [LEGACY("legacy", "device_detail")]
 	}),
 	legacy({
@@ -152,7 +152,7 @@ export default routes({ name: "base", app: "network", api: "controller", surface
 		confidence: "cli",
 		sources: ["unifi-cli lib/api/map/map.mjs:72"],
 		verified: true,
-		evidence: [answered()],
+		evidence: [answered(null, RECORDED_NETWORK)],
 		compat: [LEGACY("legacy", "device_stat")]
 	}),
 	legacy({
@@ -176,7 +176,7 @@ export default routes({ name: "base", app: "network", api: "controller", surface
 		confidence: "guess",
 		sources: ["lib-unifi table only (no public source, lib-unifi#10)"],
 		verified: false,
-		evidence: [refused(400, "view-only"), refused(400, "admin", "unknown (10 or later)")],
+		evidence: [refused(400, "view-only", RECORDED_NETWORK), refused(400, "admin", "unknown (10 or later)")],
 		compat: [LEGACY("unifi_os_v1", "static_dns_list"), LEGACY("legacy", "static_dns_list")]
 	}),
 	legacy({
@@ -222,7 +222,7 @@ export default routes({ name: "base", app: "network", api: "controller", surface
 		confidence: "cli",
 		sources: ["unifi-cli lib/api/map/map.mjs:68"],
 		verified: true,
-		evidence: [answered()],
+		evidence: [answered(null, RECORDED_NETWORK)],
 		compat: [LEGACY("legacy", "sites_list")]
 	}),
 	legacy({
@@ -234,7 +234,7 @@ export default routes({ name: "base", app: "network", api: "controller", surface
 		confidence: "cli",
 		sources: ["unifi-cli lib/api/map/map.mjs:79"],
 		verified: true,
-		evidence: [answered()],
+		evidence: [answered(null, RECORDED_NETWORK)],
 		compat: [LEGACY("legacy", "port_config")]
 	}),
 	// admins (empty answers are inconclusive: a recorded admin got an empty list from stat/admin, on 10 or later)
@@ -248,7 +248,7 @@ export default routes({ name: "base", app: "network", api: "controller", surface
 		confidence: "doc",
 		sources: ["Art-of-WiFi UniFi-API-client list_all_admins (lib-unifi#11)"],
 		verified: true,
-		evidence: [empty("admin", "unknown (10 or later)"), denied(403, "view-only")]
+		evidence: [empty("admin", "unknown (10 or later)"), denied(403, "view-only", RECORDED_NETWORK)]
 	}),
 	legacy({
 		id: "admins.list@legacy:cmd-sitemgr",
@@ -284,7 +284,7 @@ export default routes({ name: "base", app: "network", api: "controller", surface
 		confidence: "cli",
 		sources: ["unifi-cli", "lib-unifi#1 recording"],
 		verified: true,
-		evidence: [answered()],
+		evidence: [answered(null, RECORDED_NETWORK)],
 		compat: [LEGACY("unifi_os_v1", "site_info")]
 	}),
 	legacy({
@@ -296,6 +296,6 @@ export default routes({ name: "base", app: "network", api: "controller", surface
 		confidence: "cli",
 		sources: ["unifi-cli"],
 		verified: true,
-		evidence: [answered()]
+		evidence: [answered(null, RECORDED_NETWORK)]
 	})
 ]);

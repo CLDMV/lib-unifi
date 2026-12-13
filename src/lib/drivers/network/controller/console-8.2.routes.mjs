@@ -19,7 +19,7 @@
  * their 400s are recorded refusals, never a narrowed range.
  */
 
-import { compatOf, empty, legacy, routes } from "../../row.mjs";
+import { RECORDED_NETWORK, compatOf, empty, legacy, routes } from "../../row.mjs";
 
 export default routes(
 	{ name: "console-8.2", app: "network", api: "controller", surface: "unifi-os", versions: { min: "8.2", max: null } },
@@ -35,7 +35,7 @@ export default routes(
 			confidence: "doc",
 			sources: ["DNS records shipped in Network 8.2.93 (community reposts of the release notes; medium confidence)", "go-unifi"],
 			verified: true,
-			evidence: [empty("view-only"), empty("admin", "unknown (10 or later)")],
+			evidence: [empty("view-only", RECORDED_NETWORK), empty("admin", "unknown (10 or later)")],
 			compat: [compatOf("network", "unifi_os_v2", "static_dns_list")]
 		}),
 		legacy({

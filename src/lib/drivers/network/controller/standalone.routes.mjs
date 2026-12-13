@@ -19,7 +19,7 @@
  * drivers instead (radius: the 7.4 split, admins: the console-level read).
  */
 
-import { AOW, UNIFIED, refused, OLDER_NETWORK, LEGACY, legacy, routes } from "../../row.mjs";
+import { AOW, RECORDED_NETWORK, UNIFIED, refused, OLDER_NETWORK, LEGACY, legacy, routes } from "../../row.mjs";
 
 export default routes(
 	{ name: "standalone", app: "network", api: "controller", surface: "standalone", versions: { min: null, max: null } },
@@ -86,7 +86,7 @@ export default routes(
 			confidence: "guess",
 			sources: [`${UNIFIED}:69`],
 			verified: false,
-			evidence: [refused(404, "view-only"), refused(404, "admin", OLDER_NETWORK)],
+			evidence: [refused(404, "view-only", RECORDED_NETWORK), refused(404, "admin", OLDER_NETWORK)],
 			compat: [LEGACY("legacy", "admin_list")]
 		})
 	]

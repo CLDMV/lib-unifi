@@ -20,7 +20,7 @@
  * later.
  */
 
-import { UNIFIED, answered, refused, OLDER_NETWORK, compatOf, legacy, routes } from "../../row.mjs";
+import { UNIFIED, RECORDED_NETWORK, answered, refused, OLDER_NETWORK, compatOf, legacy, routes } from "../../row.mjs";
 
 export default routes(
 	{ name: "console-7.4", app: "network", api: "controller", surface: "unifi-os", versions: { min: "7.4", max: null } },
@@ -36,7 +36,7 @@ export default routes(
 			confidence: "cli",
 			sources: [`${UNIFIED}:31 (the 7.4 split; no release note pins it)`],
 			verified: true,
-			evidence: [answered()],
+			evidence: [answered(null, RECORDED_NETWORK)],
 			compat: [compatOf("network", "unifi_os_v2", "radius_list")]
 		}),
 		legacy({
@@ -90,7 +90,7 @@ export default routes(
 			confidence: "guess",
 			sources: [`${UNIFIED}:39 (no task calls it; the 7.4 floor is unifi-cli's undocumented split)`],
 			verified: false,
-			evidence: [refused(404, "view-only"), refused(404, "admin", OLDER_NETWORK)],
+			evidence: [refused(404, "view-only", RECORDED_NETWORK), refused(404, "admin", OLDER_NETWORK)],
 			compat: [compatOf("network", "unifi_os_v2", "admin_list")]
 		}),
 		legacy({

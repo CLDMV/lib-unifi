@@ -23,7 +23,7 @@
  * the driver's surface: `detect.root@legacy:origin-root` is the root page of either kind, so its row says `surface: "any"`.
  */
 
-import { REC, SEEN, PROBE_SCRIPT, answered, seen, legacy, routes } from "../row.mjs";
+import { REC, RECORDED_NETWORK, SEEN, PROBE_SCRIPT, answered, seen, legacy, routes } from "../row.mjs";
 
 export default routes({ name: "console", app: "unifi-os", api: null, surface: "unifi-os", versions: { min: null, max: null } }, [
 	legacy({
@@ -38,7 +38,7 @@ export default routes({ name: "console", app: "unifi-os", api: null, surface: "u
 		confidence: "rec",
 		sources: [REC, "community clients"],
 		verified: true,
-		evidence: [answered()]
+		evidence: [answered(null, RECORDED_NETWORK)]
 	}),
 	legacy({
 		id: "session.login@legacy:body-token",
