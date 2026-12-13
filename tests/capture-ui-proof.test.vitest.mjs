@@ -26,7 +26,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeCert } from "./helpers/tls-cert.mjs";
 import { runProof, attemptInPage, ATTEMPTS } from "./capture-ui/proof.mjs";
-import { launchCaptureBrowser } from "./capture-ui/browser.mjs";
+import { launchCaptureBrowser, buildContext } from "./capture-ui/browser.mjs";
 import { startDeadProxy, startTestListener } from "./capture-ui/listeners.mjs";
 
 let scratch;
@@ -120,5 +120,27 @@ describe("the discriminating property the proof relies on", () => {
 			await listener.close();
 			await proxy.close();
 		}
+	}, 120000);
+});
+
+describe("the proof fails closed (lib-unifi#70 r1 should-fix 1)", () => {
+	test("a context built without the proxy makes the proof fail: the attempts reach the listener", async () => {
+		const proof = await runProof({ tmpdir: scratch, contextBuilder: (browser) => buildContext(browser, {}) });
+		expect(proof.ok).toBe(false);
+		expect(proof.failures.length, proof.failures.join("\n")).toBeGreaterThan(0);
+		expect(proof.failures.join("\n")).toContain("the listener got");
+	}, 120000);
+
+	test("a context with no route handler makes the proof fail: the attempts are never seen", async () => {
+		const proof = await runProof({
+			tmpdir: scratch,
+			contextBuilder: async (browser, options) => {
+				const context = await buildContext(browser, options);
+				return Object.assign(Object.create(context), { route: async () => {}, unroute: async () => {} });
+			}
+		});
+		expect(proof.ok).toBe(false);
+		expect(proof.failures.length, proof.failures.join("\n")).toBeGreaterThan(0);
+		expect(proof.failures.join("\n")).toContain("the route handler never saw");
 	}, 120000);
 });

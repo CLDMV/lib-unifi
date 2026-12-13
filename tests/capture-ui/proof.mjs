@@ -85,10 +85,10 @@ export async function attemptInPage(page, name) {
 
 /**
  * Runs the whole proof. Returns the failures; an empty list means the block held and the run may go on.
- * @param {{ tmpdir: string, site?: string, browserEnv?: Record<string, string> }} options
+ * @param {{ tmpdir: string, site?: string, browserEnv?: Record<string, string>, contextBuilder?: (browser: import("playwright").Browser, options: { proxyPort: number }) => Promise<import("playwright").BrowserContext> }} options
  * @returns {Promise<{ ok: boolean, failures: string[] }>}
  */
-export async function runProof({ tmpdir, site = "example-site", browserEnv } = {}) {
+export async function runProof({ tmpdir, site = "example-site", browserEnv, contextBuilder = buildContext } = {}) {
 	const failures = [];
 	const cert = makeCert({ cn: "capture-proof.example", sans: ["capture-proof.example", "127.0.0.1"] });
 	const seen = [];
@@ -127,7 +127,7 @@ export async function runProof({ tmpdir, site = "example-site", browserEnv } = {
 	let webrtc = "not run";
 	try {
 		browser = await launchCaptureBrowser({ env: browserEnv, tmpdir });
-		const context = await buildContext(browser, { proxyPort: proxy.port });
+		const context = await contextBuilder(browser, { proxyPort: proxy.port });
 		const gate = openGate({
 			baseUrl: listener.url,
 			spkiPins: [cert.pin],

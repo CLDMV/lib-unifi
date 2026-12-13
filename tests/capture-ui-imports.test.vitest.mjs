@@ -40,33 +40,48 @@ function toolFiles(dir = TOOL) {
 }
 
 describe("only the gate reaches the network", () => {
-	test("no file but the gate imports a network module or the library's tls files, and only the pin read there", () => {
+	test("no file but the gate imports a network module or the library's tls files, and the run only its two pin reads", () => {
 		const problems = [];
 		for (const file of toolFiles()) {
-			const text = readFileSync(file, "utf8");
-			const reach = networkReach({
-				file,
-				text,
-				isGate: file.endsWith(join("capture-ui", "gate.mjs")),
-				// The run's own pin read is the design's second exception; the listeners file may import what it needs to listen.
-				isPinRead: file.endsWith(join("capture-ui", "run.mjs")),
-				isListener: file.endsWith(join("capture-ui", "listeners.mjs"))
-			});
-			problems.push(...reach);
+			problems.push(...networkReach({ file, text: readFileSync(file, "utf8") }));
 		}
 		expect(problems).toEqual([]);
 	});
 
 	test("the check fails when the rule is broken on purpose", () => {
-		const broken = "import tls from 'node:tls';";
-		expect(networkReach({ file: join(TOOL, "planted.mjs"), text: broken, isGate: false })).toEqual([expect.stringContaining("node:tls")]);
-		const brokenGlobal = "const answer = await fetch(url);";
-		expect(networkReach({ file: join(TOOL, "planted.mjs"), text: brokenGlobal, isGate: false })).toEqual([
-			expect.stringContaining("global fetch")
+		const planted = join(TOOL, "planted.mjs");
+		for (const [text, word] of [
+			["import tls from 'node:tls';", "node:tls"],
+			["const answer = await fetch(url);", "global fetch"],
+			["const answer = await route.continue();", "route.continue"],
+			["import { spawn } from 'child_process';", "child_process"],
+			["import http2 from 'node:http2';", "http2"],
+			["const got = await page.request.get(url);", "page.request"],
+			["const api = await request.newContext();", "request.newContext"],
+			["await route.fallback();", "route.fallback"],
+			["const sock = tls.connectToServer();", "connectToServer"],
+			["const mod = await import('./planted.mjs');", "import()"]
+		]) {
+			expect(networkReach({ file: planted, text }), word).toEqual([expect.stringContaining(word)]);
+		}
+		expect(networkReach({ file: planted, text: "import undici from 'undici';" })).toEqual([expect.stringContaining("undici")]);
+	});
+
+	test("the allowances hold per file: the gate, the run's pin reads, the listeners", () => {
+		const gate = "import { createPinnedFetch } from '../../src/lib/tls/pinned-fetch.mjs';\nconst r = await gate.read(url);";
+		expect(networkReach({ file: join(TOOL, "gate.mjs"), text: gate })).toEqual([]);
+		const run =
+			"import { PIN_ONE } from '../../src/lib/tls/pins.mjs';\nimport { readPin } from '../../src/lib/tls/read-pin.mjs';\nawait import('./browser.mjs');\nawait import('./proof.mjs');";
+		expect(networkReach({ file: join(TOOL, "run.mjs"), text: run })).toEqual([]);
+		const listeners =
+			"import net from 'node:net';\nimport https from 'node:https';\nimport dgram from 'node:dgram';\nconst server = net.createServer();";
+		expect(networkReach({ file: join(TOOL, "listeners.mjs"), text: listeners })).toEqual([]);
+		// The run's two dynamic loads are the ceiling: a third import() is refused, and any other tls file with it.
+		expect(networkReach({ file: join(TOOL, "run.mjs"), text: `${run}\nawait import('./more.mjs');` })).toEqual([
+			expect.stringContaining("import()")
 		]);
-		const brokenRoute = "const answer = await route.continue();";
-		expect(networkReach({ file: join(TOOL, "planted.mjs"), text: brokenRoute, isGate: false })).toEqual([
-			expect.stringContaining("route.continue")
+		expect(networkReach({ file: join(TOOL, "run.mjs"), text: `import { x } from '../../src/lib/tls/other.mjs';\n${run}` })).toEqual([
+			expect.stringContaining("src/lib/tls")
 		]);
 	});
 

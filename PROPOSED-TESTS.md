@@ -31,6 +31,7 @@ recorded here, unapplied), and the fresh review required landing them — applie
    `expect(retried.dns).toEqual({ ...refreshed.dns, forwardReason: "dns-unread" })` replaces `expect(retried.dns).toEqual(refreshed.dns)`.
    Reason: review S5 — the kept dns block must not keep the refresh's `version-unread` reason once the retry read the version; the
    verdicts themselves are still the refresh's (the store got worse), only the reason is recomputed.
+
 ## Build `#69` (wip/glm-libunifi-69) — no proposal
 
 No existing test or helper needed a change: all nine existing recorder test files (224 tests) pass unmodified on the branch, and
@@ -62,4 +63,3 @@ export const SCRUB_KEYS = Object.freeze([...new Set([...BASE_KEYS, ...Object.val
 Reason: DESIGN-70 line 123 names the scrubber's keys as a source of the known-words list; exporting the union once keeps the
 capture tool from duplicating (and drifting from) the scrubber's table. Everything else on the branch is new files or the tool's own
 package.json wiring — no existing test or helper line is changed or removed.
->>>>>>> a209be8 (feat: the capture tool (#70, #9, #11, #13, #49))
