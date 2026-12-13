@@ -77,6 +77,17 @@ function annotate(error, fields) {
 	return error;
 }
 
+/**
+ * The walk's own copy of an answer body (a structuredClone): no answer object is shared between the entries of a batch, the error that
+ * carries one and the `answers` it reports — a caller who changes one must not change the others. Bodies the walk hands out otherwise
+ * (the single-request `data`) keep the parsed object as it came.
+ * @param {unknown} body
+ * @returns {unknown}
+ */
+function cloneBody(body) {
+	return body !== null && typeof body === "object" ? structuredClone(body) : body;
+}
+
 /** The skipped-row report entry. */
 const skippedEntry = (row, why) => ({ row: row.id, why, ...(why === "not-ready" ? { blockedBy: row.blockedBy ?? null } : {}) });
 
@@ -331,8 +342,11 @@ async function runWalk(op, options = {}) {
 		const started = now();
 		let body;
 		let error;
+		// The status box the transport writes the response's real status onto (see answer-status.mjs): the classifier answers every 2xx
+		// body with its own 200, so an answered request's real status (a 201, a 204) rides here instead.
+		const statusBox = {};
 		try {
-			body = row.derived ? await derive(row, { siteKey }) : await send(row, { form, index });
+			body = row.derived ? await derive(row, { siteKey }) : await send(row, { form, index, statusBox });
 			error = envelopeError(body, row);
 		} catch (caught) {
 			error = caught ?? new Error("the request failed with no error");
@@ -352,7 +366,9 @@ async function runWalk(op, options = {}) {
 			ms: now() - started
 		});
 		if (error != null) options.observe?.({ row, form, error, classification: c });
-		return { c, body, error };
+		// The answer's real status when the transport read one (a body path that got a response), else the classifier's.
+		const status = typeof statusBox.status === "number" ? statusBox.status : c.status;
+		return { c, body, error, status };
 	}
 
 	let firstError = null;
@@ -360,7 +376,7 @@ async function runWalk(op, options = {}) {
 	for (const row of walkRows) {
 		const reason = attempts.length === 0 ? firstReason : "fallback";
 		for (const form of formsOf(row, options.forms)) {
-			const { c, body, error } = await once(row, form, 0, reason);
+			const { c, body, error, status } = await once(row, form, 0, reason);
 			if (c.outcome === "terminal") {
 				throw annotate(error, { attempts, skipped, ...(isRead(row) ? {} : { writeState: c.writeState }) });
 			}
@@ -373,20 +389,23 @@ async function runWalk(op, options = {}) {
 				// A fallback row is never remembered as the place to start: it answers only because the main row refused, and the next call asks the main row first.
 				if (!pastSoftRefusal && !row.fallback) cache.set(siteKey, cacheOp, entry);
 				const result = { row: { id: row.id, reason }, form, skipped, order };
-				if (!(row.batch && batchSize)) return { data: body, ...result, attempts };
+				if (!(row.batch && batchSize)) return { data: body, status, ...result, attempts };
 				// The first request answered: the row is pinned for the rest of the batch. A later failure never switches collection.
 				const bodies = [body];
+				const statuses = [status];
 				// The console's answer to each request sent, in order, the failed one included (nulls when no answer arrived). It rides the
-				// BatchError non-enumerably: the bodies can echo passwords, and a message or a log of the error must not.
-				const answers = [{ status: c.status, body }];
+				// BatchError non-enumerably: the bodies can echo passwords, and a message or a log of the error must not. Each answer is its
+				// own copy: no object is shared between the entries, the error and `answers`.
+				const answers = [{ status, body: cloneBody(body) }];
 				for (let index = 1; index < batchSize; index += 1) {
 					const next = await once(row, form, index, reason);
 					if (next.c.outcome !== "answered" && next.c.outcome !== "empty") {
-						answers.push({ status: next.error?.status ?? null, body: next.error?.body ?? null });
+						answers.push({ status: next.error?.status ?? null, body: cloneBody(next.error?.body ?? null) });
 						const created = bodies.map((b, i) => ({ index: i, ...(options.batch.summarize?.(b, i) ?? {}) }));
 						const named = created.map((entry) => entry.name ?? `#${entry.index + 1}`).join(", ");
 						const label = options.batch.label ?? "batch";
-						// The console's own text is never quoted here (it can echo passwords): it stays on `cause.message` and `cause.body`.
+						// The console's own text is never quoted here (it can echo passwords): it stays on the cause's non-enumerable `body`
+						// (the message a RADIUS leaf fixes, the raw text an unparseable answer leaves on `error.body`).
 						const batchError = new BatchError(`${label} stopped at row ${index + 1} of ${batchSize}; created before it: ${named}`, {
 							created,
 							failedIndex: index,
@@ -397,9 +416,10 @@ async function runWalk(op, options = {}) {
 						throw annotate(batchError, { attempts, skipped, writeState: next.c.writeState });
 					}
 					bodies.push(next.body);
-					answers.push({ status: next.c.status, body: next.body });
+					statuses.push(next.status);
+					answers.push({ status: next.status, body: cloneBody(next.body) });
 				}
-				return { data: bodies, ...result, attempts };
+				return { data: bodies, statuses, ...result, attempts };
 			}
 			if (c.outcome === "empty") break;
 			// A refusal. The cached row refusing evicts it before the walk goes on.

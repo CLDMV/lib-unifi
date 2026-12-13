@@ -14,7 +14,7 @@
  */
 
 import { self } from "@cldmv/slothlet/runtime";
-import { ValidationError, findTlsPinError } from "../../../../lib/errors.mjs";
+import { ValidationError, findTlsPinError, isUnifiError } from "../../../../lib/errors.mjs";
 import { createUsers, deleteUser, listUsers, updateUser } from "../../../../lib/radius/ops.mjs";
 import {
 	comparePassword,
@@ -24,6 +24,9 @@ import {
 	safeError,
 	validateSyncPlan
 } from "../../../../lib/radius/sync.mjs";
+
+/** The entry's own copy of an answer body (a structuredClone): no object is shared between entries, the error and `answers`. */
+const cloneAnswer = (body) => (body !== null && typeof body === "object" ? structuredClone(body) : body);
 
 /**
  * @fileoverview `radius.users.sync.apply(plan, users, options)` — the write side of the RADIUS user sync: takes a plan
@@ -158,9 +161,16 @@ export default async function apply(plan, users, options = {}) {
 	// it halts the run whatever `continueOnError` says, since every later request would meet the same key.
 	const outcome = (error) => {
 		if (findTlsPinError(error)) halted = true;
-		// The console's own answer rides the entry when one arrived (an ApiError carries it on its non-enumerable `body`); a request that
-		// got no answer (a timeout, a refused key) carries none.
-		const answer = error?.name === "ApiError" ? { status: error.status ?? null, body: error.body ?? null } : null;
+		// The console's own answer rides the entry when one arrived: an ApiError carries it on its non-enumerable `body`, and so does a
+		// `TransportError` whose answer was not JSON (the raw text is on `body` there — an answer did arrive, even unreadable). A request
+		// that got no answer at all (a timeout, a refused key) carries none. Every body is this entry's own copy: nothing is shared with
+		// the error or another entry.
+		const answered = isUnifiError(error, "API_ERROR")
+			? { status: error.status ?? null, body: error.body ?? null }
+			: isUnifiError(error, "TRANSPORT_BODY_UNPARSEABLE")
+				? { status: error.status ?? null, body: error.body ?? null }
+				: null;
+		const answer = answered ? { status: answered.status, body: cloneAnswer(answered.body) } : null;
 		return {
 			status: error?.name === "TransportError" ? "unknown" : "failed",
 			error: safeError(error, secrets),
@@ -188,16 +198,16 @@ export default async function apply(plan, users, options = {}) {
 		try {
 			const sent = await createUsers(chunk.map(createBody), { dryRun: false, family });
 			chunk.forEach((entry, index) => {
-				const answered = sent.results ? sent.results[index]?.response : sent.response;
-				const rowsBack = answered?.data;
+				const answered = sent.results ? sent.results[index] : sent;
+				const rowsBack = answered?.response?.data;
 				const made = Array.isArray(rowsBack)
 					? (rowsBack.find((row) => row?.name === entry.name) ?? (chunk.length === 1 ? rowsBack[0] : null))
 					: null;
-				// The console answered the write with 2xx (its answers are 200): the answer is the console's own body, one per request on a
-				// one-request-per-row lane and the same one for every entry of an array write.
+				// The console answered the write with 2xx: the answer is the console's own status and body, one per request on a
+				// one-request-per-row lane and the same one for every entry of an array write — each entry its own copy.
 				settle(entry, {
 					status: "applied",
-					answer: { status: 200, body: answered ?? null },
+					answer: { status: answered?.status ?? null, body: cloneAnswer(answered?.response ?? null) },
 					...(typeof made?._id === "string" ? { id: made._id } : {})
 				});
 			});
@@ -208,8 +218,10 @@ export default async function apply(plan, users, options = {}) {
 					if (index < failedAt)
 						settle(entry, {
 							status: "applied",
-							// The console's answer to that row's own request (the BatchError carries one per request sent).
-							...(error.answers?.[index] ? { answer: error.answers[index] } : {}),
+							// The console's answer to that row's own request (the BatchError carries one per request sent), this entry's own copy.
+							...(error.answers?.[index]
+								? { answer: { status: error.answers[index].status ?? null, body: cloneAnswer(error.answers[index].body ?? null) } }
+								: {}),
 							...(typeof error.created?.[index]?._id === "string" ? { id: error.created[index]._id } : {})
 						});
 					else if (index === failedAt) settle(entry, outcome(error.cause ?? error));
@@ -234,7 +246,7 @@ export default async function apply(plan, users, options = {}) {
 		}
 		try {
 			const done = await updateUser(entry.id, [updateBody(entry, byId.get(entry.id))], { dryRun: false, family });
-			settle(entry, { status: "applied", answer: { status: 200, body: done.response ?? null } });
+			settle(entry, { status: "applied", answer: { status: done.status ?? null, body: cloneAnswer(done.response ?? null) } });
 		} catch (error) {
 			settle(entry, outcome(error));
 			if (!continueOnError) halted = true;
@@ -248,7 +260,7 @@ export default async function apply(plan, users, options = {}) {
 		}
 		try {
 			const done = await deleteUser(entry.id, { dryRun: false, family });
-			settle(entry, { status: "applied", answer: { status: 200, body: done.response ?? null } });
+			settle(entry, { status: "applied", answer: { status: done.status ?? null, body: cloneAnswer(done.response ?? null) } });
 		} catch (error) {
 			settle(entry, outcome(error));
 			if (!continueOnError) halted = true;

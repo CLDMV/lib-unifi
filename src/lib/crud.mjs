@@ -16,6 +16,7 @@
 import { context, instanceID } from "@cldmv/slothlet/runtime";
 import { transportsFor } from "#registry";
 import { CapabilityError, TransportError, ValidationError } from "./errors.mjs";
+import { ANSWER_STATUS_BOX } from "./answer-status.mjs";
 import { envelopeData } from "./transport/request.mjs";
 import { ROWS } from "./rows/table.mjs";
 import { handlerFor } from "./rows/handlers.mjs";
@@ -660,8 +661,8 @@ function legacyUnavailable(collection, report) {
  * @param {(report: object) => Error} [options.unavailable] the leaf's own refusal, used when no row could be tried at all
  * @param {{ dryRun?: boolean }} [flags] `dryRun` is snapshotted once, so a getter that flips between reads cannot answer dry to the gate
  *   and real to the send
- * @returns {Promise<object>} `{ ok: true, capability, response, row, attempts }` (`results` for a batch of several requests), or the
- *   dry-run plan
+ * @returns {Promise<object>} `{ ok: true, capability, response, status, row, attempts }` (`results: [{ index, response, status }]` for a
+ *   batch of several requests; `status` is the status the console answered with, per request), or the dry-run plan
  */
 export async function walkWrite(op, options = {}, flags = {}) {
 	const { vars = {}, input = {}, confine = null, pin = null, batch = null, forms = null, observe, unavailable } = options;
@@ -725,7 +726,13 @@ export async function walkWrite(op, options = {}, flags = {}) {
 		return { ...plan, row: first.row, candidates: first.order };
 	}
 
-	const send = async (row, { index = 0, form = null } = {}) => transports().call(op, await argsFor(row, {}, index, form));
+	// The walk hands each request a status box (see answer-status.mjs); the args carry it under the symbol key, and the transport writes
+	// the response's real status onto it — a 201, a 204 — where the classifier's own 200 would otherwise be all the walk sees.
+	const send = async (row, { index = 0, form = null, statusBox = null } = {}) => {
+		const args = await argsFor(row, {}, index, form);
+		if (statusBox) args[ANSWER_STATUS_BOX] = statusBox;
+		return transports().call(op, args);
+	};
 	let result;
 	try {
 		result = await walk(op, { ...walkOptions, send });
@@ -738,10 +745,13 @@ export async function walkWrite(op, options = {}, flags = {}) {
 		capability: row.lane,
 		row: result.row,
 		attempts: result.attempts,
+		// The status the console answered the request with (per request for a batch, on the batch's own branches): what `sync.apply`
+		// reports as the entry's `answer.status`, never assumed.
+		...(result.status !== undefined ? { status: result.status } : {}),
 		...(result.form ? { form: result.form } : {})
 	};
 	if (!batched(row)) return { ...answer, response: result.data };
 	return result.data.length > 1
-		? { ...answer, results: result.data.map((response, index) => ({ index, response })) }
-		: { ...answer, response: result.data[0] };
+		? { ...answer, results: result.data.map((response, index) => ({ index, response, status: result.statuses[index] })) }
+		: { ...answer, response: result.data[0], status: result.statuses[0] };
 }

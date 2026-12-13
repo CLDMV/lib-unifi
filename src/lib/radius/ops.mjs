@@ -15,7 +15,7 @@
 
 import { legacyOnly, requireLegacy, walkRead, walkWrite } from "../crud.mjs";
 import { ROWS } from "../rows/table.mjs";
-import { ValidationError } from "../errors.mjs";
+import { ValidationError, isUnifiError } from "../errors.mjs";
 import { CONTROLLER_CODE } from "./sync.mjs";
 import { radiusRows } from "../normalize/radius.mjs";
 
@@ -29,21 +29,34 @@ import { radiusRows } from "../normalize/radius.mjs";
 /**
  * The fixed message an error from a RADIUS call carries: what was asked and what came back, never the console's own text. The console's
  * answer to a RADIUS write can echo the password in any form, and a message is what gets printed and logged, so the text stays on
- * `error.body` (kept off the enumerable surface) and the message names only the request.
+ * `error.body` (kept off the enumerable surface) and the message names only the request. A `TransportError` whose answer was not JSON gets
+ * the same treatment: its message quotes the console's text, and the raw answer (and the status) stay on the error's non-enumerable `body`,
+ * so a caller — `radius.users.sync.apply` included — can still report the answer that arrived.
  * @param {unknown} error
- * @returns {unknown} the same error, with its (and its cause's) message fixed when it is an ApiError
+ * @returns {unknown} the same error, with its message and every cause's message fixed (an `ApiError` or an unparseable-body `TransportError`)
  */
 function withoutConsoleText(error) {
+	const where = (fixedError) =>
+		fixedError.method ? `${fixedError.method} ${fixedError.url ?? ""}`.trim() : (fixedError.route ?? "the request");
 	const fixed = (apiError) => {
-		const where = apiError.method ? `${apiError.method} ${apiError.url ?? ""}`.trim() : (apiError.route ?? "the request");
-		apiError.message = `${where} answered ${apiError.status ?? "with no status"}`;
+		apiError.message = `${where(apiError)} answered ${apiError.status ?? "with no status"}`;
 		// The controller's own text can echo a password, and `controllerCode` is enumerable: only a token-shaped code stays on the error,
 		// the rest stays on `body`.
 		if (typeof apiError.controllerCode === "string" && !CONTROLLER_CODE.test(apiError.controllerCode)) apiError.controllerCode = null;
 	};
-	// By name, not instanceof: the slothlet instance boundary does not keep class identity (see `isUnifiError`).
-	if (error?.name === "ApiError") fixed(error);
-	if (error?.cause?.name === "ApiError") fixed(error.cause);
+	const fixedTransport = (transportError) => {
+		transportError.message = `${where(transportError)} answered ${transportError.status ?? "with no status"} with a body that is not JSON`;
+	};
+	// The cause chain at every level: a wrapped error's message is fixed wherever it is an `ApiError` (or an unparseable-body
+	// `TransportError`), not only the first. Bounded: an error's cause chain is finite, and five links is more than the library builds.
+	const walk = (current, depth = 0) => {
+		if (!current || depth > 5) return;
+		// By shape, not instanceof: the slothlet instance boundary does not keep class identity (see `isUnifiError`).
+		if (isUnifiError(current, "API_ERROR")) fixed(current);
+		else if (isUnifiError(current, "TRANSPORT_BODY_UNPARSEABLE")) fixedTransport(current);
+		walk(current.cause, depth + 1);
+	};
+	walk(error);
 	return error;
 }
 

@@ -31,6 +31,7 @@ import { joinSiteUrl, resolveUrl } from "./url.mjs";
 import { fillTemplate } from "./endpoints.mjs";
 import { v2CodesOf } from "./classify.mjs";
 import { dropBody } from "./http.mjs";
+import { ANSWER_STATUS_BOX, noteAnswerStatus } from "./answer-status.mjs";
 import { ROWS } from "./rows/table.mjs";
 import { deriveLegacyPlans, deriveOfficialPlans, OFFICIAL_QUERY_SLOTS } from "./rows/plans.mjs";
 
@@ -209,6 +210,12 @@ function rowFor(leafName, rowId, lane) {
 /** Tags an error from a row's own request with the row id, so the walk can tell a refused route from any other failure. */
 function tagRoute(error, routeId) {
 	if (routeId) error.route = routeId;
+	return error;
+}
+
+/** Attaches the raw answer text to an error non-enumerably, as `ApiError.body` holds the parsed answer. */
+function withRawBody(error, text) {
+	Object.defineProperty(error, "body", { value: text, enumerable: false, writable: true, configurable: true });
 	return error;
 }
 
@@ -500,13 +507,19 @@ export function createLegacyAuth(auth) {
 	}
 
 	/** Parses a response body as JSON, tolerating an empty body. */
-	async function parseBody(res) {
+	async function parseBody(res, plan, requestUrl) {
 		const text = await readBodyText(res, MAX_BODY_BYTES);
 		if (text.trim() === "") return null;
 		try {
 			return JSON.parse(text);
 		} catch {
-			throw new TransportError("TRANSPORT_BODY_UNPARSEABLE", `response body is not JSON: ${String(text).slice(0, 120)}`);
+			// The raw text rides the error non-enumerably, as `ApiError.body` does: the console's answer can echo a password, and
+			// `radius.users.sync.apply` reports it as the entry's `answer` because an answer did arrive.
+			const error = new TransportError("TRANSPORT_BODY_UNPARSEABLE", `response body is not JSON: ${String(text).slice(0, 120)}`);
+			error.status = res.status;
+			error.method = plan.method;
+			error.url = requestUrl;
+			throw tagRoute(withRawBody(error, text), plan.routeId);
 		}
 	}
 
@@ -556,6 +569,9 @@ export function createLegacyAuth(auth) {
 			dropBody(res);
 			throw shutdownRefusal({ dispatchedRoute: plan.routeId });
 		}
+		// The response's real status goes to the walk's status box (see answer-status.mjs) before the body is read: an answered request's
+		// status (a 201, a 204) is what the walk reports, not the classifier's own 200.
+		noteAnswerStatus(args, res.status);
 
 		if (res.status === 401 && relogin) {
 			// The expired answer's body is never read.
@@ -569,7 +585,7 @@ export function createLegacyAuth(auth) {
 			return send(site, plan, args, false);
 		}
 
-		const body = await parseBody(res);
+		const body = await parseBody(res, plan, requestUrl);
 		if (!res.ok) {
 			const message = body?.meta?.msg ?? body?.message ?? `${res.status} ${res.statusText ?? ""}`.trim();
 			// A /v2/api/ error body carries the controller's code in `code` (`api.err.NoPermission`) and a numeric `errorCode`.
@@ -719,7 +735,10 @@ export function createLegacyAuth(auth) {
 			// call stops here; nothing is sent.
 			if (closed) throw shutdownRefusal();
 		}
-		return send(site, plan, { id, data }, relogin);
+		// The walk's status box (see answer-status.mjs) rides the send args: the send writes the response's real status onto it.
+		const sendArgs = { id, data };
+		if (args?.[ANSWER_STATUS_BOX]) sendArgs[ANSWER_STATUS_BOX] = args[ANSWER_STATUS_BOX];
+		return send(site, plan, sendArgs, relogin);
 	}
 
 	/**
@@ -1007,9 +1026,11 @@ export function createOfficialTransport(transport) {
 	 * @param {Record<string, string|number>|null} [query]
 	 * @param {object|null} [body]
 	 * @param {string|null} [routeId] the row id to tag an API refusal with: set only for the row's own request, never for the site-id lookup
+	 * @param {object|null} [statusBox] the walk's status box (see answer-status.mjs): the response's real status is written onto it before
+	 *   the body is read, so an answered request's status (a 201, a 204) is what the walk reports, not the classifier's own 200
 	 * @returns {Promise<any>} parsed JSON, or null for an empty body
 	 */
-	async function send(method, path, query = null, body = null, routeId = null) {
+	async function send(method, path, query = null, body = null, routeId = null, statusBox = null) {
 		const base = `${transport.baseUrl}${transport.officialBase}`;
 		// r8 M-1 (the mid-dispatch half): the query string and the body are
 		// serialized into locals FIRST — `String(v)` (a hostile page offset's
@@ -1059,6 +1080,8 @@ export function createOfficialTransport(transport) {
 			dropBody(res);
 			throw shutdownRefusal({ dispatchedRoute: routeId });
 		}
+		// The response's real status goes to the walk's status box (see answer-status.mjs) before the body is read.
+		if (statusBox) statusBox.status = res.status;
 		const text = await readBodyText(res, MAX_BODY_BYTES);
 		if (!res.ok) {
 			const parsed = parseOfficialError(text);
@@ -1071,7 +1094,12 @@ export function createOfficialTransport(transport) {
 		try {
 			return JSON.parse(text);
 		} catch {
-			throw new TransportError("TRANSPORT_BODY_UNPARSEABLE", `response body is not JSON: ${text.slice(0, 120)}`);
+			// The raw text rides the error non-enumerably, as `ApiError.body` does (see the legacy `parseBody`).
+			const error = new TransportError("TRANSPORT_BODY_UNPARSEABLE", `response body is not JSON: ${text.slice(0, 120)}`);
+			error.status = res.status;
+			error.method = method;
+			error.url = url;
+			throw tagRoute(withRawBody(error, text), routeId);
 		}
 	}
 
@@ -1169,7 +1197,7 @@ export function createOfficialTransport(transport) {
 			const url = `${transport.baseUrl}${transport.officialBase}${path}${hasQuery ? `?${encodeQuery(query)}` : ""}`;
 			return { dryRun: true, capability: "official", request: { method: plan.method, url, body } };
 		}
-		return send(plan.method, path, hasQuery ? query : null, body, plan.routeId ?? null);
+		return send(plan.method, path, hasQuery ? query : null, body, plan.routeId ?? null, args?.[ANSWER_STATUS_BOX] ?? null);
 	}
 
 	/**
