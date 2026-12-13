@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:36:25-08:00 (1797046585)
+ *	@Last modified time: 2026-12-12T16:57:51-08:00 (1797123471)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -23,6 +23,11 @@
  * a gitignored scratch directory. Nothing recorded is ever committed: the committed fixtures stay hand-written; the
  * recorded output exists so the maintainer can eyeball real response shapes (field presence, envelope variants) against
  * the hand-written ones. `index.json` in the same directory lists every read with `recorded`, `failed`, `skipped` or `stopped` (and why).
+ *
+ * The Protect-only mode (`--protect`, lib-unifi#69) runs the same tool against a console whose Network application is not found: it
+ * logs in once, asks a frozen list of reads, and writes no answer values at all — per read the HTTP status, the media type, whether
+ * the answer is the start page, whether it equals the control answer, and for JSON the field names and types, versions excepted.
+ * `recordProtectOnly()` is its entry, `protectSender()` the one place its requests go out from, `summarizeAnswer()` the summarizer.
  *
  * The two lanes authenticate separately (a console answers a request carrying both the session and the API key with a 401): legacy
  * reads send only the cookie and CSRF token, official reads only X-API-KEY, and without an API_KEY the official reads are skipped.
@@ -66,6 +71,8 @@ import { join, resolve, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createScrubber, scrub } from "./helpers/scrub.mjs";
 import { findTlsPinError } from "../src/lib/errors.mjs";
+import { versionReadings } from "../src/lib/controller.mjs";
+import { CONTROL_PATH, isStartPage } from "../src/lib/drivers/unifi-os/console.mjs";
 import { createHttpsFetch } from "../src/lib/tls/https-fetch.mjs";
 import { createPinnedFetch } from "../src/lib/tls/pinned-fetch.mjs";
 import { readSpkiPin } from "../src/lib/tls/read-pin.mjs";
@@ -74,6 +81,10 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** The provenance marker every written file carries. */
 const SOURCE_MARKER = "recorded from a live controller by the maintainer and scrubbed (tests/recorder.mjs); never committed";
+
+/** The provenance marker the Protect-only mode's index.json carries: it writes no answer value at all. */
+const PROTECT_SOURCE_MARKER =
+	"recorded from a live controller by the maintainer (tests/recorder.mjs, Protect-only mode); no answer value is written; never committed";
 
 /**
  * An error whose message the recorder wrote itself, so it can be printed as it is (it never carries a host, a URL or an answer).
@@ -126,6 +137,177 @@ function rowsOf(raw) {
 	return Array.isArray(raw?.data) ? raw.data : [];
 }
 
+/** The JSON type name of a parsed value: the shape walker's leaf readings. */
+function typeOf(value) {
+	if (value === null) return "null";
+	if (Array.isArray(value)) return "array";
+	return typeof value === "object" ? "object" : typeof value;
+}
+
+/** A field-name-shaped key: letters first, then letters, digits and underscores. A hyphen, dot, space, colon or leading digit is data. */
+const FIELD_NAME_KEY = /^[A-Za-z][A-Za-z0-9_]*$/;
+/** Keys that are ids: a 12- or 24-character hex string, or a uuid. */
+const ID_KEY = /^(?:[0-9a-f]{12}|[0-9a-f]{24}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+/** A version key: its name carries "version". */
+const VERSION_KEY = /version/i;
+/** A version value: digits and dots, at most three parts — a four-part value is an IPv4 shape, which the recorder's own scrubber treats as an address. */
+const VERSION_VALUE = /^\d+(?:\.\d+){0,2}$/;
+
+/** True when a key is used as data (an id, a MAC, a name) rather than naming a field. */
+function isDataKey(key) {
+	return typeof key !== "string" || !FIELD_NAME_KEY.test(key) || ID_KEY.test(key);
+}
+
+/**
+ * The shape of one parsed JSON value: field names and types, no values — except a version field's value, and only when it is digits
+ * and dots. An object whose values are rows of one shape is keyed by data (ids, MACs, names), and so is any single key that is used
+ * as data: those keys are written as `{key}`, once, with one value's shape. The keys of an object of same-typed primitive fields are
+ * field names (a flat row such as sysinfo's), so they stay.
+ * @param {any} value
+ * @param {string|undefined} key the key the value sits under (the version rule reads it)
+ * @returns {unknown}
+ */
+function shapeValue(value, key) {
+	if (value === null || typeof value !== "object") {
+		if (typeof value === "string" && key !== undefined && VERSION_KEY.test(key) && VERSION_VALUE.test(value)) return value;
+		return typeOf(value);
+	}
+	if (Array.isArray(value)) return value.length === 0 ? [] : [shapeValue(value[0])];
+	const keys = Object.keys(value);
+	if (keys.length > 1) {
+		const shapes = keys.map((k) => {
+			const row = value[k];
+			return row !== null && typeof row === "object" && !Array.isArray(row) ? Object.keys(row).sort().join("\n") : null;
+		});
+		// An object of rows: every value an object with the same keys. The keys are data, not field names.
+		if (shapes.every((shape) => shape !== null) && new Set(shapes).size === 1) return { "{key}": shapeValue(value[keys[0]]) };
+	}
+	const out = {};
+	let dataSeen = false;
+	for (const k of keys) {
+		if (isDataKey(k)) {
+			// More than one data key collapses into one `{key}` entry: their names are values, and only the first shape is kept.
+			if (!dataSeen) {
+				dataSeen = true;
+				out["{key}"] = shapeValue(value[k]);
+			}
+		} else out[k] = shapeValue(value[k], k);
+	}
+	return out;
+}
+
+/**
+ * One answer's summary for the Protect-only mode (lib-unifi#69): the HTTP status, the media type's first type, whether the answer is
+ * the UniFi OS start page, whether it equals the control answer's body, and — for JSON — the field names and types. No answer value
+ * is written; versions are the one exception, and only when they are digits and dots.
+ * @param {{ status: number, contentType: string|null, text: string, controlText?: string|null }} answer
+ * @returns {{ http: number, mediaType: string|null, startPage: boolean, equalsControl: boolean|null, fields: unknown|null }}
+ */
+export function summarizeAnswer({ status, contentType, text, controlText = null }) {
+	const mediaType =
+		contentType === null || contentType === undefined || contentType === ""
+			? null
+			: String(contentType).split(/[;,]/)[0].trim().toLowerCase() || null;
+	let fields = null;
+	if (typeof text === "string" && text.trim() !== "") {
+		try {
+			fields = shapeValue(JSON.parse(text));
+		} catch {
+			fields = null;
+		}
+	}
+	return {
+		http: status,
+		mediaType,
+		startPage: isStartPage(status, contentType, typeof text === "string" ? text : ""),
+		equalsControl: controlText === null ? null : text === controlText,
+		fields
+	};
+}
+
+/** The account roles a recording names, mapped from the stat/sites row's `role`; anything else is `unknown`. The role's own name is never written. */
+const ROLES = {
+	admin: "admin",
+	"super admin": "admin",
+	"read only": "view-only",
+	"view only": "view-only",
+	"view-only": "view-only",
+	readonly: "view-only",
+	viewer: "view-only"
+};
+
+/**
+ * What both recorder modes say about the run itself: the Network version, digits and dots only, read by the library's own precedence
+ * (`versionReadings`: the official info, sysinfo, the stat/sites row, the status document), and the account's role from the
+ * stat/sites row's `role` — the read that shows which account the recording is from.
+ * @param {{ sysinfo?: unknown, official?: unknown, sites?: unknown, status?: unknown }} answers the raw answers the meta reads come
+ *   from (sysinfo and sites in their envelope or bare-array shape; status the status document's `meta`)
+ * @returns {{ networkVersion: string, role: "view-only"|"admin"|"unknown" }}
+ */
+function indexMeta({ sysinfo = null, official = null, sites = null, status = null } = {}) {
+	const readings = versionReadings({ sysinfo: rowsOf(sysinfo)[0] ?? null, official, sites: rowsOf(sites)[0] ?? null, status });
+	const networkVersion = Object.entries(readings).find(([from]) => from.startsWith("network@"))?.[1] ?? "unknown";
+	const siteRow = rowsOf(sites)[0];
+	return {
+		networkVersion,
+		role:
+			ROLES[
+				String(siteRow?.role ?? "")
+					.trim()
+					.toLowerCase()
+			] ?? "unknown"
+	};
+}
+
+/** The origin a run talks to: a valid http(s) URL without its trailing slashes, or the fixed refusal (never the value echoed). */
+function originOf(baseUrl) {
+	const parsed = (() => {
+		try {
+			return new URL(String(baseUrl));
+		} catch {
+			return null;
+		}
+	})();
+	if (!parsed || !/^https?:$/.test(parsed.protocol)) throw fixedError("BASE_URL is not a valid http(s) URL (expected https://host[:port])");
+	return String(baseUrl).replace(/\/+$/, "");
+}
+
+/**
+ * One request with a time limit: aborts the fetch and rejects with a TimeoutError (a fixed message, never the URL) when it takes too
+ * long, so one read that never answers cannot stop the run. The body read shares the limit.
+ * @param {typeof fetch} send
+ * @param {number} timeoutMs
+ */
+function limiter(send, timeoutMs) {
+	return async (url, init, work) => {
+		const controller = new AbortController();
+		let timer;
+		const timeout = new Promise((_resolve, reject) => {
+			timer = setTimeout(() => {
+				controller.abort();
+				reject(fixedError("request timed out", "TimeoutError"));
+			}, timeoutMs);
+		});
+		try {
+			return await Promise.race([(async () => work(await send(url, { ...init, signal: controller.signal })))(), timeout]);
+		} finally {
+			clearTimeout(timer);
+		}
+	};
+}
+
+/** The response's session cookies as one header value (`name=value; ...`), or "" when it set none. */
+function sessionCookieOf(response) {
+	return (
+		typeof response.headers.getSetCookie === "function"
+			? response.headers.getSetCookie()
+			: [response.headers.get("set-cookie")].filter(Boolean)
+	)
+		.map((cookie) => cookie.split(";")[0].trim())
+		.filter(Boolean)
+		.join("; ");
+}
+
 /**
  * Runs the recorder: logs in, sends the fixed list of reads, scrubs and writes each answer.
  * @param {object} options
@@ -143,41 +325,19 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 	if (typeof send !== "function") throw fixedError("record() needs a fetch");
 	if (!baseUrl || !credentials?.username || !credentials?.password)
 		throw fixedError("record() needs baseUrl and credentials.username/password");
-	// A fixed message: undici's own "Failed to parse URL from ..." would echo the maintainer's value.
-	const parsedBase = (() => {
-		try {
-			return new URL(String(baseUrl));
-		} catch {
-			return null;
-		}
-	})();
-	if (!parsedBase || !/^https?:$/.test(parsedBase.protocol))
-		throw fixedError("BASE_URL is not a valid http(s) URL (expected https://host[:port])");
+	const base = originOf(baseUrl);
 	const siteSegment = segment(site);
 	if (!siteSegment) throw fixedError("record() needs a site that is a plain name");
-	const base = String(baseUrl).replace(/\/+$/, "");
-	/**
-	 * One request with a time limit: aborts the fetch and rejects with a TimeoutError (a fixed message, never the URL) when it takes too
-	 * long, so one read that never answers cannot stop the run. The body read shares the limit.
-	 */
-	const limited = async (url, init, work) => {
-		const controller = new AbortController();
-		let timer;
-		const timeout = new Promise((_resolve, reject) => {
-			timer = setTimeout(() => {
-				controller.abort();
-				reject(fixedError("request timed out", "TimeoutError"));
-			}, timeoutMs);
-		});
-		try {
-			return await Promise.race([(async () => work(await send(url, { ...init, signal: controller.signal })))(), timeout]);
-		} finally {
-			clearTimeout(timer);
-		}
-	};
+	const limited = limiter(send, timeoutMs);
 	const scrubber = createScrubber();
 	const requests = [];
 	const index = [];
+	const written = [];
+	// The answers the index's meta reads from, captured as the run goes.
+	let sysinfoRaw = null;
+	let sitesRaw = null;
+	let statusRaw = null;
+	let infoRaw = null;
 
 	// --- UniFi OS login (the recorder's only non-read) ---
 	const loginUrl = `${base}/api/auth/login`;
@@ -193,13 +353,7 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 		(res) => res
 	);
 	if (!loginRes.ok) throw fixedError(`login failed: ${loginRes.status}`);
-	const cookies = (
-		typeof loginRes.headers.getSetCookie === "function"
-			? loginRes.headers.getSetCookie()
-			: [loginRes.headers.get("set-cookie")].filter(Boolean)
-	)
-		.map((cookie) => cookie.split(";")[0].trim())
-		.join("; ");
+	const cookies = sessionCookieOf(loginRes);
 	const csrfToken = loginRes.headers.get("x-csrf-token");
 	// The two lanes authenticate differently and must not be mixed: the console answers an official read that carries the
 	// session cookie and CSRF token next to the API key with a 401. A legacy read sends the session only, an official read the key only.
@@ -253,15 +407,24 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 		// A top-level array stays an array, each element scrubbed (its provenance is index.json's); an object carries the marker.
 		const body = Array.isArray(scrubbed) ? scrubbed : { _source: SOURCE_MARKER, ...scrubbed };
 		writeFileSync(join(outDir, `${name}.json`), `${JSON.stringify(body, null, "\t")}\n`);
+		written.push(`${name}.json`);
 		entry.status = "recorded";
 		log(`wrote ${name}.json`);
 		return raw;
 	}
 
-	/** Writes index.json: the read list with status, no answers, no resolved paths. */
+	/**
+	 * Writes index.json: the read list with status, no answers, no resolved paths — plus what the run is from (CLDMV/lib-unifi#69):
+	 * the Network version, the account's role, and the files this run wrote, so a run as another account cannot mix silently with
+	 * older files in the same directory.
+	 */
 	function writeIndex() {
 		mkdirSync(outDir, { recursive: true });
-		writeFileSync(join(outDir, "index.json"), `${JSON.stringify({ _source: SOURCE_MARKER, reads: index }, null, "\t")}\n`);
+		const meta = indexMeta({ sysinfo: sysinfoRaw, official: infoRaw, sites: sitesRaw, status: statusRaw?.meta ?? null });
+		writeFileSync(
+			join(outDir, "index.json"),
+			`${JSON.stringify({ _source: SOURCE_MARKER, ...meta, files: [...written, "index.json"], reads: index }, null, "\t")}\n`
+		);
 	}
 
 	try {
@@ -270,8 +433,8 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 			const filled = pattern.replace("{site}", siteSegment);
 			return read(name, "legacy", pattern, `/proxy/network/${detail === undefined ? filled : filled.replace(/\{(mac|id)\}/, detail)}`);
 		};
-		await legacy("legacy-sysinfo", "api/s/{site}/stat/sysinfo");
-		await legacy("legacy-sites", "api/stat/sites");
+		sysinfoRaw = await legacy("legacy-sysinfo", "api/s/{site}/stat/sysinfo");
+		sitesRaw = await legacy("legacy-sites", "api/stat/sites");
 		const devices = await legacy("legacy-devices", "api/s/{site}/stat/device");
 		const deviceMac = segment(String(rowsOf(devices)[0]?.mac ?? "").toLowerCase());
 		if (deviceMac) await legacy("legacy-device-detail", "api/s/{site}/stat/device/{mac}", deviceMac);
@@ -302,7 +465,7 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 		await legacy("legacy-clients-alluser", "api/s/{site}/stat/alluser");
 		// The status document through the console's proxy for the version question (#54); the table has no row for the proxied status path yet, #54 adds it.
 		// `stat/sites` is the `legacy-sites` read above: its allow-list now keeps the version fields.
-		await legacy("legacy-status", "status");
+		statusRaw = await legacy("legacy-status", "status");
 
 		// --- official reads (X-API-KEY) ---
 		if (!credentials.apiKey) {
@@ -314,7 +477,7 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 			const filled = pattern.replace("{siteId}", siteId ?? "").replace("{id}", id ?? "");
 			return read(name, "official", pattern, `/proxy/network/integration/v1/${filled}`);
 		};
-		await official("official-info", "info");
+		infoRaw = await official("official-info", "info");
 		const sites = await official("official-sites", "sites");
 		const siteRows = rowsOf(sites);
 		const matched = siteRows.find((row) => row?.internalReference === site || row?.name === site);
@@ -407,6 +570,248 @@ export async function record({ fetch: send, baseUrl, site = "default", credentia
 	}
 }
 
+// --- The Protect-only mode (lib-unifi#69) ---
+//
+// A mode for a console whose Network application is not found: it logs in once, asks a frozen list of reads, and writes no answer
+// values — statuses, media types, start-page and equals-control facts, and JSON field names and types, with versions as the one
+// exception. It ends normally when every Network read is refused. Like `record()`, it is the maintainer's tool and is never run by
+// the suite; the tests drive it with a mock.
+
+/** The Protect-only mode's login: the one POST a run sends, exactly once. */
+export const PROTECT_LOGIN = { name: "login", method: "POST", path: "/api/auth/login", lane: "login" };
+
+/**
+ * The Protect-only mode's frozen read list: the reads a run asks, each with its own method and path. Every read is a GET; the paths
+ * are fixed here and never taken from outside. The brief's list: the control path and the two application probes, the Network reads,
+ * and the Protect bootstrap.
+ */
+export const PROTECT_READS = [
+	{ name: "control-path", method: "GET", path: CONTROL_PATH, lane: "probe" },
+	{ name: "network-api", method: "GET", path: "/proxy/network/api", lane: "probe" },
+	{ name: "protect-api", method: "GET", path: "/proxy/protect/api", lane: "probe" },
+	{ name: "network-sysinfo", method: "GET", path: "/proxy/network/api/s/{site}/stat/sysinfo", lane: "legacy" },
+	{ name: "network-sites", method: "GET", path: "/proxy/network/api/stat/sites", lane: "legacy" },
+	{ name: "network-devices", method: "GET", path: "/proxy/network/api/s/{site}/stat/device", lane: "legacy" },
+	{ name: "network-status", method: "GET", path: "/proxy/network/status", lane: "legacy" },
+	{ name: "network-info", method: "GET", path: "/proxy/network/integration/v1/info", lane: "official" },
+	{ name: "protect-bootstrap", method: "GET", path: "/proxy/protect/api/bootstrap", lane: "legacy" }
+];
+
+/** The most requests one run sends after its login (lib-unifi#69). */
+const PROTECT_BUDGET = 12;
+
+/** The credential variants a read is asked with. */
+const PROTECT_VARIANTS = new Set(["no-login", "session", "key"]);
+
+/**
+ * The one place a Protect-only run's requests go out from. The name must be in the frozen list (or the login), the method must be the
+ * entry's own, and the variant must be one the read's lane carries — anything else throws before anything is sent. The login is sent
+ * once per run; no ask is retried. After the login a run sends at most `PROTECT_BUDGET` requests.
+ * @param {object} options
+ * @param {typeof fetch} options.fetch the fetch to send with (a mock in the tests)
+ * @param {string} options.baseUrl the console's origin
+ * @param {string} [options.site] the legacy site name (default `default`)
+ * @param {{ username: string, password: string, apiKey?: string|null }} [options.credentials]
+ * @param {number} [options.timeoutMs]
+ * @returns {(name: string, options?: { method?: string, variant?: "no-login"|"session"|"key" }) => Promise<Response>} the response, unconsumed (the login's body is read here for the token check)
+ * @throws {Error} on a name, method or variant outside the frozen rules, a second login, or over the request budget — always before anything is sent
+ */
+export function protectSender({ fetch: send, baseUrl, site = "default", credentials = {}, timeoutMs = 30000 }) {
+	if (typeof send !== "function") throw fixedError("protectSender() needs a fetch");
+	const base = originOf(baseUrl);
+	const siteSegment = segment(site);
+	if (!siteSegment) throw fixedError("protectSender() needs a site that is a plain name");
+	const limited = limiter(send, timeoutMs);
+	const state = { cookie: "", csrfToken: "", tokenInBody: false };
+	// The run's guards: the login once, and the request budget after it.
+	const loginOnce = { sent: false };
+	const afterLogin = { count: 0 };
+	const headersFor = (variant) => {
+		if (variant === "no-login") return { "Accept": "application/json" };
+		if (variant === "key") return { "Accept": "application/json", ...(credentials.apiKey ? { "X-API-KEY": credentials.apiKey } : {}) };
+		return {
+			"Accept": "application/json",
+			...(state.cookie ? { "Cookie": state.cookie } : {}),
+			...(state.csrfToken ? { "X-Csrf-Token": state.csrfToken } : {})
+		};
+	};
+	async function ask(name, { method = "GET", variant = "session" } = {}) {
+		const entry = name === PROTECT_LOGIN.name ? PROTECT_LOGIN : PROTECT_READS.find((read) => read.name === name);
+		if (!entry) throw fixedError("only the frozen read list's reads can be asked");
+		if (method !== entry.method) throw fixedError(`${entry.name} is a ${entry.method}; a run never sends ${method}`);
+		if (!PROTECT_VARIANTS.has(variant)) throw fixedError("a variant outside the mode's own list cannot be sent");
+		if (entry === PROTECT_LOGIN) {
+			if (loginOnce.sent) throw fixedError("the login is sent once per run");
+			loginOnce.sent = true;
+		} else {
+			if (variant === "key" && entry.lane !== "official") throw fixedError("only an official read carries the API key");
+			if (!loginOnce.sent) throw fixedError("the reads are asked after the login");
+			if (afterLogin.count >= PROTECT_BUDGET) throw fixedError(`a run sends at most ${PROTECT_BUDGET} requests after the login`);
+			afterLogin.count += 1;
+		}
+		const url = `${base}${entry.path.replace("{site}", siteSegment)}`;
+		const response = await limited(
+			url,
+			entry === PROTECT_LOGIN
+				? {
+						method: "POST",
+						headers: { "Content-Type": "application/json", "Accept": "application/json" },
+						body: JSON.stringify({ username: credentials.username, password: credentials.password }),
+						redirect: "manual"
+					}
+				: { method, headers: headersFor(variant), redirect: "manual" },
+			(res) => res
+		);
+		if (entry === PROTECT_LOGIN) {
+			// What the login gave (lib-unifi#39): a session cookie, a token in its body, or both. The token itself is never kept.
+			state.cookie = sessionCookieOf(response);
+			state.csrfToken = response.headers.get("x-csrf-token") ?? "";
+			try {
+				const parsed = JSON.parse(await response.text());
+				state.tokenInBody = typeof parsed?.access_token === "string" && parsed.access_token !== "";
+			} catch {
+				state.tokenInBody = false;
+			}
+		}
+		return response;
+	}
+	// The login's outcome, for the run's index: what the login gave, never the token itself.
+	ask.state = state;
+	return ask;
+}
+
+/**
+ * Runs the Protect-only mode (lib-unifi#69): logs in once, asks the frozen read list, and writes no answer values. The plan asks
+ * every read first without a login and then with the session, and the reads marked official also with the API key when there is one;
+ * when that plan does not fit the request budget, the without-login asks are left out first and the run says which. It ends normally
+ * when every Network read is refused.
+ * @param {object} options
+ * @param {typeof fetch} options.fetch the fetch to send with (a mock in the tests)
+ * @param {string} options.baseUrl the console's origin, e.g. https://192.0.2.1
+ * @param {string} [options.site] the legacy site name (default `default`)
+ * @param {{ username: string, password: string, apiKey?: string|null }} options.credentials
+ * @param {string} options.outDir where index.json is written
+ * @param {number} [options.timeoutMs] how long one request may take before it is given up on (default 30000)
+ * @param {(line: string) => void} [options.log] progress lines (never carry a URL, an id or an answer)
+ * @returns {Promise<{ method: string, lane: string, pattern: string, url: string }[]>} every request sent, in order
+ * @throws {Error} on bad arguments or a failed login (before any read)
+ */
+export async function recordProtectOnly({
+	fetch: send,
+	baseUrl,
+	site = "default",
+	credentials,
+	outDir,
+	timeoutMs = 30000,
+	log = console.log
+}) {
+	if (typeof send !== "function") throw fixedError("recordProtectOnly() needs a fetch");
+	if (!baseUrl || !credentials?.username || !credentials?.password)
+		throw fixedError("recordProtectOnly() needs baseUrl and credentials.username/password");
+	const base = originOf(baseUrl);
+	const siteSegment = segment(site);
+	if (!siteSegment) throw fixedError("recordProtectOnly() needs a site that is a plain name");
+	const ask = protectSender({ fetch: send, baseUrl, site, credentials, timeoutMs });
+	const reads = [];
+	const requests = [];
+	// The plan: every read first without a login, then with the session; the official reads also with the API key when there is one.
+	const plan = [];
+	for (const read of PROTECT_READS) {
+		plan.push({ read, variant: "no-login" });
+		plan.push({ read, variant: "session" });
+		if (read.lane === "official" && credentials.apiKey) plan.push({ read, variant: "key" });
+	}
+	// The budget counts the requests after the login. When the plan does not fit, the without-login asks — the repeats — are left
+	// out first, and the run says which. If the rest still does not fit, nothing is sent.
+	let steps = plan;
+	let leftOut = [];
+	if (plan.length > PROTECT_BUDGET) {
+		const withLogin = plan.filter((step) => step.variant !== "no-login");
+		if (withLogin.length > PROTECT_BUDGET)
+			throw fixedError("the frozen read list does not fit the request budget even without the without-login asks; nothing was sent");
+		leftOut = plan.filter((step) => step.variant === "no-login").map((step) => step.read.name);
+		steps = withLogin;
+		log(`the request budget leaves the without-login asks out: ${leftOut.join(", ")}`);
+	}
+	const askedWithoutLogin = steps.filter((step) => step.variant === "no-login").map((step) => step.read.name);
+	// The answers the index's meta reads from.
+	const raws = { sysinfo: null, sites: null, status: null, info: null };
+	let controlText = null;
+	let note = null;
+	const parse = (text) => {
+		try {
+			return JSON.parse(text);
+		} catch {
+			return null;
+		}
+	};
+
+	/** Writes index.json: the reads' summaries, the login outcome, the meta and the budget's answer — no answer values anywhere. */
+	function writeIndex() {
+		mkdirSync(outDir, { recursive: true });
+		const meta = indexMeta({ sysinfo: raws.sysinfo, official: raws.info, sites: raws.sites, status: raws.status?.meta ?? null });
+		const body = {
+			_source: PROTECT_SOURCE_MARKER,
+			mode: "protect-only",
+			...meta,
+			files: ["index.json"],
+			login: { sessionCookie: ask.state.cookie !== "", tokenInBody: ask.state.tokenInBody },
+			withoutLogin: { asked: askedWithoutLogin, leftOut },
+			...(note ? { note } : {}),
+			reads
+		};
+		writeFileSync(join(outDir, "index.json"), `${JSON.stringify(body, null, "\t")}\n`);
+	}
+
+	try {
+		// --- the login, once ---
+		requests.push({ method: "POST", lane: "login", pattern: PROTECT_LOGIN.path, url: `${base}${PROTECT_LOGIN.path}` });
+		const loginRes = await ask("login", { method: "POST" });
+		if (!loginRes.ok) throw fixedError(`login failed: ${loginRes.status}`);
+		// --- the reads, one after the other ---
+		for (const { read, variant } of steps) {
+			const lane = variant === "key" ? "official" : "legacy";
+			const url = `${base}${read.path.replace("{site}", siteSegment)}`;
+			requests.push({ method: "GET", lane, pattern: read.path, url });
+			const entry = { name: read.name, method: "GET", lane, pattern: read.path, status: "failed" };
+			reads.push(entry);
+			try {
+				const response = await ask(read.name, { variant });
+				const text = await response.text();
+				if (read.name === "control-path") controlText = text;
+				Object.assign(entry, {
+					status: "recorded",
+					...summarizeAnswer({ status: response.status, contentType: response.headers.get("content-type"), text, controlText })
+				});
+				if (read.name === "network-sysinfo") raws.sysinfo = parse(text);
+				else if (read.name === "network-sites") raws.sites = parse(text);
+				else if (read.name === "network-status") raws.status = parse(text);
+				else if (read.name === "network-info") raws.info = parse(text);
+			} catch (err) {
+				// A key that does not match the pin ends the run: it is not one more failed read.
+				if (findTlsPinError(err)) {
+					entry.status = "stopped";
+					entry.reason = "tls pin";
+					throw err;
+				}
+				// Only the error's class, never its message: a message can carry the URL or a controller answer.
+				entry.reason = err instanceof SyntaxError ? "not json" : `error ${err?.name ?? "Error"}`;
+			}
+		}
+		// Every Network read refused: the run ends normally, and the output says plainly that nothing in it needs checking for
+		// values — and still asks the owner to look.
+		const networkReads = new Set(["network-api", "network-sysinfo", "network-sites", "network-devices", "network-status", "network-info"]);
+		const refused = (entry) => entry.status === "failed" || (typeof entry.http === "number" && (entry.http < 200 || entry.http >= 300));
+		if (reads.filter((entry) => networkReads.has(entry.name)).every(refused)) {
+			note = "every Network read was refused; nothing in this output needs checking for values; the owner should still look it over";
+			log(note);
+		}
+		return requests;
+	} finally {
+		writeIndex();
+	}
+}
+
 /** Parses --flag value / --flag=value arguments over environment defaults. */
 function arg(name, envName) {
 	const argv = process.argv.slice(2);
@@ -418,9 +823,9 @@ function arg(name, envName) {
 	return process.env[envName];
 }
 
-/** The options the CLI takes: those with a value, and the one without. */
+/** The options the CLI takes: those with a value, and the two without. */
 const VALUE_OPTIONS = new Set(["--site", "--base-url", "--out-dir"]);
-const FLAG_OPTIONS = new Set(["--insecure-skip-pin"]);
+const FLAG_OPTIONS = new Set(["--insecure-skip-pin", "--protect"]);
 
 /**
  * Checks the command line: only the known options, each value option followed by a value that is not itself an option, and the
@@ -530,14 +935,22 @@ async function main() {
 		process.exit(1);
 	}
 	const insecure = process.argv.slice(2).includes("--insecure-skip-pin");
+	const protect = process.argv.slice(2).includes("--protect");
 	const usage = () => {
 		console.error(
-			"usage: BASE_URL=<url> UNIFI_USERNAME=<u> PASSWORD=<p> [API_KEY=<k>] [UNIFI_SPKI_PIN=<pin>] node tests/recorder.mjs [--site <s>]"
+			"usage: BASE_URL=<url> UNIFI_USERNAME=<u> PASSWORD=<p> [API_KEY=<k>] [UNIFI_SPKI_PIN=<pin>] node tests/recorder.mjs [--site <s>] [--protect]"
 		);
 		console.error("or put those lines in the recorder env file and run `npm run record`");
 		process.exit(1);
 	};
 	if (!baseUrl) usage();
+	if (protect) {
+		// The Protect-only mode's pin is required: the key check cannot be skipped for it, not even for one run.
+		if (insecure) {
+			console.error("--protect needs the pin: --insecure-skip-pin is not available in this mode");
+			process.exit(1);
+		}
+	}
 	if (insecure) {
 		if (pinsOf(process.env).length > 0) {
 			console.error("--insecure-skip-pin and UNIFI_SPKI_PIN are both set; remove one");
@@ -560,13 +973,14 @@ async function main() {
 	}
 	let exitCode = 0;
 	try {
-		await record({
+		const options = {
 			fetch: send,
 			baseUrl,
 			site: arg("site", "SITE") || "default",
 			credentials: { username, password, apiKey },
 			outDir: arg("out-dir", "OUT_DIR") || join(root, "tmp", "fixtures-recorded")
-		});
+		};
+		await (protect ? recordProtectOnly(options) : record(options));
 	} catch (err) {
 		const pinError = findTlsPinError(err);
 		if (pinError?.code === "TLS_PIN_MISMATCH") {
