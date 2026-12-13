@@ -147,6 +147,17 @@ describe("objects keyed by data have their keys replaced", () => {
 		expect(one.check).toEqual(["roles"]);
 	});
 
+	test("check paths carry no leading dot at the root; a bare array's element is the root itself (lib-unifi#69 r2 S-a)", () => {
+		// A whole-body collapse: the collapsed child is named {key}, never .{key} — the index prefixes `reads[i].fields.` onto
+		// these paths, and a leading dot would write `reads[i].fields..{key}`.
+		const envelope = summary({ meta: { rc: "ok" }, data: { roles: { alice: "admin", bob: "viewer" } } });
+		expect(envelope.fields).toEqual({ "{key}": { rc: "string" } });
+		expect(envelope.check).toEqual(["{key}"]);
+		// A bare array: the fields value IS the array, so its element's path is the root — (root), never [].
+		const bare = summary([{ role: "admin" }, { role: "viewer" }]);
+		expect(bare.check).toEqual(["(root)"]);
+	});
+
 	test("a uuid key, a hyphenated name and a dotted name are data keys too", () => {
 		// A primitive sibling keeps the body itself from collapsing; the maps' own keys are the data keys.
 		const out = summary({ a: { [P.uuid]: 1 }, b: { [P.kebabName]: 1 }, c: { [P.host]: 1 }, count: 3 });

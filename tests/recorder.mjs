@@ -180,12 +180,15 @@ function shapeValue(value, key, path = "", check = null) {
 		if (typeof value === "string" && key !== undefined && VERSION_KEY.test(key) && VERSION_VALUE.test(value)) return value;
 		return typeOf(value);
 	}
-	if (Array.isArray(value)) return value.length === 0 ? [] : [shapeValue(value[0], undefined, `${path}[]`, check)];
+	// An array's element at the root is the root itself — the fields value IS the array — so its path stays empty; deeper in, the
+	// `[]` marker marks it (lib-unifi#69 r2: a check path never starts with a dot or a bracket).
+	if (Array.isArray(value)) return value.length === 0 ? [] : [shapeValue(value[0], undefined, path ? `${path}[]` : "", check)];
 	const keys = Object.keys(value);
 	// Every value a container — objects, arrays and null, no primitive among them: the keys are data, whatever their key sets.
 	if (keys.length > 0 && keys.every((k) => value[k] === null || typeof value[k] === "object")) {
 		const first = keys.map((k) => value[k]).find((row) => row !== null);
-		return first === undefined ? { "{key}": "null" } : { "{key}": shapeValue(first, undefined, `${path}.{key}`, check) };
+		// At the root the collapsed child is named {key} outright; deeper in it hangs off the parent's path.
+		return first === undefined ? { "{key}": "null" } : { "{key}": shapeValue(first, undefined, path ? `${path}.{key}` : "{key}", check) };
 	}
 	// Every value one plain primitive type — a possible name→value map, which no shape rule can tell from a flat row of fields.
 	if (check !== null && keys.length > 0) {
@@ -201,7 +204,7 @@ function shapeValue(value, key, path = "", check = null) {
 			// More than one data key collapses into one `{key}` entry: their names are values, and only the first shape is kept.
 			if (!dataSeen) {
 				dataSeen = true;
-				out["{key}"] = shapeValue(value[k], undefined, `${path}.{key}`, check);
+				out["{key}"] = shapeValue(value[k], undefined, path ? `${path}.{key}` : "{key}", check);
 			}
 		} else out[k] = shapeValue(value[k], k, childPath, check);
 	}
