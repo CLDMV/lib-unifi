@@ -14,6 +14,7 @@
  */
 
 import { ipCapabilities } from "./ip-lane.mjs";
+import { classifyReadError, foundFromVersion, isNetworkAbsent, protectFromBootstrap, roundVerdicts } from "./applications.mjs";
 import { adoptController, getProbeCache, previousVersions, setProbeCache } from "./session.mjs";
 import { buildController, versionReadings } from "./controller.mjs";
 import { OFFICIAL_BASE_PATH } from "./config.mjs";
@@ -57,20 +58,25 @@ import { classifyEndpointVersion, FORWARD_DOMAIN_SINCE, hasForwardDomain, versio
  */
 
 /**
- * True when a legacy GET answered 2xx with a body. A dedicated helper so each
+ * One legacy GET for a capability verdict. A dedicated helper so each
  * capability read reads as one line. The route-table leaf name decides the
  * endpoint; the closure sends it (relogin off — the probe already logged in).
+ * Returns what the read got (lib-unifi#58): `answered` as before, and `got`
+ * naming the outcome ("json" when the route answered, else
+ * `classifyReadError`'s word), so the Protect-only verdict can tell a
+ * refusal of an installed application from a JSON answer.
  */
 async function legacyProbe(leafName, siteKey) {
 	try {
 		const body = await transports().call(leafName, { table: "legacy", siteKey, relogin: false });
-		return body !== null && body !== undefined;
+		return { answered: body !== null && body !== undefined, got: "json" };
 	} catch (err) {
 		// A pin mismatch fails the probe: it is not "this capability is absent".
 		const pinFailure = findTlsPinError(err);
 		if (pinFailure) throw pinFailure;
 		// An over-limit body means the route answered: the capability exists and the leaf reports the real error.
-		return err?.code === "TRANSPORT_BODY_TOO_LARGE";
+		if (err?.code === "TRANSPORT_BODY_TOO_LARGE") return { answered: true, got: "json" };
+		return { answered: false, got: classifyReadError(err) };
 	}
 }
 
@@ -83,9 +89,11 @@ async function legacyProbe(leafName, siteKey) {
  * @param {string} op the route-table leaf name, e.g. "dns.records.list"
  * @param {string} siteKey
  * @param {import("./select.mjs").Controller} controller the `controller` block from what the probe has read so far
- * @returns {Promise<string|null>} the family of the row that answered (`static-dns:v2`, `clients:stat`), or null when none did
+ * @returns {Promise<{ family: string|null, reads: string[] }>} the family of the row that answered (`static-dns:v2`, `clients:stat`), or
+ *   null when none did, and what each row it tried got (lib-unifi#58: every row tried is a Network read sent with the login)
  */
 async function legacyFamily(op, siteKey, controller) {
+	const reads = [];
 	const rows = ROWS.filter((row) => row.op === op);
 	const { walk } = orderRows(rows, controller, { lanes: { official: false, legacy: true }, confine: { lane: "legacy" } });
 	for (const row of walk) {
@@ -93,37 +101,44 @@ async function legacyFamily(op, siteKey, controller) {
 		let error = null;
 		try {
 			body = await transports().call(op, { table: "legacy", siteKey, relogin: false, row: row.id });
+			reads.push("json");
 		} catch (err) {
 			// A pin mismatch fails the probe: it is not "this capability is absent".
 			const pinFailure = findTlsPinError(err);
 			if (pinFailure) throw pinFailure;
 			// An over-limit body means the route answered: the capability exists and the leaf reports the real error.
-			if (err?.code === "TRANSPORT_BODY_TOO_LARGE") return row.family;
+			if (err?.code === "TRANSPORT_BODY_TOO_LARGE") {
+				reads.push("json");
+				return { family: row.family, reads };
+			}
+			reads.push(classifyReadError(err));
 			error = err;
 		}
 		if (error === null) error = envelopeError(body, row);
 		const outcome = (error === null ? classify({ body }, { row }) : classify({ error }, { row })).outcome;
-		if (outcome === "terminal") return null;
+		if (outcome === "terminal") return { family: null, reads };
 		// A 2xx with no body stops the check at none, as a lone row always did: the walk would take that answer from this row (and cache it),
 		// so naming another family here would send the leaves to a collection the report doesn't name.
-		if (outcome === "answered") return body == null ? null : row.family;
+		if (outcome === "answered") return { family: body == null ? null : row.family, reads };
 	}
-	return null;
+	return { family: null, reads };
 }
 
 /**
- * True when an official list route answered 2xx (one row page, through the
- * closure — the site id is the closure's own resolved one).
+ * One official list route read (one row page, through the closure — the site
+ * id is the closure's own resolved one). Returns what the read got, like
+ * `legacyProbe` (lib-unifi#58).
  */
 async function officialProbe(leafName) {
 	try {
 		await transports().page(leafName, { offset: 0, limit: 1 });
-		return true;
+		return { answered: true, got: "json" };
 	} catch (err) {
 		const pinFailure = findTlsPinError(err);
 		if (pinFailure) throw pinFailure;
 		// An over-limit body means the route answered: the capability exists and the leaf reports the real error.
-		return err?.code === "TRANSPORT_BODY_TOO_LARGE";
+		if (err?.code === "TRANSPORT_BODY_TOO_LARGE") return { answered: true, got: "json" };
+		return { answered: false, got: classifyReadError(err) };
 	}
 }
 
@@ -144,10 +159,12 @@ async function legacyCheck(route, siteKey) {
  * and classify the legacy capabilities.
  * @param {string} siteKey
  * @param {object|null} official what the official half read for the `controller` block (its `info`), when it ran
- * @returns {Promise<{ legacy: object, version: string|null, updateAvailable: boolean|null, endpointVersion: string }|null>}
- *   null when the login fails.
+ * @param {string[]} [reads] the outcome of every Network read sent with the login is appended here (lib-unifi#58: the Protect-only
+ *   verdict needs them; the bootstrap read is a Protect read and is never appended)
+ * @returns {Promise<{ legacy: object, version: string|null, updateAvailable: boolean|null, endpointVersion: string, bootstrap: { got: string, body: unknown }|null }|null>}
+ *   null when the login fails; `bootstrap` is what the Protect bootstrap read got, when it was sent.
  */
-async function probeLegacy(siteKey, official = null) {
+async function probeLegacy(siteKey, official = null, reads = []) {
 	const entry = transports();
 	let loginType;
 	try {
@@ -166,6 +183,8 @@ async function probeLegacy(siteKey, official = null) {
 	let version = null;
 	// True when `version` came from the Protect bootstrap: a Protect NVR version is not a Network version and never counts for Forward Domain.
 	let versionIsProtect = false;
+	// The Protect bootstrap read's outcome, when it was sent: the applications block reads it for the `protect` verdict (lib-unifi#58).
+	let bootstrapRead = null;
 	let updateAvailable = null;
 	let hostname = null;
 	let name = null;
@@ -174,6 +193,7 @@ async function probeLegacy(siteKey, official = null) {
 
 	// 1. stat/sysinfo: version >= 7.4 -> unifi_os_v2, else unifi_os_v1.
 	const sysinfo = await legacyCheck("detect.sysinfo", siteKey);
+	reads.push(sysinfo?.got ?? "failed");
 	if (sysinfo?.data) {
 		version = sysinfo.data.version ?? sysinfo.data.server_version ?? null;
 		updateAvailable = typeof sysinfo.data.update_available === "boolean" ? sysinfo.data.update_available : null;
@@ -188,6 +208,7 @@ async function probeLegacy(siteKey, official = null) {
 	let sitesRow = null;
 	if (version === null) {
 		const sites = await legacyCheck("detect.sites", siteKey);
+		reads.push(sites?.got ?? "failed");
 		if (sites?.data) {
 			sitesRow = sites.data;
 			version = sites.data.version ?? sites.data.server_version ?? null;
@@ -200,6 +221,7 @@ async function probeLegacy(siteKey, official = null) {
 	// tryProtectBootstrap pick.
 	if (version === null) {
 		const bootstrap = await legacyCheck("detect.bootstrap", siteKey);
+		bootstrapRead = bootstrap ?? null;
 		if (bootstrap?.body?.nvr) {
 			version = bootstrap.body.nvr.version ?? null;
 			versionIsProtect = version !== null;
@@ -217,6 +239,7 @@ async function probeLegacy(siteKey, official = null) {
 	let statusMeta = null;
 	if (buildController(known).network.version === null) {
 		const status = await legacyCheck("detect.status", siteKey);
+		reads.push(status?.got ?? "failed");
 		const meta = status?.body?.meta;
 		if (meta !== null && typeof meta === "object" && !Array.isArray(meta)) statusMeta = meta;
 	}
@@ -249,23 +272,30 @@ async function probeLegacy(siteKey, official = null) {
 	const networkVersion = controller.network.version ?? (versionIsProtect ? null : version);
 	// The static-DNS collection is tried family by family in the walk's order for the controller read so far.
 	const staticDnsFamily = await legacyFamily("dns.records.list", siteKey, controller);
-	const staticDnsReachable = staticDnsFamily !== null;
+	reads.push(...staticDnsFamily.reads);
+	const staticDnsReachable = staticDnsFamily.family !== null;
+	const networksRead = await legacyProbe("networks.list", siteKey);
+	reads.push(networksRead.got);
+	const clientsFamily = await legacyFamily("clients.list", siteKey, controller);
+	reads.push(...clientsFamily.reads);
 	return {
 		endpointVersion,
 		version,
 		updateAvailable,
+		// The Protect bootstrap read's outcome, when it was sent (the applications block reads it; lib-unifi#58).
+		bootstrap: bootstrapRead,
 		// What the report's `controller` block is built from. The sysinfo row is the same one the version came from.
 		controllerInputs: { loginType, sysinfo: sysinfo?.data ?? null, sites: sitesRow, status: statusMeta, hostKind: detectedType },
 		legacy: {
-			networks: await legacyProbe("networks.list", siteKey),
+			networks: networksRead.answered,
 			// `stat/sta` first, the v2 active-clients row only after `stat/sta` was refused: a controller without `stat/sta` still has clients.
-			clients: (await legacyFamily("clients.list", siteKey, controller)) !== null,
+			clients: clientsFamily.family !== null,
 			// The fixed-IP write (PUT rest/user/{id}) exists whenever the legacy
 			// session works; it cannot be probed read-only.
 			fixedIp: true,
 			dns: {
 				// The family that answered (`static-dns:v2` or `static-dns:rest`), or null.
-				family: staticDnsFamily,
+				family: staticDnsFamily.family,
 				records: staticDnsReachable,
 				// Forward Domain needs a Network application that carries it (the fact, plan §1); when the
 				// version is unreadable the probe refuses to claim it. `forwardReason`
@@ -296,6 +326,41 @@ let retryDue = false;
 /** @type {Promise<void>|null} the retry that is running */
 let retrying = null;
 
+/** When the current Protect-only verdict was read; a Network call the wait after it belongs to probes again (lib-unifi#58). */
+let networkAbsentAt = 0;
+
+/**
+ * How long a Network call waits before it probes again on a Protect-only device: one minute the first time, doubled per repeat with the
+ * same verdict, up to an hour (a stopped or updating Network application looks the same, so the verdict is never kept for good).
+ */
+const NETWORK_ABSENT_WAIT_FIRST = 60_000;
+const NETWORK_ABSENT_WAIT_MAX = 3_600_000;
+let networkAbsentWait = NETWORK_ABSENT_WAIT_FIRST;
+
+/**
+ * The Protect-only re-probe a Network call triggers when the wait since the verdict has run out. Returns the fresh report, or null when
+ * the wait has not run out and the caller should refuse with the cached verdict. A probe failure is the caller's error (a pin mismatch is
+ * never swallowed); the next due time moves to now, so a controller that is down is not probed over and over.
+ * @param {object} report the cached report carrying the verdict
+ * @returns {Promise<object|null>} the fresh report, or null when it is not due yet
+ */
+export async function networkReprobeIfDue(report) {
+	if (report?.applications?.network?.state !== "not-found") return null;
+	if (Date.now() - networkAbsentAt < networkAbsentWait) return null;
+	try {
+		const fresh = await runProbe({ refresh: true });
+		if (fresh?.applications?.network?.state === "not-found") {
+			networkAbsentWait = Math.min(networkAbsentWait * 2, NETWORK_ABSENT_WAIT_MAX);
+		} else {
+			networkAbsentWait = NETWORK_ABSENT_WAIT_FIRST;
+		}
+		return fresh;
+	} catch (err) {
+		networkAbsentAt = Date.now();
+		throw err;
+	}
+}
+
 /** Runs `run` as the active probe. */
 function activate(run) {
 	const mine = run().finally(() => {
@@ -316,12 +381,29 @@ function startProbe() {
 }
 
 /**
+ * The applications block after a retry that read less: a `found` is never removed (lib-unifi#58). The retry's own answer stands unless it
+ * lost a `found` the refresh had.
+ * @param {object|undefined} before the refresh's block
+ * @param {object|undefined} retry the retry's block
+ * @returns {object}
+ */
+function mergedApplications(before = {}, retry = {}) {
+	const merged = {};
+	for (const key of ["network", "protect", "access"]) {
+		const was = before[key] ?? null;
+		const now = retry[key] ?? null;
+		merged[key] = now?.state === "found" || !was || was.state !== "found" ? now : was;
+	}
+	return merged;
+}
+
+/**
  * The report after the retry. Nobody asked for the retry, so it may add to the report of the refresh and never takes anything away: a lane,
- * a capability or an OS version the refresh had and the retry could not read (one 503 is enough) stays, and so does the official lane for a
- * capability the retry only found on the legacy one. A retry that lost nothing is adopted whole. One that did gives only the versions it
- * read (nothing at all without a Network version), and the DNS verdicts that depend on them when both probes found the same lanes open: a
- * verdict must never name a lane the report says is closed. The lanes, their errors and `endpointVersion` stay the refresh's. Another
- * surface is another controller, so there the retry's own report stands.
+ * a capability, an OS version or an application `found` the refresh had and the retry could not read (one 503 is enough) stays, and so does
+ * the official lane for a capability the retry only found on the legacy one. A retry that lost nothing is adopted whole. One that did gives
+ * only the versions it read (nothing at all without a Network version), and the DNS verdicts that depend on them when both probes found the
+ * same lanes open: a verdict must never name a lane the report says is closed. The lanes, their errors and `endpointVersion` stay the
+ * refresh's. Another surface is another controller, so there the retry's own report stands.
  * @param {object} before the report of the refresh
  * @param {object} retry the report the retry built
  * @returns {object} `before` itself when the retry adds nothing
@@ -332,10 +414,14 @@ function afterRetry(before, retry) {
 	const worse = (was, is) => was !== is && (was === "official" || is === "none");
 	const dnsLost = ["records", "forward"].some((key) => worse(before.dns[key], retry.dns[key]));
 	const sameLanes = before.official === retry.official && before.legacyLogin === retry.legacyLogin;
+	const appsLost = ["network", "protect", "access"].some(
+		(key) => before.applications?.[key]?.state === "found" && retry.applications?.[key]?.state !== "found"
+	);
 	const lost =
 		dnsLost ||
 		["official", "legacyLogin"].some((lane) => before[lane] && !retry[lane]) ||
 		["networks", "clients", "devices", "fixedIp"].some((key) => worse(before[key], retry[key])) ||
+		appsLost ||
 		(before.controller.os.version !== null && retry.controller.os.version === null);
 	if (!lost) return retry;
 	if (retry.controller.network.version === null) return before;
@@ -353,9 +439,13 @@ function afterRetry(before, retry) {
 				...retry.controller.conflicts.filter(({ field }) => field === "network.version")
 			]
 		},
-		dns: sameLanes && !dnsLost ? retry.dns : before.dns
+		dns: sameLanes && !dnsLost ? retry.dns : before.dns,
+		applications: mergedApplications(before.applications, retry.applications)
 	};
-	return { ...merged, ip: ipCapabilities(merged) };
+	const out = { ...merged, ip: ipCapabilities(merged) };
+	// A merged Protect-only report keeps the capabilities-none verdict (`ipCapabilities` cannot see the application verdict).
+	if (out.applications?.network?.state === "not-found") out.ip = { device: "none", client: "none" };
+	return out;
 }
 
 /**
@@ -468,26 +558,33 @@ async function probe(retryOf = null) {
 
 	// What the `controller` block is built from; each probe half fills in its part.
 	const controllerInputs = { loginType: null, sysinfo: null, sites: null, status: null, hostKind: null, official: null };
+	// What every Network read sent with the login or the API key got (lib-unifi#58): the Protect-only verdict needs each one to have been a
+	// refusal of an installed application. The Protect bootstrap read is never appended.
+	const reads = [];
+	// What the legacy half read, when it ran: the Protect bootstrap read's outcome rides out of it for the applications block.
+	let probed = null;
 
 	if (config.hasApiKey) {
 		try {
 			const info = await officialInfo();
+			reads.push("json");
 			result.applicationVersion = info.applicationVersion;
 			controllerInputs.official = { applicationVersion: info.applicationVersion, defaultBase: config.officialBase === OFFICIAL_BASE_PATH };
 			const siteId = await resolveOfficialSiteId(siteKey);
 			result.site = siteId;
 			result.official = true;
-			const [networksOk, clientsOk, policiesOk, devicesOk] = await Promise.all([
+			const [networksRead, clientsRead, policiesRead, devicesRead] = await Promise.all([
 				officialProbe("networks.list"),
 				officialProbe("clients.list"),
 				officialProbe("dns.records.list"),
 				officialProbe("devices.list")
 			]);
-			result.networks = networksOk ? "official" : "none";
-			result.clients = clientsOk ? "official" : "none";
-			result.devices = devicesOk ? "official" : "none";
-			result.dns.records = policiesOk ? "official" : "none";
-			result.dns.forward = policiesOk ? "official" : "none";
+			reads.push(networksRead.got, clientsRead.got, policiesRead.got, devicesRead.got);
+			result.networks = networksRead.answered ? "official" : "none";
+			result.clients = clientsRead.answered ? "official" : "none";
+			result.devices = devicesRead.answered ? "official" : "none";
+			result.dns.records = policiesRead.answered ? "official" : "none";
+			result.dns.forward = policiesRead.answered ? "official" : "none";
 			if (info.applicationVersion) result.version = info.applicationVersion;
 		} catch (err) {
 			// A pin mismatch is not an unusable surface: the probe rejects with it and caches nothing.
@@ -496,6 +593,7 @@ async function probe(retryOf = null) {
 			// The official surface answered nothing usable — fall through to
 			// legacy, but say why: a refused key with working legacy credentials
 			// degrades silently otherwise.
+			reads.push(classifyReadError(err));
 			result.officialError = {
 				code: err?.status === 401 ? "OFFICIAL_UNAUTHORIZED" : err?.code === "OFFICIAL_NO_API_KEY" ? err.code : "OFFICIAL_UNREACHABLE",
 				message: err?.message ?? String(err)
@@ -507,7 +605,7 @@ async function probe(retryOf = null) {
 		// The legacy probe logs in; clear any half-written session state first so
 		// the login result is the only thing in the session.
 		await transports().call("session.clearAll", { table: "legacy" });
-		const probed = await probeLegacy(siteKey, controllerInputs.official);
+		probed = await probeLegacy(siteKey, controllerInputs.official, reads);
 		if (probed?.authError) {
 			result.authError = probed.authError;
 		}
@@ -530,9 +628,66 @@ async function probe(retryOf = null) {
 	}
 
 	result.controller = buildController(controllerInputs);
+	// Which Network and OS versions were read before this probe's, on this connection: the Protect-only verdict needs the answer
+	// (`previousVersions` also records this probe's readings into the connection's store). The report's own field is set where it always
+	// was, on the report that is adopted — the same call there, which is idempotent over the store.
+	const previousVersion = previousVersions(result.controller);
 
+	// --- the applications block (lib-unifi#58) ---
+	// The uncredentialed round runs for a UniFi OS login: on a standalone controller it asks nothing (another port of the same address
+	// can still run Protect), and without a login there is no session origin to ask.
+	const round =
+		result.legacyLogin && controllerInputs.loginType === "unifi-os"
+			? await transports().call("detect.apps", { table: "legacy", siteKey })
+			: null;
+	const apps = roundVerdicts(round);
+	// What the login reads beats the comparison: a Network version means Network is found.
+	if (result.controller.network.version !== null) apps.network = foundFromVersion(result.controller.network.from);
+	// The comparison left Protect unknown: the existing Protect bootstrap read, sent once per probe, names Protect from a recorder in it.
+	let bootstrap = probed?.bootstrap ?? null;
+	if (round !== null && apps.protect.state === "unknown" && bootstrap === null) {
+		bootstrap = await legacyCheck("detect.bootstrap", siteKey);
+	}
+	const fromBootstrap = protectFromBootstrap(bootstrap);
+	const protectFound = apps.protect.state === "found" || fromBootstrap !== null;
+	const networkAbsent = isNetworkAbsent({
+		roundNotFound: apps.network.state === "not-found",
+		protectFound,
+		reads,
+		readVersion: result.controller.network.version !== null,
+		previousVersion: previousVersion.network !== null
+	});
+	result.applications = {
+		network: networkAbsent
+			? { state: "not-found", reason: null, from: null }
+			: apps.network.state === "not-found"
+				? // the comparison said not-found, but the verdict's other conditions did not hold (one read answered, Protect was not
+					// found, or a Network version was read on this connection): unknown, and the calls behave as they did before
+					{ state: "unknown", reason: "unrecognised", from: null }
+				: apps.network,
+		// the comparison is the primary mechanism: its own `found` beats the bootstrap's
+		protect: apps.protect.state === "found" ? apps.protect : (fromBootstrap ?? apps.protect),
+		access: apps.access
+	};
+	// A Protect-only device reports no Network capability at all; `legacyLogin` stays true (the login did work) and the report's version
+	// stays the Protect one.
+	if (networkAbsent) {
+		result.networks = "none";
+		result.clients = "none";
+		result.devices = "none";
+		result.fixedIp = "none";
+		result.dns = { records: "none", forward: "none", family: null, forwardReason: "network-absent" };
+	}
 	// Which API carries each address write (a table decision, see ip-lane.mjs).
 	result.ip = ipCapabilities(result);
+	if (networkAbsent) {
+		result.ip.device = "none";
+		result.ip.client = "none";
+	}
+	// The verdict's age starts the wait before a Network call probes again (a stopped or updating Network application looks the same).
+	if (networkAbsent) networkAbsentAt = Date.now();
+	else networkAbsentWait = NETWORK_ABSENT_WAIT_FIRST;
+
 	// A refresh keeps the row cache when the controller is the same one; a different controller drops it (the epoch bumps).
 	const report = retryOf === null ? result : afterRetry(retryOf, result);
 	if (report === retryOf) return report;

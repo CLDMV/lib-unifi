@@ -141,6 +141,18 @@ export function isStatusShape(parsed) {
 const UNIFI_OS_MANIFEST = /UNIFI_OS_MANIFEST/;
 const UNIFI_OS_TITLE = /<title>UniFi OS<\/title>/;
 
+/**
+ * True when a body carries one of the start page's marks, whatever carried it: the answer the caller read may be an error message quoting
+ * the body's first characters (the transport's unreadable-body error carries the first 120), where the status and the Content-Type that
+ * `isStartPage` also reads are not available. The marks alone are not a start page — the status and the content type are the caller's to
+ * check (lib-unifi#58: what a logged-in Network read got, when its body was not JSON).
+ * @param {unknown} text the body, or any text quoting it
+ * @returns {boolean}
+ */
+export function hasStartPageMark(text) {
+	return typeof text === "string" && (UNIFI_OS_MANIFEST.test(text) || UNIFI_OS_TITLE.test(text));
+}
+
 /** The text unifi-cli looks for in the proxy's 404 for an unknown path below its own prefix. It comes from unifi-cli's check, not from the devices seen for lib-unifi#59. */
 const CANNOT_GET_API = "Cannot GET /api";
 /** The same text inside the `<pre>` element of Express's own HTML 404 page. */
@@ -173,7 +185,7 @@ export function isStartPage(status, contentType, text) {
 		contentType !== null && contentType !== undefined && contentType !== ""
 			? String(contentType).split(/[;,]/)[0].trim().toLowerCase() === "text/html"
 			: text.trimStart().startsWith("<");
-	return isHtml && (UNIFI_OS_MANIFEST.test(text) || UNIFI_OS_TITLE.test(text));
+	return isHtml && hasStartPageMark(text);
 }
 
 /**

@@ -16,12 +16,11 @@
 import { ApiError, AuthError, CapabilityError, TransportError, ValidationError, findTlsPinError } from "./errors.mjs";
 import {
 	CONTROL_PATH,
-	PROXY_NETWORK_PATH,
-	PROXY_PROTECT_PATH,
 	UNIFI_OS_PREFIX,
 	appState,
 	isLoginRedirect,
 	isProxyNotFoundAnywhere,
+	isStartPage,
 	loginAttempt as consoleLoginAttempt
 } from "./drivers/unifi-os/console.mjs";
 import { LEGACY_PREFIX, loginAttempt as standaloneLoginAttempt } from "./drivers/unifi-os/standalone.mjs";
@@ -664,7 +663,9 @@ export function createLegacyAuth(auth) {
 		"detect.bootstrap": ({ siteKey } = {}) => detectCheck(BOOTSTRAP_PATH, siteKey, { protect: true }),
 		// The status document: `/status` on a standalone controller, `/proxy/network/status` on a UniFi OS console (the session's prefix decides).
 		"detect.status": ({ siteKey } = {}) => detectCheck("status", siteKey),
-		"detect.host": ({ siteKey } = {}) => detectHost(siteKey)
+		"detect.host": ({ siteKey } = {}) => detectHost(siteKey),
+		// The capabilities report's application round (#58): the control plus Network, Protect and Access, uncredentialed, all at once.
+		"detect.apps": ({ siteKey } = {}) => detectApps(siteKey)
 	});
 
 	/**
@@ -727,8 +728,11 @@ export function createLegacyAuth(auth) {
 	 * the session origin with the session's headers — the paths are the
 	 * closure's own (the r4 review: `check` never takes a caller path), and the
 	 * session's Cookie and CSRF token never leave the configured origin (M-A).
-	 * Returns { data, body } on success, null on failure. A refusal of any status (a 401 or 403 from Protect included) is a null answer:
-	 * the check goes through `auth.fetch` directly, so it never drops the session, never logs in again and never retries.
+	 * Returns what the read got (lib-unifi#58): `{ data, body, status, got }`, never null. `got` names the outcome — "json" (a 2xx body
+	 * parsed), "start-page", "404", "405", "login-wall" (a 401, a 403, or a redirect whose Location names a login page), "5xx", "other"
+	 * (anything else, an unreadable body included) or "failed" (no answer, or a fetch that followed a redirect anyway, whose answer says
+	 * nothing about the address being asked). A refusal of any status (a 401 or 403 from Protect included) is a no-data answer: the check
+	 * goes through `auth.fetch` directly, so it never drops the session, never logs in again and never retries.
 	 * `protect` sends the check under the Protect prefix on a UniFi OS console (the bootstrap check only).
 	 */
 	async function detectCheck(fixedPath, siteKey, { protect = false } = {}) {
@@ -757,16 +761,45 @@ export function createLegacyAuth(auth) {
 				signal: AbortSignal.timeout(auth.timeoutMs),
 				redirect: "manual"
 			});
+			// A fetch that followed the redirect anyway answers for another address: discard it, as every detection read does.
+			if (res.redirected === true || res.type === "opaqueredirect") {
+				dropBody(res);
+				return { data: null, body: null, status: null, got: "failed" };
+			}
+			const status = res.status;
 			if (!res.ok) {
 				dropBody(res);
-				return null;
+				const got =
+					status === 404
+						? "404"
+						: status === 405
+							? "405"
+							: status === 401 || status === 403
+								? "login-wall"
+								: status >= 500
+									? "5xx"
+									: isLoginRedirect(status, res.headers?.get?.("location"), target.toString())
+										? "login-wall"
+										: "other";
+				return { data: null, body: null, status, got };
 			}
-			const body = JSON.parse(await readBodyText(res, MAX_BODY_BYTES));
-			return { data: body?.data?.[0] ?? null, body };
+			const text = await readBodyText(res, MAX_BODY_BYTES);
+			if (isStartPage(status, res.headers?.get?.("content-type"), text)) {
+				return { data: null, body: null, status, got: "start-page" };
+			}
+			let body;
+			try {
+				body = JSON.parse(text);
+			} catch {
+				body = undefined;
+			}
+			return body === undefined
+				? { data: null, body: null, status, got: "other" }
+				: { data: body?.data?.[0] ?? null, body, status, got: "json" };
 		} catch (err) {
 			const pinFailure = findTlsPinError(err);
 			if (pinFailure) throw pinFailure;
-			return null;
+			return { data: null, body: null, status: null, got: "failed" };
 		}
 	}
 
@@ -787,56 +820,76 @@ export function createLegacyAuth(auth) {
 	 * @param {string|undefined|null} siteKey
 	 * @returns {Promise<"udm"|"nvr"|"unknown">}
 	 */
-	async function detectHost(siteKey) {
+	/**
+	 * One detection answer, in the shape the shared rules read, sent to a FIXED path of the session origin (or the configured origin before
+	 * a login) with NO credential. The body is read up to the limit and the rest dropped; a fetch that rejected, a fired signal, an
+	 * unreadable body, or one that followed a redirect anyway (the answer would be another address's) is a failed answer, its body
+	 * released. Shared by `detect.host` and `detect.apps` (lib-unifi#58), which ask the same paths uncredentialed.
+	 * @param {string|undefined|null} siteKey
+	 * @param {string} path the fixed path to ask
+	 * @returns {Promise<import("./drivers/unifi-os/console.mjs").Answer>}
+	 */
+	async function detectAnswer(siteKey, path) {
+		if (closed) throw shutdownRefusal();
 		const state = session(siteKey) ?? {};
 		const hostUrl = String(state.hostUrl ?? auth.baseUrl).replace(/\/$/, "");
-		/**
-		 * One detection answer, in the shape the shared rules read. The body is read up to the limit and the rest dropped; a fetch that
-		 * rejected, a fired signal, an unreadable body, or one that followed a redirect anyway (the answer would be another address's) is a
-		 * failed answer, its body released.
-		 * @param {string} path the fixed path to ask
-		 * @returns {Promise<import("./drivers/unifi-os/console.mjs").Answer>}
-		 */
-		const answerOf = async (path) => {
-			if (closed) throw shutdownRefusal();
-			// Built outside the try: the timeout was validated at compose time, so
-			// this cannot throw — and if it ever did, that is a bug to see, not a
-			// controller answer to swallow.
-			const signal = AbortSignal.timeout(auth.timeoutMs);
-			const requestUrl = `${hostUrl}${path}`;
-			try {
-				// Detection fetches carry no credentials, and a redirect must not be
-				// followed off the controller either.
-				const res = await auth.fetch(requestUrl, { signal, redirect: "manual" });
-				// A fetch that followed the redirect anyway answers for another address (or, in a browser, hides the redirect entirely), so
-				// what it returned says nothing about the one being asked: discard it, as `identifyController` does.
-				if (res.redirected === true || res.type === "opaqueredirect") {
-					dropBody(res);
-					return { failed: true, status: null, text: "", contentType: null, loginRedirect: false };
-				}
-				const text = await readBodyText(res, MAX_DETECT_BODY_BYTES, { truncate: true });
-				return {
-					failed: false,
-					status: res.status,
-					text,
-					contentType: res.headers?.get?.("content-type") ?? null,
-					loginRedirect: isLoginRedirect(res.status, res.headers?.get?.("location"), requestUrl)
-				};
-			} catch (err) {
-				// A pin mismatch ends the detection; any other failure only means "not this device type".
-				const pinFailure = findTlsPinError(err);
-				if (pinFailure) throw pinFailure;
+		// Built outside the try: the timeout was validated at compose time, so
+		// this cannot throw — and if it ever did, that is a bug to see, not a
+		// controller answer to swallow.
+		const signal = AbortSignal.timeout(auth.timeoutMs);
+		const requestUrl = `${hostUrl}${path}`;
+		try {
+			// Detection fetches carry no credentials, and a redirect must not be
+			// followed off the controller either.
+			const res = await auth.fetch(requestUrl, { signal, redirect: "manual" });
+			// A fetch that followed the redirect anyway answers for another address (or, in a browser, hides the redirect entirely), so
+			// what it returned says nothing about the one being asked: discard it, as `identifyController` does.
+			if (res.redirected === true || res.type === "opaqueredirect") {
+				dropBody(res);
 				return { failed: true, status: null, text: "", contentType: null, loginRedirect: false };
 			}
-		};
-		const network = await answerOf(PROXY_NETWORK_PATH);
+			const text = await readBodyText(res, MAX_DETECT_BODY_BYTES, { truncate: true });
+			return {
+				failed: false,
+				status: res.status,
+				text,
+				contentType: res.headers?.get?.("content-type") ?? null,
+				loginRedirect: isLoginRedirect(res.status, res.headers?.get?.("location"), requestUrl)
+			};
+		} catch (err) {
+			// A pin mismatch ends the detection; any other failure only means "not this device type".
+			const pinFailure = findTlsPinError(err);
+			if (pinFailure) throw pinFailure;
+			return { failed: true, status: null, text: "", contentType: null, loginRedirect: false };
+		}
+	}
+
+	async function detectHost(siteKey) {
+		const network = await detectAnswer(siteKey, "/proxy/network/api");
 		if (!network.failed && isProxyNotFoundAnywhere(network.status, network.text)) return "udm";
-		const control = await answerOf(CONTROL_PATH);
+		const control = await detectAnswer(siteKey, CONTROL_PATH);
 		if (appState(network, control, false).state === "found") return "udm";
-		const protect = await answerOf(PROXY_PROTECT_PATH);
+		const protect = await detectAnswer(siteKey, "/proxy/protect/api");
 		if (!protect.failed && isProxyNotFoundAnywhere(protect.status, protect.text)) return "nvr";
 		if (appState(protect, control, false).state === "found" && appState(network, control, true).state === "not-found") return "nvr";
 		return "unknown";
+	}
+
+	/**
+	 * The application round of the capabilities report (lib-unifi#58): the control, Network, Protect and Access on FIXED paths of the
+	 * session origin, sent uncredentialed, all at once — the same requests `detect.host` sends when it runs to its third, plus Access.
+	 * Talk and Connect are never asked. The answers go to the shared rules through the probe's `applications` block.
+	 * @param {string|undefined|null} siteKey
+	 * @returns {Promise<{ control: import("./drivers/unifi-os/console.mjs").Answer, network: import("./drivers/unifi-os/console.mjs").Answer, protect: import("./drivers/unifi-os/console.mjs").Answer, access: import("./drivers/unifi-os/console.mjs").Answer }>}
+	 */
+	async function detectApps(siteKey) {
+		const [control, network, protect, access] = await Promise.all([
+			detectAnswer(siteKey, CONTROL_PATH),
+			detectAnswer(siteKey, "/proxy/network/api"),
+			detectAnswer(siteKey, "/proxy/protect/api"),
+			detectAnswer(siteKey, "/proxy/access/api")
+		]);
+		return { control, network, protect, access };
 	}
 
 	/**

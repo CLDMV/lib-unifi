@@ -16,6 +16,8 @@
 import { context, instanceID } from "@cldmv/slothlet/runtime";
 import { transportsFor } from "#registry";
 import { CapabilityError, TransportError, ValidationError } from "./errors.mjs";
+import { networkRefusal } from "./applications.mjs";
+import { networkReprobeIfDue } from "./probe.mjs";
 import { envelopeData } from "./transport/request.mjs";
 import { ROWS } from "./rows/table.mjs";
 import { handlerFor } from "./rows/handlers.mjs";
@@ -455,7 +457,18 @@ function mapError(error, op, unavailable, report) {
 async function walkContext(op, { ignoreVerdict = false } = {}) {
 	// The probed report itself: the walk needs the lanes and the controller block, not the `operations` block `capabilities()` adds (which
 	// costs a dry walk of every operation, once per call, and a leaf like networks.list makes one walk per network).
-	const report = await runProbe();
+	let report = await runProbe();
+	// One check, before any lane is chosen (lib-unifi#58): on a Protect-only device every Network call fails here and sends nothing. The
+	// verdict is not kept for good (a stopped or updating Network application looks the same), so a call after the wait probes again; the
+	// fresh report replaces the cached one whole, and the call goes on when the application is back.
+	const refusal = networkRefusal(report, op);
+	if (refusal) {
+		const fresh = await networkReprobeIfDue(report);
+		if (fresh === null) throw refusal;
+		report = fresh;
+		const still = networkRefusal(report, op);
+		if (still) throw still;
+	}
 	// The probe's verdict for this operation's collection decides which lanes it may use at all (see lanes.mjs).
 	// `ignoreVerdict`: the lanes are what the instance has (an official surface that answered, a legacy login), not what the collection's verdict names.
 	const lanes = ignoreVerdict ? { official: report?.official === true, legacy: report?.legacyLogin === true } : lanesForOp(report, op);

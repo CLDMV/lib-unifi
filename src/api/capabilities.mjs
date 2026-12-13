@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-10T19:58:20-08:00 (1796961500)
+ *	@Last modified time: 2026-12-12T18:52:11-08:00 (1797130331)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -37,6 +37,7 @@ import { hasLegacySession } from "../lib/legacy-session.mjs";
  *   //   legacyLogin: boolean, // whether the legacy login worked at probe time; the lane topology.build reads by default
  *   //   endpointVersion: "unifi_os_v2" | "unifi_os_v1" | "legacy" | null, // DEPRECATED, see below
  *   //   controller: { surface, network: { version, from }, os: { version, from }, model, ... },
+ *   //   applications: { network, protect, access }, // each { state: "found" | "not-found" | "unknown", reason, from } — what runs on the console at baseUrl (lib-unifi#58); `from` names where a `found` came from (the version source, "bootstrap", or null for the uncredentialed round)
  *   //   previousVersion: { network: { version, from, raw } | null, os: { version, from } | null }, // what was read before `controller`'s versions
  *   //   operations: { "<operation>": { status, row, reason, after, planned, attempts, skipped, error, at }, ... },
  *   //   enrich: { enabled, leaves: { "<leaf>": ["<derived field>", ...] }, sources: { "networks@official", "networks@legacy", "clientMacs@official" } }

@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T18:30:09-08:00 (1797042609)
+ *	@Last modified time: 2026-12-12T18:52:14-08:00 (1797130334)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -16,6 +16,7 @@
 import { self } from "@cldmv/slothlet/runtime";
 import { ValidationError } from "../../lib/errors.mjs";
 import { laneForId, noSurface, walkWrite } from "../../lib/crud.mjs";
+import { networkRefusal } from "../../lib/applications.mjs";
 import { canonicalIpv4, isIpv4 } from "../../lib/ipv4.mjs";
 import { dropNetworks } from "../../lib/enrich/sources.mjs";
 
@@ -74,6 +75,9 @@ export default async function update(id, patch = {}, options = {}) {
 	// A read-modify-write stays in the lane of the network read the id came from (the official body is built from the stored network,
 	// the legacy one from the patch alone): a refusal there never moves the write to the other lane, which would be another store.
 	const caps = await self.capabilities();
+	// One check before any lane is chosen (lib-unifi#58): on a Protect-only device the Network calls fail here.
+	const refusal = networkRefusal(caps, "networks.update");
+	if (refusal) throw refusal;
 	const unavailable = () =>
 		noSurface(
 			"networks",

@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T18:30:03-08:00 (1797042603)
+ *	@Last modified time: 2026-12-12T18:52:11-08:00 (1797130331)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,6 +17,7 @@ import { self } from "@cldmv/slothlet/runtime";
 import { ValidationError } from "../../../../lib/errors.mjs";
 import { walkClientRowsForWrite, walkLegacyRows } from "../../../../lib/crud.mjs";
 import { fixedIpUnavailable, resolveWriteTarget, writeFixedIp } from "../../../../lib/fixed-ip.mjs";
+import { networkRefusal } from "../../../../lib/applications.mjs";
 import { readVia, resolveWritableLane } from "../../../../lib/ip-lane.mjs";
 import { isIpv4 } from "../../../../lib/ipv4.mjs";
 import { normalizeMac } from "../../../../lib/normalize/client.mjs";
@@ -87,6 +88,10 @@ export default async function set(mac, ip, options = {}) {
 
 	const via = readVia(options?.via);
 	const caps = await self.capabilities();
+	// One check before any lane is chosen (lib-unifi#58): on a Protect-only device the Network calls fail here, before the fixed-IP
+	// verdict's own refusal (the legacy path is available; there is no Network application to hold the client records).
+	const refusal = networkRefusal(caps, "clients.fixed.ip.set");
+	if (refusal) throw refusal;
 	const lane = resolveWritableLane("client", caps, via);
 	if (caps.fixedIp !== "legacy") throw fixedIpUnavailable();
 

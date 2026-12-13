@@ -21,6 +21,7 @@ import { forwardUnavailable } from "../../../lib/dns.mjs";
 import { isDomainName, isIpLiteral } from "../../../lib/normalize/dns-record.mjs";
 import { FORWARD_DOMAIN_TYPE } from "../../../lib/drivers/official.mjs";
 import { LEGACY_FORWARD_TYPE } from "../../../lib/drivers/controller.mjs";
+import { networkRefusal } from "../../../lib/applications.mjs";
 
 /**
  * @fileoverview `dns.forward.set({ domain, target }, options)` — the
@@ -69,6 +70,9 @@ export default async function set(forward, options = {}) {
 	const target = canonicalIpv4(typed) ?? typed;
 
 	const caps = await self.capabilities();
+	// One check before any lane is chosen (lib-unifi#58): on a Protect-only device the Network calls fail here.
+	const refusal = networkRefusal(caps, "dns.forward.set");
+	if (refusal) throw refusal;
 	if (caps.dns.forward === "none") throw forwardUnavailable();
 
 	// dryRun is snapshotted once (review S-2, same getter-flip class).

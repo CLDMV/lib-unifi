@@ -18,6 +18,7 @@ import { FORWARD_DOMAIN_TYPE } from "../../../lib/drivers/official.mjs";
 import { LEGACY_FORWARD_TYPE } from "../../../lib/drivers/controller.mjs";
 import { walkRead } from "../../../lib/crud.mjs";
 import { forwardListUnavailable, recordsUnavailable } from "../../../lib/dns.mjs";
+import { networkRefusal } from "../../../lib/applications.mjs";
 
 /**
  * @fileoverview `dns.forward.list()` — the site's Forward Domain rules, the
@@ -35,6 +36,9 @@ import { forwardListUnavailable, recordsUnavailable } from "../../../lib/dns.mjs
  */
 export default async function list() {
 	const caps = await self.capabilities();
+	// One check before any lane is chosen (lib-unifi#58): on a Protect-only device the Network calls fail here, not with an empty list.
+	const refusal = networkRefusal(caps, "dns.forward.list");
+	if (refusal) throw refusal;
 	if (caps.dns.forward === "none") throw forwardListUnavailable(caps.dns.forwardReason);
 	const { data, lane } = await walkRead("dns.records.list", { idOf: (policy) => policy?.id, unavailable: recordsUnavailable });
 	return data

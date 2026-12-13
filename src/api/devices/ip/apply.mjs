@@ -7,7 +7,7 @@
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T18:30:04-08:00 (1797042604)
+ *	@Last modified time: 2026-12-12T18:52:11-08:00 (1797130331)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -21,6 +21,7 @@ import { canonicalIpv4, isIpv4, repairedIpv4 } from "../../../lib/ipv4.mjs";
 import { normalizeMac } from "../../../lib/normalize/client.mjs";
 import { walkClientRowsForWrite, walkLegacyRows } from "../../../lib/crud.mjs";
 import { hasLegacySession } from "../../../lib/legacy-session.mjs";
+import { networkRefusal } from "../../../lib/applications.mjs";
 import { fixedIpUnavailable, resolveWriteTarget, writeFixedIp } from "../../../lib/fixed-ip.mjs";
 import { describeError, readApplyOptions, reservationIndex, validatePlan } from "../../../lib/devices/ip-plan.mjs";
 
@@ -107,6 +108,9 @@ export default async function apply(plan, options = {}) {
 			}
 		);
 	}
+	// One check before any lane is chosen (lib-unifi#58): on a Protect-only device the Network calls fail here.
+	const refusal = networkRefusal(caps, "devices.ip.apply");
+	if (refusal) throw refusal;
 	if (writeKind === "client-reservation" && caps.fixedIp !== "legacy") throw fixedIpUnavailable();
 	// A client reservation resolves each MAC in the client rows; a device-config write resolves it in the adopted device rows.
 	// (and, for the staleness checks of a device-config write, the live addresses of both lists).
