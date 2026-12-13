@@ -576,6 +576,10 @@ async function probe(retryOf = null) {
 		}
 	}
 
+	// The Forward Domain store was never read by either half — a refused legacy login included — so the reason is dns-unread,
+	// matching what dns.forward.list refuses with (lib-unifi#68 r2 S1). A store that was found leaves the reason at null.
+	if (result.dns.forward === "none" && result.dns.forwardReason === null) result.dns.forwardReason = "dns-unread";
+
 	result.controller = buildController(controllerInputs);
 
 	// Which API carries each address write (a table decision, see ip-lane.mjs).

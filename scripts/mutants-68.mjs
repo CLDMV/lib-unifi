@@ -20,7 +20,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 /** The mutants: each `from` occurs exactly once in `file` (or, for the two same-shaped apply lines, first occurrence is the right one). */
 const MUTANTS = [
@@ -36,13 +36,6 @@ const MUTANTS = [
 		file: "src/lib/normalize/dns-record.mjs",
 		from: "if (row[field] !== undefined) data[field] = row[field];",
 		to: "if (row[field] != null) data[field] = row[field];",
-		tests: ["tests/mutant-battery.test.vitest.mjs"]
-	},
-	{
-		name: "#66: the legacy dns-unread reason is dropped",
-		file: "src/lib/probe.mjs",
-		from: '\t\t\t\t\t\t? "dns-unread"',
-		to: "\t\t\t\t\t\t? null",
 		tests: ["tests/mutant-battery.test.vitest.mjs"]
 	},
 	{
@@ -128,10 +121,73 @@ const MUTANTS = [
 		from: '\t\tconst answered = isUnifiError(error, "API_ERROR")\n\t\t\t? { status: error.status ?? null, body: error.body ?? null }',
 		to: '\t\tconst answered = isUnifiError(error, "API_ERROR")\n\t\t\t? { status: 400, body: error.body ?? null }',
 		tests: ["tests/radius-unparseable-answer.test.vitest.mjs"]
+	},
+	{
+		name: "#68 r2: a standalone batch's every result status is statuses[0]",
+		file: "src/lib/crud.mjs",
+		from: "status: result.statuses[index]",
+		to: "status: result.statuses[0]",
+		tests: ["tests/write-answer-statuses.test.vitest.mjs"]
+	},
+	{
+		name: "#68 r2: an applied update's answer.status is hard-coded to 200",
+		file: "src/api/radius/users/sync/apply.mjs",
+		from: "answer: { status: done.status ?? null, body: cloneAnswer(done.response ?? null) }",
+		to: "answer: { status: 200, body: cloneAnswer(done.response ?? null) }",
+		tests: ["tests/write-answer-statuses.test.vitest.mjs"]
+	},
+	{
+		name: "#68 r2: an applied delete's answer.status is hard-coded to 200",
+		file: "src/api/radius/users/sync/apply.mjs",
+		from: 'const done = await deleteUser(entry.id, { dryRun: false, family });\n\t\t\tsettle(entry, { status: "applied", answer: { status: done.status ?? null, body: cloneAnswer(done.response ?? null) } });',
+		to: 'const done = await deleteUser(entry.id, { dryRun: false, family });\n\t\t\tsettle(entry, { status: "applied", answer: { status: 200, body: cloneAnswer(done.response ?? null) } });',
+		tests: ["tests/write-answer-statuses.test.vitest.mjs"]
+	},
+	{
+		name: "#68 r2: the official 405 is dropped from the too-old rule",
+		file: "src/lib/probe.mjs",
+		from: "(policies.status === 404 || policies.status === 405)",
+		to: "(policies.status === 404)",
+		tests: ["tests/forward-reason-pins.test.vitest.mjs"]
+	},
+	{
+		name: "#68 r2: a legacy store found after an official 403 keeps the official reason",
+		file: "src/lib/probe.mjs",
+		from: '\t\t\t\tresult.dns.forward = "legacy";\n\t\t\t\t// A store was found: no reason stands (the official half\'s dns-unread said the official policies endpoint refused).\n\t\t\t\tresult.dns.forwardReason = null;',
+		to: '\t\t\t\tresult.dns.forward = "legacy";\n\t\t\t\t// A store was found: no reason stands (the official half\'s dns-unread said the official policies endpoint refused).',
+		tests: ["tests/forward-reason-pins.test.vitest.mjs"]
+	},
+	{
+		name: "#68 r2: forwardReasonOf loses its version-too-old branch",
+		file: "src/lib/probe.mjs",
+		from: '\tif (!Number.isNaN(num) && num < versionNumber(FORWARD_DOMAIN_SINCE)) return "version-too-old";\n',
+		to: "",
+		tests: ["tests/forward-reason-pins.test.vitest.mjs"]
+	},
+	{
+		name: "#68 r2: the official transport never writes the status box",
+		file: "src/lib/auth-client.mjs",
+		from: "\t\t// The response's real status goes to the walk's status box (see answer-status.mjs) before the body is read.\n\t\tif (statusBox) statusBox.status = res.status;\n",
+		to: "",
+		tests: ["tests/write-answer-statuses.test.vitest.mjs"]
 	}
 ];
 
-for (const mutant of MUTANTS) {
+// The union of the test files, run unmutated first: a red baseline (a broken npm ci, an environment failure) would make every
+// mutant look "caught". A mutant's own output goes to tmp/mutants-68/<n>.log, so "caught" is never the only evidence.
+const files = [...new Set(MUTANTS.flatMap((mutant) => mutant.tests))];
+
+mkdirSync("tmp/mutants-68", { recursive: true });
+try {
+	execFileSync("npm", ["test", "--", ...files], { stdio: ["ignore", "pipe", "pipe"] });
+} catch (err) {
+	writeFileSync("tmp/mutants-68/baseline.log", `${err.stdout ?? ""}${err.stderr ?? ""}`);
+	console.error("battery: the unmutated tests are not green — see tmp/mutants-68/baseline.log; no mutant was run");
+	process.exit(1);
+}
+console.log(`baseline green: ${files.length} test files, unmutated`);
+
+for (const [index, mutant] of MUTANTS.entries()) {
 	const path = mutant.file;
 	const original = readFileSync(path, "utf8");
 	if (!original.includes(mutant.from)) {
@@ -140,16 +196,18 @@ for (const mutant of MUTANTS) {
 		continue;
 	}
 	writeFileSync(path, original.replace(mutant.from, mutant.to));
-	const files = mutant.tests.join(" ");
+	let output;
 	let caught;
 	try {
-		execFileSync("npm", ["test", "--", ...mutant.tests], { stdio: ["ignore", "ignore", "ignore"] });
+		output = execFileSync("npm", ["test", "--", ...mutant.tests], { stdio: ["ignore", "pipe", "pipe"] }).toString();
 		caught = false;
-	} catch {
+	} catch (err) {
+		output = `${err.stdout ?? ""}${err.stderr ?? ""}`;
 		caught = true;
 	}
 	writeFileSync(path, original);
-	console.log(`${caught ? "caught" : "SURVIVED"}  ${mutant.name}  (${files})`);
+	writeFileSync(`tmp/mutants-68/${index + 1}.log`, output);
+	console.log(`${caught ? "caught" : "SURVIVED"}  ${mutant.name}  (${mutant.tests.join(" ")})`);
 	if (!caught) process.exitCode = 1;
 }
 console.log(process.exitCode === 1 ? "battery: FAILED — a mutant survived" : "battery: every mutant caught");

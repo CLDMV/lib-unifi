@@ -31,7 +31,7 @@ import { hasLegacySession } from "../lib/legacy-session.mjs";
  *   //   clients: "official" | "legacy" | "none",
  *   //   fixedIp: "legacy" | "none",
  *   //   ip: { device: "official" | "legacy" | "none", client: "official" | "legacy" | "none" }, // which API carries the address writes
- *   //   dns: { records: "official" | "legacy" | "none", forward: "official" | "legacy" | "none", family: "static-dns:v2" | "static-dns:rest" | null, forwardReason: "dns-unread" | "version-unread" | "version-too-old" | null }, // family: the legacy static-DNS collection that answered the probe; forwardReason: why forward is "none", null when a store was found
+ *   //   dns: { records: "official" | "legacy" | "none", forward: "official" | "legacy" | "none", family: "static-dns:v2" | "static-dns:rest" | null, forwardReason: "dns-unread" | "version-unread" | "version-too-old" | null }, // family: the legacy static-DNS collection that answered the probe; forwardReason: why forward is "none" — "dns-unread" when neither lane could read a store (a refused legacy login included), "version-unread" when the version could not be read, "version-too-old" below 9 — and null when a store was found
  *   //   version: "10.2.105" | null, applicationVersion: string | null,
  *   //   updateAvailable: boolean | null, site: <official site uuid> | null,
  *   //   legacyLogin: boolean, // whether the legacy login worked at probe time; the lane topology.build reads by default

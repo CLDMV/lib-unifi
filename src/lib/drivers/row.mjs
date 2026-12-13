@@ -74,14 +74,17 @@ export const AOW = "Art-of-WiFi UniFi-API-client";
 export const RECORDED_NETWORK = "11.1.61";
 export const OLDER_NETWORK = "unknown (10 or later)";
 
-export const ev = (outcome, status, role, network) => ({
-	outcome,
-	status,
-	surface: "unifi-os",
-	network,
-	...(role ? { role } : {}),
-	ref: REC
-});
+export const ev = (outcome, status, role, network) => {
+	if (network === undefined) throw new Error("an evidence entry needs the Network version it was seen on");
+	return {
+		outcome,
+		status,
+		surface: "unifi-os",
+		network,
+		...(role ? { role } : {}),
+		ref: REC
+	};
+};
 /** An outcome seen without a login on the UniFi OS 6.0 console of lib-unifi#59; the answers do not show a Network version. */
 export const seen = (outcome, status) => ({ outcome, status, surface: "unifi-os", network: "unknown", ref: SEEN });
 export const answered = (role, network) => ev("answered", 200, role, network);
