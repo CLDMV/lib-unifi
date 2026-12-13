@@ -31,3 +31,35 @@ recorded here, unapplied), and the fresh review required landing them — applie
    `expect(retried.dns).toEqual({ ...refreshed.dns, forwardReason: "dns-unread" })` replaces `expect(retried.dns).toEqual(refreshed.dns)`.
    Reason: review S5 — the kept dns block must not keep the refresh's `version-unread` reason once the retry read the version; the
    verdicts themselves are still the refresh's (the store got worse), only the reason is recomputed.
+## Build `#69` (wip/glm-libunifi-69) — no proposal
+
+No existing test or helper needed a change: all nine existing recorder test files (224 tests) pass unmodified on the branch, and
+`git diff 59d8732..HEAD -- tests/` touches only the four new test files and `tests/recorder.mjs` (the mode's own code).
+
+## Build `#70` (wip/glm-libunifi-70) — one proposed line in tests/helpers/scrub.mjs
+
+DESIGN-70 line 123 builds the capture tool's known-words list from three sources: "the keys in `scrub.mjs`, the endpoint table,
+reviewed additions". The endpoint table and the reviewed additions are committed on the branch (tests/capture-ui/reads-data.mjs and
+the additions in tests/capture-ui/words.mjs), but the scrubber's keys are not reachable from outside `tests/helpers/scrub.mjs`:
+`ALLOWED_KEYS` (line 59) and `BASE_KEYS` (line 56) are module-local and never exported. The capture tool's known-field list
+(tests/capture-ui/words.mjs) therefore currently carries only the endpoint table and the reviewed additions, and its docblock notes
+the gap.
+
+Proposed change — one added export line at the END of `tests/helpers/scrub.mjs` (after the last statement, so it sees the final
+`ALLOWED_KEYS`):
+
+- Old text: the last two lines of the file (`return walk(value, "");` at line 1159, then the closing `}` at line 1160)
+- New text:
+
+```text
+	return walk(value, "");
+}
+
+// The capture tool's known-words list unions these keys (DESIGN-70 line 123); they were module-local before.
+export const SCRUB_KEYS = Object.freeze([...new Set([...BASE_KEYS, ...Object.values(ALLOWED_KEYS).flat()])]);
+```
+
+Reason: DESIGN-70 line 123 names the scrubber's keys as a source of the known-words list; exporting the union once keeps the
+capture tool from duplicating (and drifting from) the scrubber's table. Everything else on the branch is new files or the tool's own
+package.json wiring — no existing test or helper line is changed or removed.
+>>>>>>> a209be8 (feat: the capture tool (#70, #9, #11, #13, #49))
