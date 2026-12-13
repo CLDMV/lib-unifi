@@ -253,7 +253,8 @@ describe("the summary facts around the fields", () => {
 	});
 
 	test("a media type comes from the allow-list of real types; anything else is other (lib-unifi#69 r2 S-c)", () => {
-		const planted = summary({ a: 1 }, { contentType: `${P.host}; charset=utf-8` });
+		// The planted host carries a slash: the round-1 regex would have passed it through as it is; the allow-list refuses it.
+		const planted = summary({ a: 1 }, { contentType: `${P.host}/planted; charset=utf-8` });
 		expect(planted.media).toBe("other");
 		const addressed = summary({ a: 1 }, { contentType: "192.0.2.1/24" });
 		expect(addressed.media).toBe("other");

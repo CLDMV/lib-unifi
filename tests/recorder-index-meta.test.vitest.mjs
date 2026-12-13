@@ -163,6 +163,14 @@ describe("the account's role in index.json", () => {
 		expect(readIndex(outDir).role).toBe("unknown");
 	});
 
+	test("a role of __proto__ or constructor is unknown, not the map's prototype (lib-unifi#69 r2 N-a)", async () => {
+		// Own-property lookup: a planted role word that names Object.prototype's own properties must not reach the ROLES map.
+		const { outDir } = await run({ sites: { meta: { rc: "ok" }, data: [row({ role: "__proto__" })] } });
+		expect(readIndex(outDir).role).toBe("unknown");
+		const { outDir: outDir2 } = await run({ sites: { meta: { rc: "ok" }, data: [row({ role: "constructor" })] } });
+		expect(readIndex(outDir2).role).toBe("unknown");
+	});
+
 	test("the meta is there when the official lane is skipped for want of an API key", async () => {
 		const { outDir } = await run({ apiKey: null });
 		const index = readIndex(outDir);

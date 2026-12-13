@@ -391,6 +391,37 @@ describe("what the run writes", () => {
 		expect(bootstrapFields.settings).toEqual({ enabled: "boolean", keys: ["string"], note: "string" });
 	});
 
+	test("the possible name maps are listed in check by their path into reads (lib-unifi#69 r2 S-a)", async () => {
+		const { outDir } = await run();
+		const index = readIndex(outDir);
+		// The bootstrap's name-keyed primitive maps: their paths, with the entry's index in `reads`, for the owner's hand check.
+		expect(index.check.filter((path) => path.includes("users.{key}"))).toEqual([
+			"reads[8].fields.users.{key}",
+			"reads[18].fields.users.{key}"
+		]);
+		expect(index.check).toContain("reads[8].fields.macTable.{key}");
+		expect(index.check).toContain("reads[18].fields.macTable.{key}");
+	});
+
+	test("a session control-path ask that throws leaves the session comparison off (lib-unifi#69 r2 N-c)", async () => {
+		let n = 0;
+		const send = async (url, init = {}) => {
+			n++;
+			const path = new URL(String(url)).pathname;
+			if ((init.method ?? "GET") === "POST" && path === "/api/auth/login")
+				return new Response("{}", { status: 200, headers: { "set-cookie": `TOKEN=${P.cookie}; path=/`, "x-csrf-token": P.csrf } });
+			// The session control-path ask (the 11th request) throws; every other read answers.
+			if (n === 11) throw new TypeError(`boom ${P.host}`);
+			return answer(path);
+		};
+		const outDir = join(scratch, "out");
+		await recorder.recordProtectOnly({ fetch: send, baseUrl: BASE, site: SITE, credentials: { ...CREDENTIALS }, outDir, log: () => {} });
+		const byName = Object.fromEntries(readIndex(outDir).reads.map((entry) => [entry.name, entry]));
+		// The no-login pass compared against the without-login control text; the session pass must not compare against it.
+		expect(byName["control-path"].status).toBe("failed");
+		expect(byName["network-api"].matches).toEqual({ start: true, control: null });
+	});
+
 	test("the bootstrap's keys and stream addresses never reach the output", async () => {
 		const { outDir } = await run();
 		const text = readFileSync(join(outDir, "index.json"), "utf8");
@@ -426,7 +457,7 @@ describe("answers that refuse, hang or cannot be read", () => {
 		expect(byName["network-sysinfo"].fields).toBe(null);
 	});
 
-	test("every Network read refused ends the run normally, and the output says nothing in it needs checking for values", async () => {
+	test("every Network read refused ends the run normally, and the note asks the owner to look at the bootstrap's field names", async () => {
 		const { outDir, logs } = await run({
 			refuse: {
 				"/proxy/network/api/s/": 404,
