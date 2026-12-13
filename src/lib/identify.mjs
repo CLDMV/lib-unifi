@@ -70,22 +70,22 @@
 
 import { resolveConfig } from "./config.mjs";
 import { findTlsPinError } from "./errors.mjs";
-import { isConsoleSystemInfo, isProxyNotFound, isStartPage } from "./drivers/unifi-os/console.mjs";
+import { isConsoleSystemInfo, isManagePage, isProxyNotFound, isStartPage, isStatusShape } from "./drivers/unifi-os/console.mjs";
 import { pinnedFetchFor } from "./tls/pinned-fetch.mjs";
 
 /** The most bytes read from any one response body. */
 const MAX_BODY_BYTES = 65536;
-/** The page a standalone Network application serves: its pages live below /manage/. */
-const MANAGE_BASE = /<base\s+href=["']\/manage\/["']/i;
 /** A failure name is echoed only when it is plain letters (it comes from the injected fetch, not the server). */
 const SAFE_NAME = /^[A-Za-z]{1,64}$/;
 
 /**
  * The failure class to report: the error's `name` when it is 1-64 plain letters, otherwise "Error".
+ * (`discoverController` shares the request plumbing below — the same bounded reads, deadline races and
+ * release discipline — so a check of one address answers the same way in both.)
  * @param {unknown} err
  * @returns {string}
  */
-function failureName(err) {
+export function failureName(err) {
 	const name = err?.name;
 	return typeof name === "string" && SAFE_NAME.test(name) ? name : "Error";
 }
@@ -96,7 +96,7 @@ function failureName(err) {
  * hang the probe nor replace a finished answer.
  * @param {{ cancel?: () => unknown, resume?: () => unknown } | null | undefined} target a stream, a reader or a Node stream
  */
-function release(target) {
+export function release(target) {
 	Promise.resolve()
 		.then(() => {
 			// A Node stream body (node-fetch v2, for one) has no cancel(): it is drained, so the underlying response can finish.
@@ -117,7 +117,7 @@ function release(target) {
  * @param {AbortSignal} signal
  * @returns {{ promise: Promise<never>, dispose: () => void }}
  */
-function deadlineFor(signal) {
+export function deadlineFor(signal) {
 	let onAbort;
 	const promise = new Promise((_resolve, reject) => {
 		if (signal.aborted) return reject(signal.reason);
@@ -146,7 +146,7 @@ function deadlineFor(signal) {
  * @param {Promise<never>} deadline rejects when the request's timeout fires
  * @returns {Promise<string>}
  */
-async function readBounded(response, deadline) {
+export async function readBounded(response, deadline) {
 	const body = response.body;
 	if (body && typeof body.getReader === "function") {
 		const reader = body.getReader();
@@ -213,7 +213,7 @@ async function readBounded(response, deadline) {
  * @param {number} timeoutMs
  * @returns {Promise<{ status: number, response: Response, deadline: { promise: Promise<never>, dispose: () => void } } | { error: string }>}
  */
-async function send(fetchFn, origin, path, timeoutMs) {
+export async function send(fetchFn, origin, path, timeoutMs) {
 	const signal = AbortSignal.timeout(timeoutMs);
 	const deadline = deadlineFor(signal);
 	let pending;
@@ -260,7 +260,7 @@ async function send(fetchFn, origin, path, timeoutMs) {
  * @param {{ status: number, response: Response, deadline: { promise: Promise<never>, dispose: () => void } }} sent
  * @returns {Promise<{ text: string } | { error: string }>}
  */
-async function readText(sent) {
+export async function readText(sent) {
 	try {
 		return { text: await readBounded(sent.response, sent.deadline.promise) };
 	} catch (err) {
@@ -271,13 +271,13 @@ async function readText(sent) {
 }
 
 /**
- * True when a redirect response's Location points at /manage on the same origin.
- * @param {Response} response
- * @param {string} origin
+ * True when a redirect's Location points at /manage on the same origin. (The Location is handed over
+ * separately so a caller that already read the header need not hold the response.)
+ * @param {string|undefined|null} location the answer's Location header, when it has one
+ * @param {string} origin the origin the request was sent to, which a relative Location resolves against
  * @returns {boolean}
  */
-function redirectsToManage(response, origin) {
-	const location = response.headers?.get?.("location");
+export function redirectsToManage(location, origin) {
 	if (typeof location !== "string" || location === "") return false;
 	try {
 		const target = new URL(location, origin);
@@ -285,17 +285,6 @@ function redirectsToManage(response, origin) {
 	} catch {
 		return false;
 	}
-}
-
-/**
- * True when a parsed /status body has the status shape: a `meta` object with `up` (a boolean, as
- * unpoller's `FlexBool` also takes the strings "true"/"false").
- * @param {unknown} parsed
- * @returns {boolean}
- */
-function isStatusShape(parsed) {
-	const up = parsed?.meta?.up;
-	return typeof up === "boolean" || up === "true" || up === "false";
 }
 
 /**
@@ -397,7 +386,7 @@ async function identify({ fetchFn, origin, timeoutMs }) {
 			return finish("unknown");
 		}
 		const rootContentType = first.response.headers?.get?.("content-type") ?? null;
-		if (MANAGE_BASE.test(read.text)) {
+		if (isManagePage(read.text)) {
 			evidence.push({ signal: "root-manage-page", path: rootPath, status: rootStatus, matched: true, verified: true });
 			return finish("standalone");
 		}
@@ -413,7 +402,7 @@ async function identify({ fetchFn, origin, timeoutMs }) {
 		release(first.response.body);
 		first.deadline.dispose();
 		const redirected = rootStatus >= 300 && rootStatus <= 399;
-		rootIsManageRedirect = redirected && redirectsToManage(first.response, origin);
+		rootIsManageRedirect = redirected && redirectsToManage(first.response.headers?.get?.("location"), origin);
 		evidence.push({
 			signal: redirected ? "root-redirect-manage" : "root-ok",
 			path: rootPath,

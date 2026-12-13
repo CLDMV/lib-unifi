@@ -28,6 +28,32 @@
 /** The path whose answer can never be an application's: the control every round of application decisions is judged against. */
 export const CONTROL_PATH = "/proxy/no-such-app/api";
 
+/** The page a standalone Network application serves while it starts: its pages live below /manage/, and the page names that base. */
+const MANAGE_BASE = /<base\s+href=["']\/manage\/["']/i;
+
+/**
+ * True when a body is the standalone Network application's own page: it names `/manage/` as its base, the mark the root of a
+ * standalone controller carries while it starts. The mark is a judgement about the body only; the status is the caller's to check
+ * (both callers read it on a 200 root).
+ * @param {string} text the body, read through the caller's size limit
+ * @returns {boolean}
+ */
+export function isManagePage(text) {
+	return typeof text === "string" && MANAGE_BASE.test(text);
+}
+
+/**
+ * True when a parsed `/status` body has the status shape a standalone Network application serves without a login: a `meta` object
+ * with `up` (a boolean, as unpoller's `FlexBool` also takes the strings "true"/"false"). This is the "known shape" the standalone
+ * arm of the kind decision reads (lib-unifi#59); `identifyController` used the same shape before this file existed.
+ * @param {unknown} parsed
+ * @returns {boolean}
+ */
+export function isStatusShape(parsed) {
+	const up = parsed?.meta?.up;
+	return typeof up === "boolean" || up === "true" || up === "false";
+}
+
 /** The start page's marks: the manifest name and the literal title. Sizes and other content differ per device, so nothing else is compared. */
 const UNIFI_OS_MANIFEST = /UNIFI_OS_MANIFEST/;
 const UNIFI_OS_TITLE = /<title>UniFi OS<\/title>/;
