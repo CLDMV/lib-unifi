@@ -21,6 +21,14 @@
  * errors here — the library never exits the process.
  */
 
+/**
+ * The bodies an error carries off the enumerable surface (`ApiError.body`, `BatchError.answers`), keyed per error. A module-level WeakMap
+ * behind a GETTER ON THE PROTOTYPE is what keeps them off `util.inspect` with `showHidden` too (lib-unifi#68 S6): `showHidden` lists
+ * non-enumerable own data properties but never walks prototype getters.
+ * @type {WeakMap<object, unknown>}
+ */
+const HIDDEN_FIELDS = new WeakMap();
+
 /** Base class for every error the library raises. */
 export class UnifiError extends Error {
 	/** @param {string} code machine-readable code, e.g. "AUTH_LOGIN_FAILED" */
@@ -53,9 +61,9 @@ export class ApiError extends UnifiError {
 	 * @param {number|null} status HTTP status, null when the request never got one
 	 * @param {string|null} controllerCode the controller's own error code
 	 *   (Integration API `code`, legacy `meta.msg`, a v2 `errorCode`, or null)
-	 * @param {unknown} [options.body] the console's parsed answer. It is kept off the enumerable surface (a field on the error holds
-	 *   whatever the console echoed, passwords included), so printing the error, `JSON.stringify` and a plain `util.inspect` never show
-	 *   it; `error.body` reads it.
+	 * @param {unknown} [options.body] the console's parsed answer. It is kept off the enumerable surface — whatever the console echoed,
+	 *   passwords included — so printing the error, `JSON.stringify`, a plain `util.inspect` and a `showHidden` one never show it;
+	 *   `error.body` reads it.
 	 */
 	constructor(status, controllerCode, message, options = {}) {
 		super("API_ERROR", message, options);
@@ -63,8 +71,12 @@ export class ApiError extends UnifiError {
 		this.controllerCode = controllerCode ?? null;
 		this.method = options.method ?? null;
 		this.url = options.url ?? null;
-		const body = options.body === undefined ? null : options.body;
-		Object.defineProperty(this, "body", { value: body, enumerable: false, writable: true, configurable: true });
+		HIDDEN_FIELDS.set(this, options.body === undefined ? null : options.body);
+	}
+
+	/** The console's parsed answer, read off the hidden-fields map: `error.body`. */
+	get body() {
+		return HIDDEN_FIELDS.get(this) ?? null;
 	}
 }
 
@@ -100,6 +112,9 @@ export class DetectError extends UnifiError {}
  * controller's answers, which can echo secrets such as `x_password`), `failedIndex` the row that
  * failed (its error is the `cause`), `total` the batch size. When `cause` is a `TransportError`
  * the failed row's state is unknown (the controller may have accepted it): re-list before retrying.
+ * The console's answer to each request sent rides the error as `answers` (non-enumerable, off
+ * `util.inspect` with `showHidden` too) — one per request, the failed one included; those bodies
+ * can echo passwords too.
  */
 export class BatchError extends UnifiError {
 	/**
@@ -107,15 +122,19 @@ export class BatchError extends UnifiError {
 	 * @param {{ created: object[], failedIndex: number, total: number, answers?: { status: number|null, body: unknown }[], cause?: unknown }} options
 	 *   `answers` is the console's answer to each request that was sent, in order, the failed one included (its `status` and `body` are
 	 *   null when no answer arrived). It is kept off the enumerable surface — those bodies can echo passwords — so printing the error,
-	 *   `JSON.stringify` and a plain `util.inspect` never show them; `error.answers` reads them.
+	 *   `JSON.stringify`, a plain `util.inspect` and a `showHidden` one never show them; `error.answers` reads them.
 	 */
 	constructor(message, options) {
 		super("BATCH_PARTIAL", message, { cause: options.cause });
 		this.created = options.created;
 		this.failedIndex = options.failedIndex;
 		this.total = options.total;
-		const answers = options.answers ?? [];
-		Object.defineProperty(this, "answers", { value: answers, enumerable: false, writable: true, configurable: true });
+		HIDDEN_FIELDS.set(this, options.answers ?? []);
+	}
+
+	/** The console's answer to each request sent, read off the hidden-fields map: `error.answers`. */
+	get answers() {
+		return HIDDEN_FIELDS.get(this) ?? [];
 	}
 }
 

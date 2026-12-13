@@ -67,7 +67,8 @@ export function v2CodesOf(body) {
 
 /**
  * Builds the ApiError for a legacy 2xx answer whose body is really a failure: a `meta.rc: "error"` envelope, or a `/v2/api/` body with an
- * `errorCode`. The error is tagged with the row and carries no part of the body except the controller's own code.
+ * `errorCode`. The error is tagged with the row and carries the body on its non-enumerable `body` (the answer is what `sync.apply`
+ * reports); the message quotes none of it.
  * @param {unknown} body
  * @param {{ id: string, lane: string, path?: string|null }} row
  * @returns {ApiError|null} null when the body is not a failure (or the row is official)

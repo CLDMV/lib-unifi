@@ -23,7 +23,8 @@ import { createUsers } from "../../../lib/radius/ops.mjs";
  * there). The standalone `legacy` surface's `rest/account` takes ONE object per
  * request, so a batch there is sent as one single-object POST per row, in order:
  * the answer lists a result per row, a failure partway throws a `BatchError`
- * naming the rows created before it (`{ index, name, _id }`, no raw answers) and
+ * naming the rows created before it (`{ index, name, _id }`; the console's answer
+ * to each request sent rides the error's non-enumerable `answers`) and
  * the row that failed (the rest are not sent; when its `cause` is a
  * `TransportError` the failed row's state is unknown, so re-list before retrying), and a dry run answers every request it would send and sends nothing.
  * Legacy-only. Note: the RADIUS user's password is part of the change being

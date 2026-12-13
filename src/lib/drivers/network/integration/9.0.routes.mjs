@@ -53,7 +53,7 @@ const OFFICIAL_EVIDENCE = {
 	"switching.mclag.list": [empty("view-only")],
 	"firewall.matching.list": [empty("view-only")],
 	"vpn.tunnels.list": [empty("view-only")],
-	// Refused with the query on the 11.1.61 View Only recording too, so the 400 below is only known from the first recordings.
+	// The 11.1.61 recording asked with the query and doesn't show this 400; it is known only from the first recordings.
 	"firewall.policies.ordering.get": [refused(400, "view-only", OLDER_NETWORK)]
 };
 
