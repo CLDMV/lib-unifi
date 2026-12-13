@@ -378,8 +378,8 @@ describe("what the run writes", () => {
 		// The sites read answers a {meta, data} envelope: under R1 a whole envelope collapses, with every distinct child shape
 		// under {key} (lib-unifi#69 r3 S2-c) — the envelope keeps its data shape, and no key of it is shown.
 		expect(byName["network-sites"].fields).toEqual({
-			// The row's own `_id` is a data key, so it is replaced inside the row's shape too.
-			"{key}": [{ rc: "string" }, [{ desc: "string", name: "string", role: "string", "{key}": "string" }]]
+			// The row's own `_id` is a data key, so it is replaced inside the row's shape too; two distinct child shapes are marked.
+			"{key}": { "{shapes}": [{ rc: "string" }, [{ desc: "string", name: "string", role: "string", "{key}": "string" }]] }
 		});
 		// The bootstrap: objects keyed by an id, a MAC and a name have their keys replaced.
 		const bootstrapFields = byName["protect-bootstrap"].fields;

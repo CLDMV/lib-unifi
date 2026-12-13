@@ -165,7 +165,9 @@ function isDataKey(key) {
  * The shape of one parsed JSON value: field names and types, no values — except a version field's value, and only when it is digits
  * and dots. An object whose values are all containers (objects, arrays or null) is keyed by data, whatever the keys and whatever the
  * rows' shapes (lib-unifi#69 r2 R1): one `{key}` carrying every distinct child shape, deduplicated (lib-unifi#69 r3 S2-c) — an
- * envelope keeps its `data` shape beside its `meta` shape, and no child key is shown. A null carries no shape, so an all-null map is
+ * envelope keeps its `data` shape beside its `meta` shape, and no child key is shown; more than one shape is marked `{shapes}` so
+ * the form cannot be mistaken for one array shape, and a `check` path into it names the shape it means (`{key}.{shapes}[1]`,
+ * lib-unifi#69 r3 nits). A null carries no shape, so an all-null map is
  * `{key}: "null"`. That over-hides pure containers like `{ports, system}` — the safe side. The keys of an object of primitive fields
  * are field names (a flat row such as sysinfo's), so they stay; a map keyed by names whose values are primitives or null, in any
  * mix, is the thing no shape rule can tell from field names (lib-unifi#69 r3 W1), so its path goes to the summary's `check` list
@@ -189,19 +191,23 @@ function shapeValue(value, key, path = "", check = null) {
 	if (keys.length > 0 && keys.every((k) => value[k] === null || typeof value[k] === "object")) {
 		// At the root the collapsed child is named {key} outright; deeper in it hangs off the parent's path. Each non-null child is
 		// visited once, its shape kept when it is the first of its kind (lib-unifi#69 r3 S2-c) — the comparison is on the shape's
-		// text, so two rows of one answer whose keys sit in a different order count as two shapes: more shown, never less.
-		const shapes = [];
-		for (const row of keys.map((k) => value[k])) {
-			if (row === null) continue;
-			const shape = shapeValue(row, undefined, path ? `${path}.{key}` : "{key}", check);
-			const text = JSON.stringify(shape);
-			if (!shapes.some((entry) => entry.text === text)) shapes.push({ text, shape });
+		// text, so two rows of one answer whose keys sit in a different order count as two shapes: more shown, never less. When
+		// more than one shape survives, they are marked {shapes} so the form cannot be mistaken for one array shape, and a check
+		// path into it names the shape it means (lib-unifi#69 r3 nits).
+		const childBase = path ? `${path}.{key}` : "{key}";
+		const children = keys.map((k) => value[k]).filter((row) => row !== null);
+		const distinct = [];
+		for (const row of children) {
+			const text = JSON.stringify(shapeValue(row, undefined, "", null));
+			if (!distinct.some((entry) => entry.text === text)) distinct.push({ text, row });
 		}
-		return shapes.length === 0
-			? { "{key}": "null" }
-			: shapes.length === 1
-				? { "{key}": shapes[0].shape }
-				: { "{key}": shapes.map((entry) => entry.shape) };
+		if (children.length === 0) return { "{key}": "null" };
+		if (distinct.length === 1) return { "{key}": shapeValue(distinct[0].row, undefined, childBase, check) };
+		return {
+			"{key}": {
+				"{shapes}": distinct.map((entry, index) => shapeValue(entry.row, undefined, `${childBase}.{shapes}[${index}]`, check))
+			}
+		};
 	}
 	// Every value a primitive or null, in any mix — a possible name→value map, which no shape rule can tell from a flat row of
 	// fields (lib-unifi#69 r3 W1).
@@ -732,9 +738,9 @@ export function protectSender({ fetch: send, baseUrl, site = "default", credenti
 		return { response, text };
 	}
 	// The login's outcome, for the run's index: what the login gave, never the token itself. The without-login asks that actually
-	// went out, for the index's asked list (lib-unifi#69 r3).
+	// went out, as a copy, for the index's asked list (lib-unifi#69 r3).
 	ask.state = state;
-	ask.noLoginSent = noLoginSent;
+	ask.noLoginSent = () => [...noLoginSent];
 	return ask;
 }
 
@@ -811,7 +817,7 @@ export async function recordProtectOnly({
 			role: meta.role,
 			files: ["index.json"],
 			login: { cookie: ask.state.cookie !== "", token: ask.state.tokenInBody },
-			asked: { "no-login": ask.noLoginSent },
+			asked: { "no-login": ask.noLoginSent() },
 			// The possible name→value maps, by their path in `reads`, for the owner to look at by hand (lib-unifi#69 r2 S-a).
 			check: checks,
 			...(note ? { note } : {}),

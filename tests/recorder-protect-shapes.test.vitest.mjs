@@ -121,9 +121,9 @@ describe("objects keyed by data have their keys replaced", () => {
 
 	test("rows that are not all the same shape are replaced like the rest (lib-unifi#69 R1)", () => {
 		// Real rows differ per row (optional fields): the keys are data whatever their key sets, and every distinct row shape is
-		// written under {key}, deduplicated (lib-unifi#69 r3 S2-c).
+		// written under {key}, deduplicated, marked {shapes} when there is more than one (lib-unifi#69 r3 S2-c).
 		const users = summary({ users: { examplehost: { role: "admin" }, alicename: { role: "viewer", email: "x" } }, count: 2 });
-		expect(users.fields.users).toEqual({ "{key}": [{ role: "string" }, { role: "string", email: "string" }] });
+		expect(users.fields.users).toEqual({ "{key}": { "{shapes}": [{ role: "string" }, { role: "string", email: "string" }] } });
 		// A row that is null is no reason to keep the names (a null carries no shape).
 		const cameras = summary({ cameras: { frontdoorcam: { id: 1 }, garagecam: null }, count: 2 });
 		expect(cameras.fields.cameras).toEqual({ "{key}": { id: "number" } });
@@ -136,7 +136,7 @@ describe("objects keyed by data have their keys replaced", () => {
 		// An envelope whose values are all objects/arrays — {meta, data} — collapses, with every distinct child shape under {key}
 		// (lib-unifi#69 r3 S2-c): the envelope keeps its data shape, no key is shown.
 		const envelope = summary({ meta: { rc: "ok" }, data: [{ role: "admin" }] });
-		expect(envelope.fields).toEqual({ "{key}": [{ rc: "string" }, [{ role: "string" }]] });
+		expect(envelope.fields).toEqual({ "{key}": { "{shapes}": [{ rc: "string" }, [{ role: "string" }]] } });
 	});
 
 	test("a map keyed by names whose values are primitives is the known trade-off: the keys are written, and the path goes to check (lib-unifi#69 S-a)", () => {
@@ -158,7 +158,7 @@ describe("objects keyed by data have their keys replaced", () => {
 
 	test("a version value is written inside a collapsed map's rows too (lib-unifi#69 r3)", () => {
 		const out = summary({ m: { r1: { version: "1.2.3" }, r2: { version: "4.5.6" } }, count: 2 });
-		expect(out.fields.m).toEqual({ "{key}": [{ version: "1.2.3" }, { version: "4.5.6" }] });
+		expect(out.fields.m).toEqual({ "{key}": { "{shapes}": [{ version: "1.2.3" }, { version: "4.5.6" }] } });
 	});
 
 	test("a map whose values are primitives and null in any mix goes to check too (lib-unifi#69 r3 W1)", () => {
@@ -176,8 +176,9 @@ describe("objects keyed by data have their keys replaced", () => {
 		// these paths, and a leading dot would write `reads[i].fields..{key}`. Every distinct child shape is written (lib-unifi#69
 		// r3 S2-c), and each child's possible name map is in check.
 		const envelope = summary({ meta: { rc: "ok" }, data: { roles: { alice: "admin", bob: "viewer" } } });
-		expect(envelope.fields).toEqual({ "{key}": [{ rc: "string" }, { "{key}": { alice: "string", bob: "string" } }] });
-		expect(envelope.check).toEqual(["{key}", "{key}.{key}"]);
+		// The {shapes} marker says this {key} holds several shapes, not one array shape; a check path into it names the shape.
+		expect(envelope.fields).toEqual({ "{key}": { "{shapes}": [{ rc: "string" }, { "{key}": { alice: "string", bob: "string" } }] } });
+		expect(envelope.check).toEqual(["{key}.{shapes}[0]", "{key}.{shapes}[1].{key}"]);
 		// A bare array: the fields value IS the array, so its element's path is the root — (root), never [].
 		const bare = summary([{ role: "admin" }, { role: "viewer" }]);
 		expect(bare.check).toEqual(["(root)"]);
