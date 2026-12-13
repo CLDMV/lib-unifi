@@ -115,15 +115,22 @@ async function legacyFamily(op, siteKey, controller) {
  * True when an official list route answered 2xx (one row page, through the
  * closure — the site id is the closure's own resolved one).
  */
+/**
+ * One official capability read, for the probe's availability flags: whether the route answered, and the status it refused with (the
+ * Forward Domain reason needs to tell a 404/405 — the route is not there — from any other refusal, lib-unifi#66).
+ * @param {string} leafName
+ * @returns {Promise<{ ok: boolean, status: number|null }>}
+ */
 async function officialProbe(leafName) {
 	try {
 		await transports().page(leafName, { offset: 0, limit: 1 });
-		return true;
+		return { ok: true, status: 200 };
 	} catch (err) {
 		const pinFailure = findTlsPinError(err);
 		if (pinFailure) throw pinFailure;
 		// An over-limit body means the route answered: the capability exists and the leaf reports the real error.
-		return err?.code === "TRANSPORT_BODY_TOO_LARGE";
+		if (err?.code === "TRANSPORT_BODY_TOO_LARGE") return { ok: true, status: err.status ?? null };
+		return { ok: false, status: err?.status ?? null };
 	}
 }
 
@@ -272,13 +279,17 @@ async function probeLegacy(siteKey, official = null) {
 				// says why the verdict is not a store: the DNS store could not be read,
 				// the Network version could not be read, or it is older than the fact's floor.
 				forward: staticDnsReachable && hasForwardDomain(networkVersion),
-				forwardReason: !staticDnsReachable
-					? "dns-unread"
-					: Number.isNaN(versionNumber(networkVersion))
-						? "version-unread"
-						: versionNumber(networkVersion) < versionNumber(FORWARD_DOMAIN_SINCE)
-							? "version-too-old"
-							: null
+				// The version is tested first (lib-unifi#66): a version that was read and is below 9 is `version-too-old` whatever the
+				// store did — the update hint is the fix, not a refresh. Then the store: unread is `dns-unread`, a read store with an
+				// unreadable version is `version-unread`, and a store found at 9 or later is no reason at all.
+				forwardReason:
+					!Number.isNaN(versionNumber(networkVersion)) && versionNumber(networkVersion) < versionNumber(FORWARD_DOMAIN_SINCE)
+						? "version-too-old"
+						: !staticDnsReachable
+							? "dns-unread"
+							: Number.isNaN(versionNumber(networkVersion))
+								? "version-unread"
+								: null
 			}
 		}
 	};
@@ -313,6 +324,23 @@ function startProbe() {
 		retryDue = report.controller.network.version === null && report.previousVersion.network !== null;
 		return report;
 	});
+}
+
+/**
+ * The Forward Domain reason recomputed from a report's own dns verdicts and Network version (afterRetry's merged report): the refresh's
+ * reason said why ITS verdict was "none", and the retry may have read the version the refresh could not — a kept verdict must not keep a
+ * reason the version has retired (lib-unifi#66). A version that was read decides first: below 9 is `version-too-old`, 9 or later with a
+ * store the report says was read is no reason at all, and anything else is `dns-unread` — the store is what could not be read now.
+ * @param {object} dns the merged report's dns block
+ * @param {string|null} version the merged report's Network version
+ * @returns {string|null}
+ */
+function forwardReasonOf(dns, version) {
+	if (dns.forward !== "none") return null;
+	const num = versionNumber(version);
+	if (!Number.isNaN(num) && num < versionNumber(FORWARD_DOMAIN_SINCE)) return "version-too-old";
+	if (dns.records === "none") return "dns-unread";
+	return Number.isNaN(num) ? "version-unread" : "dns-unread";
 }
 
 /**
@@ -353,7 +381,7 @@ function afterRetry(before, retry) {
 				...retry.controller.conflicts.filter(({ field }) => field === "network.version")
 			]
 		},
-		dns: sameLanes && !dnsLost ? retry.dns : before.dns
+		dns: sameLanes && !dnsLost ? retry.dns : { ...before.dns, forwardReason: forwardReasonOf(before.dns, retry.controller.network.version) }
 	};
 	return { ...merged, ip: ipCapabilities(merged) };
 }
@@ -477,18 +505,28 @@ async function probe(retryOf = null) {
 			const siteId = await resolveOfficialSiteId(siteKey);
 			result.site = siteId;
 			result.official = true;
-			const [networksOk, clientsOk, policiesOk, devicesOk] = await Promise.all([
+			const [networks, clients, policies, devices] = await Promise.all([
 				officialProbe("networks.list"),
 				officialProbe("clients.list"),
 				officialProbe("dns.records.list"),
 				officialProbe("devices.list")
 			]);
-			result.networks = networksOk ? "official" : "none";
-			result.clients = clientsOk ? "official" : "none";
-			result.devices = devicesOk ? "official" : "none";
-			result.dns.records = policiesOk ? "official" : "none";
-			result.dns.forward = policiesOk ? "official" : "none";
+			result.networks = networks.ok ? "official" : "none";
+			result.clients = clients.ok ? "official" : "none";
+			result.devices = devices.ok ? "official" : "none";
+			result.dns.records = policies.ok ? "official" : "none";
+			result.dns.forward = policies.ok ? "official" : "none";
 			if (info.applicationVersion) result.version = info.applicationVersion;
+			// The Forward Domain reason on the official half too (lib-unifi#66): a 404 or 405 on dns/policies means the route is not
+			// there — `version-too-old` when a version below 9 was read, `dns-unread` otherwise; every other refusal (a 401, a 403, a
+			// 5xx, a network failure) is `dns-unread`. No new reason words.
+			if (!policies.ok) {
+				const num = versionNumber(info.applicationVersion);
+				result.dns.forwardReason =
+					(policies.status === 404 || policies.status === 405) && !Number.isNaN(num) && num < versionNumber(FORWARD_DOMAIN_SINCE)
+						? "version-too-old"
+						: "dns-unread";
+			}
 		} catch (err) {
 			// A pin mismatch is not an unusable surface: the probe rejects with it and caches nothing.
 			const pinFailure = findTlsPinError(err);
@@ -500,6 +538,9 @@ async function probe(retryOf = null) {
 				code: err?.status === 401 ? "OFFICIAL_UNAUTHORIZED" : err?.code === "OFFICIAL_NO_API_KEY" ? err.code : "OFFICIAL_UNREACHABLE",
 				message: err?.message ?? String(err)
 			};
+			// The Forward Domain store was never read (lib-unifi#66): the reason is dns-unread until the legacy half (which may run and
+			// read one) sets its own.
+			result.dns.forwardReason = "dns-unread";
 		}
 	}
 
@@ -522,8 +563,14 @@ async function probe(retryOf = null) {
 				result.dns.records = "legacy";
 				result.dns.family = probed.legacy.dns.family;
 			}
-			if (result.dns.forward === "none" && probed.legacy.dns.forward) result.dns.forward = "legacy";
-			else if (result.dns.forward === "none") result.dns.forwardReason = probed.legacy.dns.forwardReason;
+			if (result.dns.forward === "none" && probed.legacy.dns.forward) {
+				result.dns.forward = "legacy";
+				// A store was found: no reason stands (the official half's dns-unread said the official policies endpoint refused).
+				result.dns.forwardReason = null;
+			} else if (result.dns.forward === "none") {
+				// The legacy half ran and read nothing either: its reason is the specific one (it read the version, or tried the store).
+				result.dns.forwardReason = probed.legacy.dns.forwardReason;
+			}
 			if (result.version === null && probed.version) result.version = probed.version;
 			if (result.updateAvailable === null && probed.updateAvailable !== null) result.updateAvailable = probed.updateAvailable;
 		}

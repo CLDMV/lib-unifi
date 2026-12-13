@@ -17,7 +17,7 @@ import { self } from "@cldmv/slothlet/runtime";
 import { ValidationError } from "../../../lib/errors.mjs";
 import { walkRead, walkWrite } from "../../../lib/crud.mjs";
 import { canonicalIpv4 } from "../../../lib/ipv4.mjs";
-import { forwardUnavailable } from "../../../lib/dns.mjs";
+import { forwardListUnavailable } from "../../../lib/dns.mjs";
 import { isDomainName, isIpLiteral } from "../../../lib/normalize/dns-record.mjs";
 import { FORWARD_DOMAIN_TYPE } from "../../../lib/drivers/official.mjs";
 import { LEGACY_FORWARD_TYPE } from "../../../lib/drivers/controller.mjs";
@@ -47,7 +47,9 @@ import { LEGACY_FORWARD_TYPE } from "../../../lib/drivers/controller.mjs";
  * @param {{ dryRun?: boolean }} [options]
  * @returns {Promise<object>} `{ ok: true, capability, domain, target, id, created, response, row, attempts }`,
  *   or the dry-run request description (with `existing`, `row` and `candidates`)
- * @throws {CapabilityError} when the probed `dns.forward` capability is "none"
+ * @throws {CapabilityError} CAPABILITY_UNAVAILABLE when the probed `dns.forward` capability is "none", with `reason` saying why the probe
+ *   could not read a Forward Domain store — `dns-unread` (the store could not be read), `version-unread` (no Network version was read) or
+ *   `version-too-old` (a Network version below 9 was read, and Forward Domain needs 9 or later) — the same refusal `dns.forward.list` gives
  * @throws {ValidationError} on a bad domain or target
  */
 export default async function set(forward, options = {}) {
@@ -69,18 +71,21 @@ export default async function set(forward, options = {}) {
 	const target = canonicalIpv4(typed) ?? typed;
 
 	const caps = await self.capabilities();
-	if (caps.dns.forward === "none") throw forwardUnavailable();
+	// The same refusal `dns.forward.list` gives, built from `forwardReason` (lib-unifi#66): "none" with a reason says why, never a bare
+	// "neither store answered".
+	if (caps.dns.forward === "none") throw forwardListUnavailable(caps.dns.forwardReason);
 
 	// dryRun is snapshotted once (review S-2, same getter-flip class).
 	const dryRun = options?.dryRun === true;
 	// The probe verdict alone names the lane, never an earlier list read or a transient refusal: the read and the write both stay in it
 	// and walk its families, so a refusal there fails closed instead of writing to the other store.
 	const lane = caps.dns.forward;
+	const unavailable = () => forwardListUnavailable(caps.dns.forwardReason);
 	try {
 		const { data: records } = await walkRead("dns.records.list", {
 			idOf: (policy) => policy?.id,
 			confine: { lane },
-			unavailable: forwardUnavailable
+			unavailable
 		});
 		// Any record for the domain counts, enabled or not: replacing a DISABLED rule must not leave it behind and POST a duplicate.
 		const existing =
@@ -98,7 +103,7 @@ export default async function set(forward, options = {}) {
 				vars: { id: existing?.id },
 				input: { domain, target, enabled: forward.enabled },
 				confine: { lane },
-				unavailable: forwardUnavailable
+				unavailable
 			},
 			{ dryRun }
 		);

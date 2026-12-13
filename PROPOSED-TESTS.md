@@ -15,3 +15,27 @@ Proof: `git diff 59d8732..HEAD -- tests/` touches only the two NEW test files (`
 `tests/discover-tls.test.vitest.mjs`), and the targeted regression run passes unmodified — identify (4 files),
 unifi-os-console, tls-pins, tls-integration, tls-inflight, timeout-range, config-redaction, dropped-stream-error,
 detect-host, detect-host-apps (16 files, 392 tests, exit 0), plus `npm run test:cjs` against the built dist.
+
+## Build `#68` round 1 (wip/glm-libunifi-68-r1) — two lines, both from the review's mandated behaviour changes
+
+The round fixes #66's Forward Domain reasons and makes `dns.forward.set` refuse the same way `dns.forward.list` does (built from
+`forwardReason`). Two existing tests pin the old behaviour:
+
+1. `tests/dns.test.vitest.mjs:198` — `dns.forward.set`'s refusal on a 7.3 controller is now the shared `forwardListUnavailable` refusal
+   (reason-carrying), whose hint is the console update alone:
+   - old:
+     ```js
+     hint: expect.stringContaining("9.x");
+     ```
+   - new:
+     ```js
+     reason: "version-too-old",
+     hint: "the console update is a step for the operator"
+     ```
+   - reason: `dns.forward.set` and `dns.forward.list` refuse the same way, built from `forwardReason` (review S4); the shared refusal's
+     `version-too-old` hint no longer carries the "9.x" wording (it moved into the message, as it always was on the list side).
+2. `tests/version-refresh-previous.test.vitest.mjs:317` — after the retry, `forwardReason` is recomputed from the merged report:
+   - old: `expect(retried.dns).toEqual(refreshed.dns);`
+   - new: `expect(retried.dns).toEqual({ ...refreshed.dns, forwardReason: "dns-unread" });`
+   - reason: review S5 — the kept dns block must not keep the refresh's `version-unread` reason once the retry read the version; the
+     verdicts themselves are still the refresh's (the store got worse), only the reason is recomputed.

@@ -33,24 +33,9 @@ export function recordsUnavailable() {
 }
 
 /**
- * The refusal of a Forward Domain write when the probe found no forward store.
- * @returns {CapabilityError}
- */
-export function forwardUnavailable() {
-	return new CapabilityError(
-		"CAPABILITY_UNAVAILABLE",
-		"the probe found no Forward Domain capability: neither the official dns/policies collection nor a 9.x legacy static-DNS store answered",
-		{
-			capability: "dns.forward",
-			hint: "the Forward Domain record type needs a 9.x (or later) Network application; the console update is a step for the operator"
-		}
-	);
-}
-
-/**
- * The refusal of `dns.forward.list` when the probe could not read a Forward Domain store: an empty list would say "there are no rules",
- * which nobody knows. `reason` tells "couldn't read" (`dns-unread`, `version-unread`) from "not supported by this version"
- * (`version-too-old`).
+ * The refusal of a Forward Domain leaf (`dns.forward.set` and `dns.forward.list` alike, lib-unifi#66) when the probe could not read a
+ * Forward Domain store: an empty list would say "there are no rules", which nobody knows. `reason` tells "couldn't read" (`dns-unread`,
+ * `version-unread`) from "not supported by this version" (`version-too-old`).
  * @param {string|null} reason why the probe's Forward Domain verdict is "none" (`dns-unread`, `version-unread`, `version-too-old`), or null when the legacy probe never ran
  * @returns {CapabilityError}
  */

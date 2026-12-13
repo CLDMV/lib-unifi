@@ -28,10 +28,14 @@ import { forwardListUnavailable, recordsUnavailable } from "../../../lib/dns.mjs
  * the official path, `record_type: "forward"` rows on the legacy static-DNS
  * collection — so this leaf filters the record read, by the lane that
  * answered it (a refused official read that the legacy rows answered is
- * filtered as legacy). When the probe classified `dns.forward: "none"` there
- * is no forward store and the answer is `[]` (an absent store holds no rules).
+ * filtered as legacy). When the probe classified `dns.forward: "none"` the
+ * probe could not read a forward store, so an empty list would say "there are
+ * no rules", which nobody knows: the leaf refuses instead.
  *
  * @returns {Promise<object[]>}
+ * @throws {CapabilityError} CAPABILITY_UNAVAILABLE with `capability: "dns.forward"` and `reason` saying why the probe could not read a
+ *   Forward Domain store: `dns-unread` (the store could not be read), `version-unread` (no Network version was read) or `version-too-old`
+ *   (a Network version below 9 was read, and Forward Domain needs 9 or later)
  */
 export default async function list() {
 	const caps = await self.capabilities();
