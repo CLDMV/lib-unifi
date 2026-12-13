@@ -116,14 +116,24 @@ export async function wirePage({ context, gate, site, mode, tokens, networks, ma
 		ended = ended ?? new LimitReached(what, scope);
 	};
 
-	/** The per-second rate gate and the concurrency gate for data reads. */
+	/**
+	 * The per-second rate gate and the concurrency gate for data reads. Over the per-second rate the read waits for the next second
+	 * instead of ending the step (lib-unifi#70 r1 M1) — a throw here would be a handler error and, before the handler caught, an
+	 * unhandled rejection; the step's and the run's own limits still end it.
+	 */
 	const dataGate = async () => {
-		const now = Math.floor(Date.now() / 1000);
-		if (now !== lastSecond) {
-			lastSecond = now;
-			thisSecond = 0;
+		for (;;) {
+			const now = Math.floor(Date.now() / 1000);
+			if (now !== lastSecond) {
+				lastSecond = now;
+				thisSecond = 0;
+			}
+			if (thisSecond < LIMITS.dataPerSecond) {
+				thisSecond++;
+				break;
+			}
+			await new Promise((resolve) => setTimeout(resolve, Math.max(25, 1050 - (Date.now() % 1000))));
 		}
-		if (++thisSecond > LIMITS.dataPerSecond) tooMany("step", "more than 5 data reads in a second");
 		if (ended) throw ended;
 		while (dataInFlight >= LIMITS.dataConcurrency) await new Promise((resolve) => setTimeout(resolve, 25));
 		dataInFlight++;
@@ -155,8 +165,20 @@ export async function wirePage({ context, gate, site, mode, tokens, networks, ma
 		}
 	};
 
-	/** One browser request, as Playwright brings it. */
+	/**
+	 * One browser request, as Playwright brings it. A handler error must never become an unhandled rejection, which would end the
+	 * process without the teardown (lib-unifi#70 r1 M1): whatever the handler throws, the request is aborted, never continued.
+	 */
 	const handle = async (route) => {
+		try {
+			await handleRequest(route);
+		} catch {
+			await route.abort("blockedbyclient").catch(() => {});
+		}
+	};
+
+	/** The handler's own body, under the catch. */
+	const handleRequest = async (route) => {
 		const request = route.request();
 		const url = request.url();
 		const method = request.method();

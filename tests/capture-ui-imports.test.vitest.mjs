@@ -70,6 +70,19 @@ describe("only the gate reaches the network", () => {
 		]);
 	});
 
+	test("run.mjs loads the browser and the proof only after TMPDIR points at the temp folder (lib-unifi#70 r1 M2)", () => {
+		const text = readFileSync(join(TOOL, "run.mjs"), "utf8");
+		// A static import would load Playwright before TMPDIR is set: the browser profile and the artifacts would land on the
+		// system tmpdir, a real disk, and stay there after a crash.
+		expect(text).not.toMatch(/from\s+"\.(?:\/browser|\/proof)\.mjs"/);
+		const tmpdirSet = text.indexOf("process.env.TMPDIR = temp.path");
+		const browserImport = text.indexOf('await import("./browser.mjs")');
+		const proofImport = text.indexOf('await import("./proof.mjs")');
+		expect(tmpdirSet).toBeGreaterThan(-1);
+		expect(browserImport).toBeGreaterThan(tmpdirSet);
+		expect(proofImport).toBeGreaterThan(tmpdirSet);
+	});
+
 	test("the gate itself may create the pinned fetch and read the pin, and exports no fetch", async () => {
 		const gate = await import("./capture-ui/gate.mjs");
 		for (const name of Object.keys(gate)) {

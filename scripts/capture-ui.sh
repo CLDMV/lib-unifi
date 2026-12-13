@@ -28,12 +28,14 @@ ulimit -c 0 2>/dev/null || true
 echo 0 > /proc/self/coredump_filter 2>/dev/null || true
 
 # shellcheck disable=SC2086
+# TMPDIR and XDG_RUNTIME_DIR are exported only when they hold a value: an empty variable would count as set for `env -i`,
+# and the tool treats an empty one as unset anyway (lib-unifi#70 r1 M2).
 exec env -i \
 	HOME="$HOME" \
 	PATH="$PATH" \
 	TERM="${TERM:-}" \
 	LANG="${LANG:-}" \
-	TMPDIR="${TMPDIR:-}" \
-	XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}" \
+	${TMPDIR:+TMPDIR="$TMPDIR"} \
+	${XDG_RUNTIME_DIR:+XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR"} \
 	LIB_UNIFI_RECORDER_ENV="$env_file" \
 	node tests/capture-ui/run.mjs "$@"

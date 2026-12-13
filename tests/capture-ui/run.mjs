@@ -22,16 +22,14 @@
  * logout, the browser is closed and the temp folder is gone; without a terminal nothing new is written.
  */
 
-import { existsSync, mkdtempSync, readFileSync, rmSync, statfsSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statfsSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseEnv } from "node:util";
 import inspector from "node:inspector";
 import { parseSpkiPinList, parseSpkiPin } from "../../src/lib/tls/pins.mjs";
 import { readSpkiPin } from "../../src/lib/tls/read-pin.mjs";
 import { openGate } from "./gate.mjs";
-import { launchCaptureBrowser, buildContext } from "./browser.mjs";
 import { startDeadProxy } from "./listeners.mjs";
-import { runProof } from "./proof.mjs";
 import { wirePage } from "./page.mjs";
 import { STEPS, runStep } from "./clicks.mjs";
 import { evaluateRole, roleReport } from "./role.mjs";
@@ -68,23 +66,70 @@ export function readEnvData({ envFile, names = KNOWN_ENV_NAMES } = {}) {
 }
 
 /**
- * The temp folder on a memory file system: `$XDG_RUNTIME_DIR/lib-unifi-capture-<hex>`, else `/dev/shm/…`. Mode 700, checked to be
- * tmpfs and owned by this user, else the run stops.
- * @returns {{ path: string, error?: string }}
+ * The temp folder on a memory file system: `$XDG_RUNTIME_DIR/lib-unifi-capture-<hex>`, else `/dev/shm/…`. An empty variable counts
+ * as unset (lib-unifi#70 r1 M2). Mode 700, checked to be tmpfs and owned by this user, else the run stops and the folder is
+ * removed. A folder an earlier run left behind is reported, and removed when its process is gone (lib-unifi#70 r1, the design's
+ * "Start"): the run writes its pid into the folder, so a live process's folder is left alone.
+ * @returns {{ path: string, error?: string, leftovers?: string[] }}
  */
 export function makeTempFolder() {
-	const base = process.env.XDG_RUNTIME_DIR ?? "/dev/shm";
+	const base = process.env.XDG_RUNTIME_DIR || "/dev/shm";
+	const leftovers = [];
+	try {
+		for (const entry of readdirSync(base)) {
+			if (!entry.startsWith("lib-unifi-capture-")) continue;
+			const folder = join(base, entry);
+			let pid = null;
+			try {
+				pid = Number.parseInt(readFileSync(join(folder, "pid"), "utf8"), 10);
+			} catch {
+				// No pid file: nothing says the folder is in use, so it goes.
+			}
+			let alive = false;
+			if (pid !== null && Number.isInteger(pid)) {
+				try {
+					process.kill(pid, 0);
+					alive = true;
+				} catch (err) {
+					// A live process this user may not signal still owns its folder.
+					alive = err?.code === "EPERM";
+				}
+			}
+			if (alive) {
+				leftovers.push(`a temp folder an earlier run left behind is still in use: ${folder}`);
+				continue;
+			}
+			try {
+				rmSync(folder, { recursive: true, force: true });
+				leftovers.push(`a temp folder an earlier run left behind was removed: ${folder}`);
+			} catch {
+				leftovers.push(`a temp folder an earlier run left behind could not be removed: ${folder}`);
+			}
+		}
+	} catch {
+		// The base folder cannot be read: the report is best effort.
+	}
 	const path = mkdtempSync(join(base, "lib-unifi-capture-"), { mode: 0o700 });
 	try {
-		// statfsSync reports the file system's magic number: 0x01021994 is tmpfs on Linux.
-		if (statfsSync(path).type !== 0x01021994) return { path: "", error: `the temp folder is not on a memory file system: ${path}` };
+		writeFileSync(join(path, "pid"), `${process.pid}\n`, { mode: 0o600 });
 	} catch {
-		return { path: "", error: `the temp folder's file system could not be checked: ${path}` };
+		// The pid file is the leftover check's input; without it the folder is removed on sight the next run.
+	}
+	try {
+		// statfsSync reports the file system's magic number: 0x01021994 is tmpfs on Linux.
+		if (statfsSync(path).type !== 0x01021994) {
+			rmSync(path, { recursive: true, force: true });
+			return { path: "", error: `the temp folder is not on a memory file system: ${path}`, leftovers };
+		}
+	} catch {
+		rmSync(path, { recursive: true, force: true });
+		return { path: "", error: `the temp folder's file system could not be checked: ${path}`, leftovers };
 	}
 	if (typeof process.getuid === "function" && statSync(path).uid !== process.getuid()) {
-		return { path: "", error: `the temp folder is not owned by this user: ${path}` };
+		rmSync(path, { recursive: true, force: true });
+		return { path: "", error: `the temp folder is not owned by this user: ${path}`, leftovers };
 	}
-	return { path };
+	return { path, leftovers };
 }
 
 /**
@@ -158,7 +203,17 @@ function roleWordOf(networkSelfAnswer) {
  * The whole run. Returns the exit code.
  * @param {{ argv?: string[], envFile?: string, outRoot?: string, io?: object }} options
  */
-export async function runCapture({ argv = process.argv.slice(2), envFile, outRoot = process.cwd(), io = console } = {}) {
+export async function runCapture({
+	argv = process.argv.slice(2),
+	envFile,
+	outRoot = process.cwd(),
+	io = console,
+	signals = process,
+	exit = (code) => process.exit(code),
+	proof: proofImpl,
+	launch: launchImpl,
+	makeContext: makeContextImpl
+} = {}) {
 	if (argv.some((a) => a !== "--discover")) {
 		io.error?.("usage: node tests/capture-ui/run.mjs [--discover]");
 		return EXIT.setup;
@@ -190,8 +245,11 @@ export async function runCapture({ argv = process.argv.slice(2), envFile, outRoo
 	if (pin.error) io.error?.(`capture: ${pin.error}`);
 	if (!pin.pins?.length) return pin.code ?? EXIT.setup;
 
-	// The temp folder on a memory file system.
+	// The temp folder on a memory file system. Empty variables count as unset (lib-unifi#70 r1 M2): the wrapper only exports
+	// TMPDIR and XDG_RUNTIME_DIR when they hold a value, and `||` here treats an empty one the same.
 	const temp = makeTempFolder();
+	// The leftover report comes before anything else, whatever the run's own folder check says.
+	for (const line of temp.leftovers ?? []) io.log?.(`capture: ${line}`);
 	if (temp.error) {
 		io.error?.(`capture: ${temp.error}`);
 		return EXIT.setup;
@@ -207,20 +265,41 @@ export async function runCapture({ argv = process.argv.slice(2), envFile, outRoo
 		}
 	};
 
+	// TMPDIR points at the temp folder before Playwright loads (lib-unifi#70 r1 M2): its browser profiles and artifacts are made
+	// with os.tmpdir() when the module loads, so they land in the memory folder, and the run removes them with it. The browser and
+	// the proof are therefore loaded here and not at the top: a static import would load Playwright before TMPDIR is set. When the
+	// run is over, the caller's TMPDIR is back: this process may outlive the run.
+	const savedTmpdir = process.env.TMPDIR;
+	const restoreTmpdir = () => {
+		if (savedTmpdir === undefined) delete process.env.TMPDIR;
+		else process.env.TMPDIR = savedTmpdir;
+	};
+	process.env.TMPDIR = temp.path;
+	if (!proofImpl) ({ runProof: proofImpl } = await import("./proof.mjs"));
+	if (!launchImpl || !makeContextImpl)
+		({ launchCaptureBrowser: launchImpl, buildContext: makeContextImpl } = await import("./browser.mjs"));
+
+	// The pieces the teardown and the signal handlers reach; a signal during the proof still cleans the temp folder up.
+	let proxy = null;
+	let browser = null;
+	let context = null;
+	let gate = null;
+
 	// The proof, on its own origin: a failure is exit 4, and no login to the console happened.
-	const proof = await runProof({ tmpdir: temp.path });
+	const proof = await proofImpl({ tmpdir: temp.path });
 	if (!proof.ok) {
 		proof.failures.forEach((line) => io.error?.(`capture: the block did not hold: ${line}`));
 		removeTemp();
+		restoreTmpdir();
 		return EXIT.block;
 	}
 
 	// The run's browser, the same builder as the proof's.
-	const proxy = await startDeadProxy({ names: [] });
-	const browser = await launchCaptureBrowser({ tmpdir: temp.path });
-	const context = await buildContext(browser, { proxyPort: proxy.port });
+	proxy = await startDeadProxy({ names: [] });
+	browser = await launchImpl({ tmpdir: temp.path });
+	context = await makeContextImpl(browser, { proxyPort: proxy.port });
 	const mode = discover ? "discover" : "exact";
-	const gate = openGate({
+	gate = openGate({
 		baseUrl: BASE_URL,
 		spkiPins: pin.pins,
 		credentials: { username: UNIFI_USERNAME, password: PASSWORD },
@@ -245,6 +324,42 @@ export async function runCapture({ argv = process.argv.slice(2), envFile, outRoo
 	const stop = (code, message) => {
 		stopped = stopped ?? { code, message };
 	};
+
+	// The one teardown, on every way out (lib-unifi#70 r1 M1): the logout, the boundary's routes off, the browser and the proxy
+	// closed, the temp folder removed. The run's own tail and the signal handlers both come through here; the first wins.
+	let tornDown = false;
+	const teardown = async () => {
+		if (tornDown) return;
+		tornDown = true;
+		await page?.waitForTimeout(750).catch(() => {});
+		for (let drain = 0; drain < 30 && boundary; drain++) {
+			const counts = boundary.counts();
+			if (counts.dataInFlight === 0 && counts.pageInFlight === 0) break;
+			await new Promise((resolve) => setTimeout(resolve, 100));
+		}
+		await gate?.logout().catch(() => {});
+		logoutAt = Date.now();
+		await new Promise((resolve) => setTimeout(resolve, 750));
+		await boundary?.stop().catch(() => {});
+		await context?.close().catch(() => {});
+		await browser?.close().catch(() => {});
+		await proxy?.close().catch(() => {});
+		removeTemp();
+	};
+
+	// SIGINT, SIGTERM, SIGHUP and an unhandled rejection run the same teardown and end the run (lib-unifi#70 r1 M1). The exit
+	// itself is injectable: the tests pass a spy, and the run's own tail finishes before it returns.
+	let signalCleanup = null;
+	const onSignal = (name) => {
+		stop(EXIT.stopped, `the run was stopped by ${name}`);
+		signalCleanup = teardown()
+			.catch(() => {})
+			.then(() => exit(EXIT.stopped));
+	};
+	signals.once?.("SIGINT", () => onSignal("SIGINT"));
+	signals.once?.("SIGTERM", () => onSignal("SIGTERM"));
+	signals.once?.("SIGHUP", () => onSignal("SIGHUP"));
+	signals.on?.("unhandledRejection", () => onSignal("an unhandled rejection"));
 
 	try {
 		await gate.login();
@@ -321,13 +436,15 @@ export async function runCapture({ argv = process.argv.slice(2), envFile, outRoo
 			return exitCode;
 		}
 
-		// The steps, with the run's own time limit. A step's own limit ends the step; the run's limit ends the run.
+		// The steps, with the run's own time limit. A step's own limit ends the step; the run's limit ends the run. A signal ends
+		// the run before the next step starts (lib-unifi#70 r1 M1).
 		const deadline = Date.now() + RUN_LIMIT_MS;
 		for (const step of STEPS) {
 			if (Date.now() > deadline) {
 				stop(EXIT.stopped, "the run reached its 10 minute limit");
 				break;
 			}
+			if (stopped) break;
 			boundary.nextStep();
 			await runStep({
 				page,
@@ -345,22 +462,9 @@ export async function runCapture({ argv = process.argv.slice(2), envFile, outRoo
 		io.error?.(`capture: ${describeError(err)}`);
 		exitCode = EXIT.setup;
 	} finally {
-		// The logout, on every way out. The page's own chains settle first and the boundary's in-flight reads drain, so a fetch
-		// the page issued during the run is the page's own business; the late-request watch starts when the logout is done.
-		await page?.waitForTimeout(750).catch(() => {});
-		for (let drain = 0; drain < 30 && boundary; drain++) {
-			const counts = boundary.counts();
-			if (counts.dataInFlight === 0 && counts.pageInFlight === 0) break;
-			await new Promise((resolve) => setTimeout(resolve, 100));
-		}
-		await gate.logout().catch(() => {});
-		logoutAt = Date.now();
-		await new Promise((resolve) => setTimeout(resolve, 750));
-		await boundary?.stop().catch(() => {});
-		await context.close().catch(() => {});
-		await browser.close().catch(() => {});
-		await proxy.close().catch(() => {});
-		removeTemp();
+		// A signal's teardown finishes first, so the counting below sees the world after it (lib-unifi#70 r1 M1).
+		await signalCleanup?.catch(() => {});
+		await teardown();
 		if (stopped) {
 			io.log?.(`capture: ${stopped.message}`);
 			exitCode = stopped.code;
@@ -389,6 +493,8 @@ export async function runCapture({ argv = process.argv.slice(2), envFile, outRoo
 			writeFileSync(outputPath, `${JSON.stringify(output, null, "\t")}\n`, { mode: 0o600 });
 		}
 	}
+	// The run is over: the caller's TMPDIR is back (lib-unifi#70 r1 M2).
+	restoreTmpdir();
 	return exitCode;
 }
 

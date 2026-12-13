@@ -23,10 +23,17 @@
 
 import { chromium } from "playwright";
 
-/** The launch flags the design fixes. Playwright's own `--disable-dev-shm-usage` is removed explicitly. */
-const LAUNCH_ARGS = ["--disable-crash-reporter", "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1", "--disable-features=WebRTC"];
+/** The launch flags the design fixes. Playwright's own `--disable-dev-shm-usage` is removed explicitly. WebRTC keeps no UDP of its own (lib-unifi#70 r1 M4). */
+const LAUNCH_ARGS = [
+	"--disable-crash-reporter",
+	"--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
+	"--force-webrtc-ip-handling-policy=disable_non_proxied_udp"
+];
 
 const IGNORE_DEFAULT_ARGS = ["--disable-dev-shm-usage"];
+
+/** Playwright's own signal handlers are off: the tool's one teardown runs instead (lib-unifi#70 r1 M1). */
+const NO_PLAYWRIGHT_SIGNALS = { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false };
 
 /**
  * Launches the headless browser the proof and the run share.
@@ -39,6 +46,7 @@ export function launchCaptureBrowser({ env = {}, tmpdir } = {}) {
 		headless: true,
 		args: LAUNCH_ARGS,
 		ignoreDefaultArgs: IGNORE_DEFAULT_ARGS,
+		...NO_PLAYWRIGHT_SIGNALS,
 		env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: env.HOME ?? process.env.HOME, ...(tmpdir ? { TMPDIR: tmpdir } : {}), ...env }
 	});
 }
