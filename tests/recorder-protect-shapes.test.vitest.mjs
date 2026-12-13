@@ -147,6 +147,18 @@ describe("objects keyed by data have their keys replaced", () => {
 		expect(roles.check).toEqual(["roles"]);
 		const one = summary({ roles: { alice: "admin" }, count: 1 });
 		expect(one.check).toEqual(["roles"]);
+		// Two collapsed rows that each hold a name map push the same path once, not once per row (lib-unifi#69 r3).
+		const twice = summary({ m: { a: { n: "1" }, b: { n: "2" } }, count: 2 });
+		expect(twice.check).toEqual(["m.{key}"]);
+		// An all-null map collapses: a null carries no shape, so there is nothing the names could map to.
+		const none = summary({ none: { a: null, b: null }, count: 2 });
+		expect(none.fields.none).toEqual({ "{key}": "null" });
+		expect(none.check).toEqual([]);
+	});
+
+	test("a version value is written inside a collapsed map's rows too (lib-unifi#69 r3)", () => {
+		const out = summary({ m: { r1: { version: "1.2.3" }, r2: { version: "4.5.6" } }, count: 2 });
+		expect(out.fields.m).toEqual({ "{key}": [{ version: "1.2.3" }, { version: "4.5.6" }] });
 	});
 
 	test("a map whose values are primitives and null in any mix goes to check too (lib-unifi#69 r3 W1)", () => {

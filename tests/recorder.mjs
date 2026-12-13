@@ -188,7 +188,8 @@ function shapeValue(value, key, path = "", check = null) {
 	// Every value a container — objects, arrays and null, no primitive among them: the keys are data, whatever their key sets.
 	if (keys.length > 0 && keys.every((k) => value[k] === null || typeof value[k] === "object")) {
 		// At the root the collapsed child is named {key} outright; deeper in it hangs off the parent's path. Each non-null child is
-		// visited once, its shape kept when it is the first of its kind (lib-unifi#69 r3 S2-c).
+		// visited once, its shape kept when it is the first of its kind (lib-unifi#69 r3 S2-c) — the comparison is on the shape's
+		// text, so two rows of one answer whose keys sit in a different order count as two shapes: more shown, never less.
 		const shapes = [];
 		for (const row of keys.map((k) => value[k])) {
 			if (row === null) continue;

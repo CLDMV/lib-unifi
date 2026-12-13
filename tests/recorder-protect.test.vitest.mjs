@@ -373,6 +373,8 @@ describe("what the run writes", () => {
 			matches: { start: false, control: false }
 		});
 		expect(byName["network-sysinfo"].fields).toEqual([{ version: "9.3.43", hostname: "string", name: "string", serial: "string" }]);
+		// The possible name maps go to the index's top-level `check` list only: no per-entry copy (lib-unifi#69 r3).
+		for (const entry of index.reads) expect(entry).not.toHaveProperty("check");
 		// The sites read answers a {meta, data} envelope: under R1 a whole envelope collapses, with every distinct child shape
 		// under {key} (lib-unifi#69 r3 S2-c) — the envelope keeps its data shape, and no key of it is shown.
 		expect(byName["network-sites"].fields).toEqual({
