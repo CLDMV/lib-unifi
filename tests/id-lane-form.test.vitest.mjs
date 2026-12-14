@@ -46,7 +46,7 @@ beforeEach(() => {
 describe("the id's form picks the API (lib-unifi#63 r3)", () => {
 	test("an official 5xx at probe leaves a legacy _id on the legacy lane: devices.get resolves and sends no official request", async () => {
 		// The official devices probe answers a 5xx: not a certain absence, so the verdict names the official lane — but the id's form
-		// is a controller id, and legacy credentials are configured, so the read goes to the legacy lane (design Q22 (a)). The
+		// is a controller id, and the legacy login succeeded, so the read goes to the legacy lane (design Q22 (a)). The
 		// official API's state is irrelevant to a legacy-form id.
 		const fetch = mockFetch([{ path: `${SITE}/devices`, status: 500, body: PROBLEM }, ...officialRoutes(), ...legacyRoutes()]);
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
