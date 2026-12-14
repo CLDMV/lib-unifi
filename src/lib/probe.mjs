@@ -122,8 +122,8 @@ async function legacyFamily(op, siteKey, controller) {
 		if (error === null) error = envelopeError(body, row);
 		const outcome = (error === null ? classify({ body }, { row }) : classify({ error }, { row })).outcome;
 		if (outcome === "terminal")
-			// A certain terminal (401, 403, a 5xx-shaped judgment that is not a transport failure, a shutdown) stands as it is; a 5xx, a
-			// timeout or a lost connection leaves the API open (lib-unifi#63 step 7a S7-3), as does wrong data on an earlier row. (A 401
+			// A certain terminal (401, 403, a shutdown) stands as it is; a 5xx, a timeout or a lost connection leaves the API open
+			// (lib-unifi#63 step 7a S7-3), as does wrong data on an earlier row. (A 401
 			// or 403 after a wrong-data row still keeps `open` — which wins needs a ruling; parked, see the round's hand-in.)
 			return { family: null, open: leavesOpen(error) || open };
 		// Wrong data says the route is there and spoke: the API stays open, and the check asks the next row, as the walk would.

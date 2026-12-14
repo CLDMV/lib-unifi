@@ -15,9 +15,9 @@
 
 /**
  * @fileoverview The data check (lib-unifi#63 step 7a): a row that states the shape of its answer is checked before anything else — no
- * list where it should be, or (on the id lists) no row in it with the field it can't do without, is wrong data, whatever the status said;
- * the mac lists check the structure only, a row without a valid mac being skipped as today. A 200 whose text is not JSON is the same
- * wrong data, with the answer on the error and a `bodyKind`, a read moving on and a write ending unknown. The official API's error
+ * list where it should be, or a list where no row has the field it can't do without, is wrong data, whatever the status said — the mac
+ * lists included; a row that is there without a valid mac is the reader's skip-and-record, not wrong data. A 200 whose text is not
+ * JSON is the same wrong data, with the answer on the error and a `bodyKind`, a read moving on and a write ending unknown. The official API's error
  * message no longer quotes a page. Hand-written rows and documentation values only; nothing here talks to a controller.
  */
 

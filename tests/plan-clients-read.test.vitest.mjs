@@ -16,7 +16,8 @@
 /**
  * @fileoverview `devices.ip.plan` and its clients read (lib-unifi#33 stage 13): the refusal of a `"none"` clients verdict names the verdict,
  * not the credentials; the plan swallows that refusal and a 404 only, every other failure of `stat/sta` or `rest/user` surfaces as it came;
- * a plan made without the client rows says so (`clientsKnown: false`); and a body that is not a list counts as no rows. Hand-written rows,
+ * a plan made without the client rows says so (`clientsKnown: false`); a body that is not a list counts as no rows, except a 200 whose
+ * text is not JSON — that is wrong data and stops the plan (lib-unifi#63 step 7a S7-4). Hand-written rows,
  * documentation MACs (RFC 7042) and documentation addresses (RFC 5737) only.
  */
 
