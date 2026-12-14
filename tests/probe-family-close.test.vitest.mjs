@@ -74,6 +74,20 @@ describe("a 401 or 403 closes the family verdict whatever came before (r2 M7)", 
 		expect(dnsGets(fetch)).toEqual([OS_REST]);
 		await unifi.slothlet.shutdown();
 	});
+
+	test("a v2 permission code closes the same way (the numeric errorCode in a 200 body, not the HTTP status)", async () => {
+		// The v2 rows answer 200 with an error body: the numeric errorCode is the refusal, and the classifier reads it exactly like an
+		// HTTP 403 (a session or permission refusal, whatever the status). The close must read the same signal the classifier reads,
+		// so a wrong-data row on the rest collection cannot keep the verdict open past it.
+		const { fetch, unifi } = await open([
+			{ method: "GET", path: OS_REST, status: 200, body: HTML },
+			{ method: "GET", path: OS_V2, status: 200, body: { errorCode: 403, message: "permission denied" } }
+		]);
+		const caps = await unifi.capabilities();
+		expect(caps.dns).toMatchObject({ records: "none", forward: "none", family: null });
+		expect(dnsGets(fetch)).toEqual([OS_REST, OS_V2]);
+		await unifi.slothlet.shutdown();
+	});
 });
 
 describe("a rate limit or a redirect is not a certain absence (lib-unifi#63 step 7a r2 L2)", () => {

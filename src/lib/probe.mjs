@@ -22,8 +22,7 @@ import { officialInfo, resolveOfficialSiteId } from "./transport/official.mjs";
 import { findTlsPinError } from "./errors.mjs";
 import { ROWS } from "./rows/table.mjs";
 import { orderRows } from "./select.mjs";
-import { classify, envelopeError } from "./classify.mjs";
-import { isSessionCode } from "./drivers/controller.mjs";
+import { classify, envelopeError, isSessionOrPermission } from "./classify.mjs";
 import { classifyEndpointVersion, FORWARD_DOMAIN_SINCE, hasForwardDomain, versionNumber } from "./drivers/network/facts.mjs";
 
 /**
@@ -132,10 +131,11 @@ async function legacyFamily(op, siteKey, controller) {
 			// lists a refusal with 401 or 403 among the certain closes and nothing in the rule lets an uncertain signal — wrong data on
 			// an earlier row — override a certain one. The call-time rule agrees: with the verdict open the next call walks the
 			// wrong-data row into the same refusal and stops there, so leaving it open buys nothing while the report claims a store the
-			// console refused us. A session or permission code names the session, not the route: it closes the same way, on any status.
-			// A 5xx, a timeout or a lost connection is not certain, and wrong data on an earlier row is not certain either — both leave
-			// the API open (lib-unifi#63 step 7a S7-3).
-			if (error?.status === 401 || error?.status === 403 || isSessionCode(error?.controllerCode)) return { family: null, open: false };
+			// console refused us. The refusal is read the way classifyStatus reads it (r2 review): the HTTP status, a v2 body's numeric
+			// permission errorCode — the v2 rows answer 200 with the code in the body — or a session code, on any status. A 5xx, a
+			// timeout or a lost connection is not certain, and wrong data on an earlier row is not certain either — both leave the API
+			// open (lib-unifi#63 step 7a S7-3).
+			if (isSessionOrPermission(error)) return { family: null, open: false };
 			return { family: null, open: leavesOpen(error) || open };
 		}
 		// Wrong data says the route is there and spoke: the API stays open, and the check asks the next row, as the walk would.

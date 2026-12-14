@@ -222,9 +222,9 @@ const MAX_ERROR_BODY_BYTES = 64 * 1024;
 
 /**
  * The error a 2xx answer whose text is not JSON throws (lib-unifi#63 step 7a): the route spoke, its answer is just not the API's. It
- * carries the route (`route`, tagged by the caller), the status, and a `bodyKind` (`html` or `other`). The answer rides ON the error —
- * `body`, non-enumerable so it never serializes into a log or a message, cut at {@link MAX_ERROR_BODY_BYTES} with `bodyCut` saying so —
- * and the message names the shape without quoting any of it.
+ * carries the route (`route`, tagged by the caller), the status, and a `bodyKind` (`html` or `other`). The answer rides on the
+ * hidden-fields map (#68's mechanism — an own property, even a non-enumerable one, shows in a `showHidden` inspect), behind the
+ * `body` getter, cut at {@link MAX_ERROR_BODY_BYTES} with `bodyCut` saying so; the message names the shape without quoting any of it.
  * @param {string} what "answered 200"-style context
  * @param {string} text the answer's text
  * @param {number} status the 2xx status the answer came with

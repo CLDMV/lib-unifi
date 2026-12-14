@@ -117,6 +117,24 @@ function wrongData(body, row) {
 	return !list.some((entry) => entry && typeof entry === "object" && hasField(entry, valid.row));
 }
 
+/**
+ * A session or permission refusal is a certain close (lib-unifi#63 step 7a M7): the HTTP status 401 or 403, a v2 body's numeric
+ * permission `errorCode` — the same signal classifyStatus reads, whatever string code came with it — or a legacy auth or site code.
+ * All of them name the session or the permission, not the route, so they close on any status. The probe's family check reads the same
+ * helper, so the classifier and the probe cannot disagree about what a certain close is.
+ * @param {{ status?: number|null, v2ErrorCode?: number|null, controllerCode?: string|null }} error
+ * @returns {boolean}
+ */
+export function isSessionOrPermission(error) {
+	return (
+		error?.status === 401 ||
+		error?.status === 403 ||
+		error?.v2ErrorCode === 401 ||
+		error?.v2ErrorCode === 403 ||
+		isSessionCode(error?.controllerCode)
+	);
+}
+
 /** The classification of an HTTP-shaped ApiError that came from the row's own request. */
 function classifyStatus(error, row) {
 	const { status, controllerCode: code } = error;
@@ -125,7 +143,7 @@ function classifyStatus(error, row) {
 	if (error.page > 1) return out("terminal", status >= 500 || status < 400 ? "unknown" : "not-applied");
 	// A legacy auth or site code means the session, permission or site is wrong, not the route: it surfaces on any status. So does a v2
 	// body's numeric errorCode of 401 or 403, whatever string code came with it.
-	if (row.lane === "legacy" && (isSessionCode(code) || error.v2ErrorCode === 401 || error.v2ErrorCode === 403))
+	if (row.lane === "legacy" && isSessionOrPermission(error))
 		return out("terminal", status >= 500 || (status >= 300 && status < 400) ? "unknown" : "not-applied");
 	// A create moves on only when the route is not here (404, 405). A 400 or an error envelope is the controller judging the request, and
 	// a create must not be repeated on another collection, so it surfaces as the controller's own answer.
@@ -177,8 +195,10 @@ function classifyError(error, row) {
 		// The status was read before the body was parsed (lib-unifi#63 step 7a, restored r2 H2): a 404 whose body is a page is a 404,
 		// and the walk and the probe move on. #68's pinned rows keep the code and the hidden raw text; the classification follows the
 		// status the way an ApiError's does, for the row's own request only — another request's unreadable body says nothing about this
-		// row (a write ends there: the request was dispatched, so what it did is unknown).
-		if (error.route !== row.id || typeof error.status !== "number")
+		// row, and nothing of it was sent, so the write state is `not-applied` like the other branches' foreign arm (r2 review). A body
+		// with no status keeps the dispatch rule: a write ends there (the request was dispatched, so what it did is unknown).
+		if (error.route !== row.id) return result("terminal", "not-applied", error.status ?? null, null, errorCode);
+		if (typeof error.status !== "number")
 			return result("terminal", isWrite(row) ? "unknown" : "not-applied", error.status ?? null, null, errorCode);
 		return classifyStatus(error, row);
 	}
