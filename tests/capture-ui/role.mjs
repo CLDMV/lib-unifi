@@ -14,10 +14,11 @@
  */
 
 /**
- * @fileoverview The capture tool's discovery role gate (DESIGN-70, R1 with round 3's fix 4): `--discover` opens only when the Network
- * application's answer for the chosen site has exactly one row whose role field is exactly `readonly`, and no true `is_super`,
- * `isSuper` or `isOwner` in either answer. `is_admin` does not count, and neither does the console account's own role word: a View
- * Only user is one of the console's admins. Pure functions; nothing here reaches a console.
+ * @fileoverview The capture tool's discovery role gate (DESIGN-70, R1, with lib-unifi#70 r1 should-fix 6): `--discover` opens only
+ * when both answers — the Network application's one row for the chosen site, and the console account's own `/api/users/self` — say
+ * `readonly` in their role fields and nothing else, and every admin flag (`is_super`, `isSuper`, `isOwner`, `is_admin`) is plainly
+ * false or absent in both. An admin flag that holds anything but `false` blocks the wide mode. Pure functions; nothing here reaches
+ * a console.
  */
 
 import { ROLE_ROW_FIELDS, ROLE_ADMIN_FLAGS, ROLE_KNOWN_FIELDS, ROLE_READONLY_WORD, ROLE_KNOWN_WORDS } from "./reads-data.mjs";
@@ -43,11 +44,14 @@ export function evaluateRole({ self, networkSelf }) {
 	if (rows.length !== 1) return { opens: false };
 	const row = rows[0];
 	if (!isObject(row)) return { opens: false };
-	const words = ROLE_ROW_FIELDS.map((field) => row[field]).filter((value) => value !== undefined);
-	if (!words.includes(ROLE_READONLY_WORD) || words.some((value) => value !== ROLE_READONLY_WORD)) return { opens: false };
 	for (const answer of [self, row]) {
 		if (!isObject(answer)) return { opens: false };
-		for (const flag of ROLE_ADMIN_FLAGS) if (answer[flag] === true) return { opens: false };
+		const words = ROLE_ROW_FIELDS.map((field) => answer[field]).filter((value) => value !== undefined);
+		if (!words.includes(ROLE_READONLY_WORD) || words.some((value) => value !== ROLE_READONLY_WORD)) return { opens: false };
+		for (const flag of ROLE_ADMIN_FLAGS) {
+			// An admin flag that is not plainly false (or absent) blocks the wide mode (lib-unifi#70 r1 should-fix 6).
+			if (answer[flag] !== undefined && answer[flag] !== false) return { opens: false };
+		}
 	}
 	return { opens: true };
 }

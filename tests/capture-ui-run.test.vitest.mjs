@@ -93,7 +93,8 @@ const answersFor = () => ({
 	"/api/users/self": {
 		status: 200,
 		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ username: CREDENTIALS.username, role: "admin", is_super: false })
+		// The console account says readonly too: the role words count in /api/users/self (lib-unifi#70 r1 should-fix 6).
+		body: JSON.stringify({ username: CREDENTIALS.username, role: "readonly", is_super: false })
 	},
 	"/self": {
 		status: 200,
@@ -281,7 +282,7 @@ describe("what the page gets with an answer", () => {
 				gate,
 				site: "example-site",
 				mode: "discover",
-				tokens: ["renewed-session-token-0001", "renewed-csrf-token-0001"],
+				isSessionValue: (text) => ["renewed-session-token-0001", "renewed-csrf-token-0001"].includes(text),
 				networks: [],
 				madeUpIds: [],
 				madeUpRows: {},
@@ -415,4 +416,36 @@ describe("the click rules on their own", () => {
 			}
 		}
 	});
+});
+
+describe("the browser's own environment (DESIGN-70 tests)", () => {
+	test("no browser process carries the login in its environment, even when the tool's own does", async () => {
+		process.env.UNIFI_USERNAME = "planted-login-user";
+		process.env.PASSWORD = "planted-password-0001";
+		try {
+			const browser = await launchCaptureBrowser({ tmpdir: scratch });
+			try {
+				// The browser's processes are the ones whose environment carries the temp folder as TMPDIR.
+				const ours = [];
+				for (const pid of readdirSync("/proc").filter((entry) => /^\d+$/.test(entry))) {
+					try {
+						const environ = readFileSync(`/proc/${pid}/environ`, "utf8");
+						if (environ.includes(scratch)) ours.push(environ);
+					} catch {
+						// A process that vanished, or one this user may not read: not ours to check.
+					}
+				}
+				expect(ours.length, "the browser's processes were found").toBeGreaterThan(0);
+				for (const environ of ours) {
+					expect(environ.includes("planted-login-user"), "username").toBe(false);
+					expect(environ.includes("planted-password-0001"), "password").toBe(false);
+				}
+			} finally {
+				await browser.close();
+			}
+		} finally {
+			delete process.env.UNIFI_USERNAME;
+			delete process.env.PASSWORD;
+		}
+	}, 60000);
 });

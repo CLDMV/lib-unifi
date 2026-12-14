@@ -23,7 +23,8 @@
 import { describe, expect, test } from "vitest";
 import { evaluateRole, roleReport } from "./capture-ui/role.mjs";
 
-const self = { username: "planted-login-user", role: "admin", is_super: false };
+// The console account's own role word counts now (lib-unifi#70 r1 should-fix 6): both answers must say readonly and nothing else.
+const self = { username: "planted-login-user", role: "readonly", is_super: false };
 const networkSelf = { role: "readonly", site_role: "readonly" };
 
 describe("when discovery opens", () => {
@@ -37,13 +38,27 @@ describe("when discovery opens", () => {
 		expect(evaluateRole({ self, networkSelf: [null, networkSelf] }).opens).toBe(false);
 	});
 
-	test("a true admin flag in either answer blocks; the console's own role word does not (round 3 fix 4)", () => {
+	test("an admin flag that is not plainly false blocks, in either answer (lib-unifi#70 r1 should-fix 6)", () => {
 		expect(evaluateRole({ self: { ...self, is_super: true }, networkSelf: [networkSelf] }).opens).toBe(false);
 		expect(evaluateRole({ self: { ...self, isSuper: true }, networkSelf: [networkSelf] }).opens).toBe(false);
 		expect(evaluateRole({ self: { ...self, isOwner: true }, networkSelf: [networkSelf] }).opens).toBe(false);
 		expect(evaluateRole({ self, networkSelf: [{ role: "readonly", is_super: true }] }).opens).toBe(false);
-		// The console account of a View Only user is one of the console's admins; its role word does not say otherwise.
-		expect(evaluateRole({ self: { ...self, role: "super-admin-planted" }, networkSelf: [networkSelf] }).opens).toBe(true);
+		// Anything but false or absent: the string "true", a number, null.
+		expect(evaluateRole({ self: { ...self, is_super: "true" }, networkSelf: [networkSelf] }).opens).toBe(false);
+		expect(evaluateRole({ self: { ...self, isOwner: 1 }, networkSelf: [networkSelf] }).opens).toBe(false);
+		expect(evaluateRole({ self: { ...self, isSuper: null }, networkSelf: [networkSelf] }).opens).toBe(false);
+		expect(evaluateRole({ self, networkSelf: [{ role: "readonly", is_super: "yes" }] }).opens).toBe(false);
+		// Plainly false or absent passes.
+		expect(evaluateRole({ self: { ...self, is_super: false, isSuper: false, isOwner: false }, networkSelf: [networkSelf] }).opens).toBe(
+			true
+		);
+	});
+
+	test("the role words count in /api/users/self too (lib-unifi#70 r1 should-fix 6)", () => {
+		expect(evaluateRole({ self: { ...self, role: "admin" }, networkSelf: [networkSelf] }).opens).toBe(false);
+		expect(evaluateRole({ self: { ...self, role: "super-admin-planted" }, networkSelf: [networkSelf] }).opens).toBe(false);
+		// No role word at all in the console's answer is not proof either.
+		expect(evaluateRole({ self: { username: "planted-login-user" }, networkSelf: [networkSelf] }).opens).toBe(false);
 	});
 
 	test("the Network answer saying otherwise blocks: two rows, another value in a role field, a true admin flag", () => {
