@@ -53,6 +53,8 @@ describe("only the gate reaches the network", () => {
 		for (const [text, word] of [
 			["import tls from 'node:tls';", "node:tls"],
 			["const answer = await fetch(url);", "global fetch"],
+			["const answer = fetch.call(null, url);", "fetch.call/.apply"],
+			["const answer = await someObject.fetch(url);", ".fetch("],
 			["const answer = await route.continue();", "route.continue"],
 			["import { spawn } from 'child_process';", "child_process"],
 			["import http2 from 'node:http2';", "http2"],
@@ -65,6 +67,25 @@ describe("only the gate reaches the network", () => {
 			expect(networkReach({ file: planted, text }), word).toEqual([expect.stringContaining(word)]);
 		}
 		expect(networkReach({ file: planted, text: "import undici from 'undici';" })).toEqual([expect.stringContaining("undici")]);
+		// Through the global object the call matches both fetch shapes: the global-object pattern and the member-call one.
+		expect(networkReach({ file: planted, text: "const answer = await globalThis.fetch(url);" })).toEqual([
+			expect.stringContaining("globalThis.fetch"),
+			expect.stringContaining(".fetch(")
+		]);
+	});
+
+	test("the listeners only listen: a named factory, and no call that reaches out (lib-unifi#70 r2 L3)", () => {
+		const listener = join(TOOL, "listeners.mjs");
+		for (const [text, word] of [
+			["net.connect(443, '192.0.2.1');", "connect("],
+			["https.request(options);", "request("],
+			["const value = cache.get(key);", ".get("],
+			["socket.send(buffer);", ".send("],
+			["const server = net.createServer();", ".createServer("],
+			["const socket = dgram.createSocket('udp4');", ".createSocket("]
+		]) {
+			expect(networkReach({ file: listener, text }), word).toEqual([expect.stringContaining(word)]);
+		}
 	});
 
 	test("the allowances hold per file: the gate, the run's pin reads, the listeners", () => {
@@ -74,7 +95,7 @@ describe("only the gate reaches the network", () => {
 			"import { PIN_ONE } from '../../src/lib/tls/pins.mjs';\nimport { readPin } from '../../src/lib/tls/read-pin.mjs';\nawait import('./browser.mjs');\nawait import('./proof.mjs');";
 		expect(networkReach({ file: join(TOOL, "run.mjs"), text: run })).toEqual([]);
 		const listeners =
-			"import net from 'node:net';\nimport https from 'node:https';\nimport dgram from 'node:dgram';\nconst server = net.createServer();";
+			"import { createServer } from 'node:net';\nimport { createServer as createHttpsServer } from 'node:https';\nimport { createSocket } from 'node:dgram';\nconst server = createServer();";
 		expect(networkReach({ file: join(TOOL, "listeners.mjs"), text: listeners })).toEqual([]);
 		// The run's two dynamic loads are the ceiling: a third import() is refused, and any other tls file with it.
 		expect(networkReach({ file: join(TOOL, "run.mjs"), text: `${run}\nawait import('./more.mjs');` })).toEqual([

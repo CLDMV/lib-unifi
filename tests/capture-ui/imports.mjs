@@ -14,12 +14,14 @@
  */
 
 /**
- * @fileoverview The capture tool's one-way-out check (DESIGN-70, must-fix 3, round 1 should-fix 2): only the gate may reach the
- * network. The gate imports the network modules and the library's pinned fetch; the run's own pin read imports exactly the two pin
+ * @fileoverview The capture tool's one-way-out check (DESIGN-70, must-fix 3, round 1 should-fix 2, r2 L3): only the gate may reach
+ * the network. The gate imports the network modules and the library's pinned fetch; the run's own pin read imports exactly the two pin
  * reads and nothing else of the library's tls files; the listeners import what they need to listen (net, https, dgram) and can only
- * listen. No file uses the global fetch or Playwright's own request and route network paths, and none of the tool's files uses
- * child_process, http2, undici, page.request, request.newContext, route.fallback or connectToServer, or a dynamic import() outside
- * the run's two loads of the browser and the proof (lib-unifi#70 r1). Pure source scanning; nothing here runs.
+ * listen — a named `createServer`/`createSocket` import, and never a call that connects, requests, gets or sends. No file uses the
+ * global fetch in any shape (a bare call, through the global object, a member call, or borrowed with call or apply) or Playwright's
+ * own request and route network paths, and none of the tool's files uses child_process, http2, undici, page.request, request.newContext,
+ * route.fallback or connectToServer, or a dynamic import() outside the run's two loads of the browser and the proof (lib-unifi#70
+ * r1). Pure source scanning; nothing here runs.
  */
 
 /** The network modules only the gate and the listeners may import. */
@@ -34,9 +36,26 @@ const RUN_PIN_READS = ["../../src/lib/tls/pins.mjs", "../../src/lib/tls/read-pin
  */
 const NETWORK_WORDS = [
 	{ pattern: new RegExp(`(?<![\\w.$])fetch\\s*\\(`), name: "global fetch" },
+	{ pattern: new RegExp(`global` + `This\\s*\\??\\.\\s*fetch\\b`), name: `global` + `This.fetch` },
+	{ pattern: new RegExp(`\\bfetch\\s*\\.\\s*` + `(?:call|apply)\\b`), name: `fetch` + `.call/.apply` },
+	{ pattern: new RegExp(`\\.\\s*fetch\\s*\\(`), name: `.` + `fetch` + `(` },
 	{ pattern: new RegExp(`\\bcontext` + `\\.request\\b`), name: `context` + `.request` },
 	{ pattern: new RegExp(`\\broute` + `\\.fetch\\b`), name: `route` + `.fetch` },
 	{ pattern: new RegExp(`\\broute` + `\\.continue\\b`), name: `route` + `.continue` }
+];
+
+/**
+ * The calls a listener may never make: the listeners only listen (named `createServer`/`createSocket` imports; even the factory may
+ * not be reached through the module object), and nothing connects, requests, gets or sends. Checked on `listeners.mjs` only — the
+ * other files never import a network module to call these on.
+ */
+const LISTENER_WORDS = [
+	{ pattern: new RegExp(`\\b` + `connect\\s*\\(`), name: `connect` + `(` },
+	{ pattern: new RegExp(`\\b` + `request\\s*\\(`), name: `request` + `(` },
+	{ pattern: new RegExp(`\\.\\s*` + `get\\s*\\(`), name: `.` + `get(` },
+	{ pattern: new RegExp(`\\.\\s*` + `send\\s*\\(`), name: `.` + `send(` },
+	{ pattern: new RegExp(`\\.\\s*` + `createServer\\s*\\(`), name: `.` + `createServer(` },
+	{ pattern: new RegExp(`\\.\\s*` + `createSocket\\s*\\(`), name: `.` + `createSocket(` }
 ];
 
 /** The other ways out the tool never uses, wherever they appear. */
@@ -92,6 +111,12 @@ export function networkReach({ file, text }) {
 	}
 	for (const { pattern, name } of NETWORK_WORDS) {
 		if (pattern.test(text)) problems.push(`${name}: no file may use it; the gate's pinned fetch is the only way out`);
+	}
+	if (isListener) {
+		for (const { pattern, name } of LISTENER_WORDS) {
+			if (pattern.test(text))
+				problems.push(`${name}: the listeners only listen — a named createServer or createSocket, never a call that reaches out`);
+		}
 	}
 	if (!isChecker) {
 		for (const [pattern, name] of BANNED_WORDS) {
