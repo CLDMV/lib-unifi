@@ -279,3 +279,68 @@ describe("the r1 should-fixes at the gate", () => {
 		expect(gate.isSessionValue(42)).toBe(false);
 	});
 });
+
+describe("the r2 gate fixes (lib-unifi#70 r2)", () => {
+	test("a failed logout closes the gate: no read goes out and no second logout is sent (M3)", async () => {
+		const fake = await startFakeConsole({
+			cert,
+			answers: {
+				"/api/auth/login": {
+					status: 200,
+					headers: { "content-type": "application/json", "set-cookie": "TOKEN=made-up-session-token-0002; Path=/" },
+					body: JSON.stringify({ meta: { rc: "ok" }, csrfToken: "made-up-csrf-token-0002" })
+				},
+				"/api/auth/logout": {
+					status: 500,
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ meta: { rc: "error" } })
+				}
+			}
+		});
+		consoles.push(fake);
+		const gate = openGate({ baseUrl: fake.url, spkiPins: [cert.pin], credentials: { ...CREDENTIALS }, site: SITE });
+		await gate.login();
+		// The gate cannot do better than stop when the console refuses the logout: the logout resolves, and the gate is closed.
+		await gate.logout();
+		// Once the logout failed, the run is over: a read goes nowhere and a second logout is refused.
+		await expect(gate.read("/api/users/self")).rejects.toThrow(/logged out/);
+		await expect(gate.logout()).rejects.toThrow(/once/);
+		const logouts = fake.requests.filter((request) => request.path === "/api/auth/logout");
+		expect(logouts).toHaveLength(1);
+		expect(fake.requests.filter((request) => request.path === "/api/users/self")).toHaveLength(0);
+	});
+
+	test("a logout that never answers also closes the gate (M3)", async () => {
+		const fake = await startFakeConsole({ cert, hang: ["/api/auth/logout"] });
+		consoles.push(fake);
+		const gate = openGate({
+			baseUrl: fake.url,
+			spkiPins: [cert.pin],
+			credentials: { ...CREDENTIALS },
+			site: SITE,
+			readTimeoutMs: 300
+		});
+		await gate.login();
+		await expect(gate.logout()).rejects.toThrow();
+		await expect(gate.read("/api/users/self")).rejects.toThrow(/logged out/);
+		await expect(gate.logout()).rejects.toThrow(/once/);
+		const logouts = fake.requests.filter((request) => request.path === "/api/auth/logout");
+		expect(logouts).toHaveLength(1);
+		expect(fake.requests.filter((request) => request.path === "/api/users/self")).toHaveLength(0);
+	});
+
+	test("a login that fails in transport closes the gate: no read goes out (L1)", async () => {
+		const fake = await startFakeConsole({ cert, hang: ["/api/auth/login"] });
+		consoles.push(fake);
+		const gate = openGate({
+			baseUrl: fake.url,
+			spkiPins: [cert.pin],
+			credentials: { ...CREDENTIALS },
+			site: SITE,
+			readTimeoutMs: 300
+		});
+		await expect(gate.login()).rejects.toThrow();
+		await expect(gate.read("/api/users/self")).rejects.toThrow(/login failed/);
+		expect(fake.requests.filter((request) => request.path === "/api/users/self")).toHaveLength(0);
+	});
+});

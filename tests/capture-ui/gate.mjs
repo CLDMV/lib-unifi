@@ -155,13 +155,22 @@ export function openGate({ baseUrl, spkiPins, credentials, site, mode = "exact",
 		if (loggedOut) throw new Error("logged out: the run is over");
 		// The flag goes up before the send: a failed login ends the run, and there is no second login (lib-unifi#70 r1 should-fix 12).
 		loggedIn = true;
-		const response = await send({
-			url: "/api/auth/login",
-			method: "POST",
-			headers: { Accept: "application/json", "Content-Type": "application/json" },
-			body: JSON.stringify({ username: credentials.username, password: credentials.password })
-		});
-		const body = await readBody(response);
+		let response;
+		let body;
+		try {
+			response = await send({
+				url: "/api/auth/login",
+				method: "POST",
+				headers: { Accept: "application/json", "Content-Type": "application/json" },
+				body: JSON.stringify({ username: credentials.username, password: credentials.password })
+			});
+			body = await readBody(response);
+		} catch (err) {
+			// A login that never comes back ends the run just as a refusal does (lib-unifi#70 r2 L1): a timeout, a TLS error or an
+			// over-limit body is a failed login, and no read goes out after it.
+			loginFailed = true;
+			throw err;
+		}
 		if (!response.ok) {
 			loginFailed = true;
 			throw new Error(`the login was refused (status ${response.status})`);
@@ -179,11 +188,13 @@ export function openGate({ baseUrl, spkiPins, credentials, site, mode = "exact",
 	const logout = async () => {
 		if (!loggedIn) throw new Error("logout without a login");
 		if (loggedOut) throw new Error("the gate logs out once");
+		// The flag goes up before the send (lib-unifi#70 r2 M3): once the logout is attempted, the run is over — a logout the
+		// console refuses or never answers leaves no session to use, so no read and no second logout may go out after it.
+		loggedOut = true;
 		const headers = { Accept: "application/json", "Content-Type": "application/json" };
 		if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
 		const response = await send({ url: "/api/auth/logout", method: "POST", headers });
 		await readBody(response).catch(() => {});
-		loggedOut = true;
 		closeFetch();
 		return { ok: true };
 	};
