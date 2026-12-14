@@ -35,7 +35,7 @@ const MUTANTS = [
 	{
 		name: "waitfor-drops-failures",
 		file: join(root, "tests", "capture-ui", "proof.mjs"),
-		from: "\t\tfailures.push(message);\n\t\treturn false;",
+		from: "\tfailures.push(message);\n\treturn false;",
 		to: "\t\treturn false;",
 		why: "a waitFor that never records its failure lets every timeout pass silently"
 	},
