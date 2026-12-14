@@ -128,8 +128,8 @@ describe("the proof fails closed (lib-unifi#70 r1 should-fix 1)", () => {
 		const proof = await runProof({ tmpdir: scratch, contextBuilder: (browser) => buildContext(browser, {}) });
 		expect(proof.ok).toBe(false);
 		expect(proof.failures.length, proof.failures.join("\n")).toBeGreaterThan(0);
-		// With no proxy the unrouted attempts go straight to the listener: the routes-off phase says so.
-		expect(proof.failures.join("\n")).toContain("with the routes off, something reached the listener");
+		// With no proxy nothing reaches anywhere: the dead proxy saw nothing, so the attempts prove nothing.
+		expect(proof.failures.join("\n")).toContain("the dead proxy saw nothing at all");
 	}, 180000);
 
 	test("a context with no route handler makes the proof fail: the attempts are never seen", async () => {
