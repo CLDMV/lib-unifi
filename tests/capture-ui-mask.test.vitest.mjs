@@ -53,7 +53,7 @@ describe("secrets never reach the page", () => {
 					}
 				]
 			},
-			{ tokens: [P.cookieToken, P.csrf] }
+			{ isSessionValue: (text) => [P.cookieToken, P.csrf].includes(text) }
 		);
 		const row = body.data[0];
 		expect(row.x_password).not.toBe(P.passphrase);
@@ -70,10 +70,20 @@ describe("secrets never reach the page", () => {
 		expect(row.name).toBe(P.person);
 	});
 
+	test("the bare cookie value after the = is replaced too (lib-unifi#70 r1 should-fix 7)", () => {
+		const isSessionValue = (text) => text === "TOKEN=made-up-session-cookie-0001" || text === "made-up-session-cookie-0001";
+		const { body } = maskForPage(
+			{ data: [{ note: "made-up-session-cookie-0001", other: "TOKEN=made-up-session-cookie-0001" }] },
+			{ isSessionValue }
+		);
+		expect(body.data[0].note).not.toBe("made-up-session-cookie-0001");
+		expect(body.data[0].other).not.toBe("TOKEN=made-up-session-cookie-0001");
+	});
+
 	test("a text equal to the session cookie, its token or the csrf token is replaced wherever it sits", () => {
 		const { body } = maskForPage(
 			{ data: [{ note: P.cookieToken, other: P.csrf, deep: { value: P.cookieToken } }] },
-			{ tokens: [P.cookieToken, P.csrf] }
+			{ isSessionValue: (text) => [P.cookieToken, P.csrf].includes(text) }
 		);
 		const row = body.data[0];
 		expect(row.note).not.toBe(P.cookieToken);

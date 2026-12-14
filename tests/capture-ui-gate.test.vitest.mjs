@@ -241,3 +241,41 @@ describe("the per-read limits", () => {
 		await expect(gate2.read(`/proxy/network/api/s/${SITE}/stat/device`)).rejects.toThrow(/timed out|too long/);
 	});
 });
+
+describe("the r1 should-fixes at the gate", () => {
+	test("a failed login cannot be followed by a second login (lib-unifi#70 r1 should-fix 12)", async () => {
+		const fake = await startFakeConsole({
+			cert,
+			answers: {
+				"/api/auth/login": { status: 401, headers: { "content-type": "application/json" }, body: JSON.stringify({ meta: { rc: "error" } }) }
+			}
+		});
+		consoles.push(fake);
+		const gate = openGate({ baseUrl: fake.url, spkiPins: [cert.pin], credentials: { ...CREDENTIALS }, site: SITE });
+		await expect(gate.login()).rejects.toThrow(/refused/);
+		await expect(gate.login()).rejects.toThrow("the gate logs in once");
+		// A read is refused too: the run is over.
+		await expect(gate.read(`/proxy/network/api/s/${SITE}/stat/sysinfo`)).rejects.toThrow();
+	});
+
+	test("the gate gives the mask a session check, not the values (lib-unifi#70 r1 should-fix 7)", async () => {
+		const { gate } = await open({
+			answers: {
+				"/api/auth/login": {
+					status: 200,
+					headers: { "content-type": "application/json", "set-cookie": "TOKEN=made-up-session-token-0001; Path=/" },
+					body: JSON.stringify({ meta: { rc: "ok" }, csrfToken: "made-up-csrf-token-0001" })
+				}
+			}
+		});
+		expect(gate).not.toHaveProperty("session");
+		// The cookie header, the bare value after the =, and the csrf token are the session's own; nothing else is.
+		expect(gate.isSessionValue("TOKEN=made-up-session-token-0001")).toBe(true);
+		expect(gate.isSessionValue("made-up-session-token-0001")).toBe(true);
+		expect(gate.isSessionValue("made-up-csrf-token-0001")).toBe(true);
+		expect(gate.isSessionValue("made-up-session-token-0002")).toBe(false);
+		expect(gate.isSessionValue("TOKEN=made-up-session-token-0002")).toBe(false);
+		expect(gate.isSessionValue("")).toBe(false);
+		expect(gate.isSessionValue(42)).toBe(false);
+	});
+});

@@ -16,8 +16,9 @@
 /**
  * @fileoverview What the capture tool's page gets (DESIGN-70, "What the page gets", R4 and R5): secrets replaced with the type kept,
  * made-up rows that replace all real rows on the named list paths, client-shaped rows in unknown answers handed over empty, and the
- * made-up client whose fixed address sits inside its real network's subnet while the network's own id is kept. Pure functions over
- * in-memory answers; nothing here reaches a console or a browser.
+ * made-up client whose fixed address sits inside its real network's subnet while the network's own id is kept. The session's values
+ * are not held here: the gate hands over a check (`isSessionValue`) and the mask asks it (lib-unifi#70 r1 should-fix 7). Pure
+ * functions over in-memory answers; nothing here reaches a console or a browser.
  */
 
 import { REPLACED_LISTS, DEVICE_READS, MADE_UP_MACS, MADE_UP_NAME_PREFIX } from "./reads-data.mjs";
@@ -42,9 +43,9 @@ const SECRET_STAND_IN_NUMBER = 0;
 const KEPT_WORDS =
 	/^(?:online|offline|wired|wireless|forward|a|aaaa|cname|txt|srv|mx|ns|udm|uap|usw|ugw|ucg|active|inactive|enabled|disabled)$/i;
 
-function maskValue(value, key, tokens, seen = new Set()) {
+function maskValue(value, key, isSessionValue, seen = new Set()) {
 	if (typeof value === "string") {
-		if (tokens.some((token) => token !== "" && value.includes(token))) return SECRET_STAND_IN;
+		if (isSessionValue(value)) return SECRET_STAND_IN;
 		if (isSecretKey(key)) return SECRET_STAND_IN;
 		return value;
 	}
@@ -56,7 +57,7 @@ function maskValue(value, key, tokens, seen = new Set()) {
 	if (seen.has(value)) return "[circular]";
 	seen.add(value);
 	const out = Array.isArray(value) ? [] : {};
-	for (const [k, v] of Object.entries(value)) out[k] = maskValue(v, k, tokens, seen);
+	for (const [k, v] of Object.entries(value)) out[k] = maskValue(v, k, isSessionValue, seen);
 	seen.delete(value);
 	return out;
 }
@@ -122,7 +123,7 @@ function madeUpFrom(realRow, { index = 0, mac, networks = [] } = {}) {
 		} else if (typeof value === "string") {
 			row[key] = madeUpName();
 		} else if (value !== null && typeof value === "object") {
-			row[key] = maskValue(value, key, []);
+			row[key] = maskValue(value, key, () => false);
 		} else {
 			row[key] = value;
 		}
@@ -161,10 +162,13 @@ export function buildMadeUpRows({ kind, real = [], networks = [] }) {
  * look like clients is handed over empty. A single-record request for a real id on a replaced list path is refused; one for a
  * made-up id is answered by the tool with that very row.
  * @param {unknown} body the parsed answer, in memory only
- * @param {{ path?: string, site?: string, tokens?: string[], networks?: { _id: string, ip_subnet: string }[], madeUpIds?: string[], madeUpRows?: { clients?: unknown[], radius?: unknown[], dns?: unknown[] } }} context
+ * @param {{ path?: string, site?: string, isSessionValue?: (text: string) => boolean, networks?: { _id: string, ip_subnet: string }[], madeUpIds?: string[], madeUpRows?: { clients?: unknown[], radius?: unknown[], dns?: unknown[] } }} context
  * @returns {{ body: unknown, rows?: unknown[] }}
  */
-export function maskForPage(body, { path = "", site = "", tokens = [], networks = [], madeUpIds = [], madeUpRows = {} } = {}) {
+export function maskForPage(
+	body,
+	{ path = "", site = "", isSessionValue = () => false, networks = [], madeUpIds = [], madeUpRows = {} } = {}
+) {
 	const replacedList = isReplacedListPath(path, site);
 	const list = Array.isArray(body) ? body : Array.isArray(body?.data) ? body.data : null;
 	const single =
@@ -181,7 +185,9 @@ export function maskForPage(body, { path = "", site = "", tokens = [], networks 
 			const own = [...(madeUpRows.clients ?? []), ...(madeUpRows.radius ?? []), ...(madeUpRows.dns ?? [])].find((row) =>
 				[row?.mac, row?._id, row?.id, row?.name].some((value) => value !== undefined && String(value) === id)
 			);
-			const row = own ? maskValue(own, "", tokens) : madeUpFrom(single, { mac: MADE_UP_MACS.includes(id) ? id : undefined, networks });
+			const row = own
+				? maskValue(own, "", isSessionValue)
+				: madeUpFrom(single, { mac: MADE_UP_MACS.includes(id) ? id : undefined, networks });
 			return { body: singleReplace(body, row), rows: [row] };
 		}
 		throw new Error("a single record for a real id on a replaced list path is refused; the tool answers its own rows only");
@@ -208,7 +214,7 @@ export function maskForPage(body, { path = "", site = "", tokens = [], networks 
 		return { body: Array.isArray(body) ? [] : counts, rows: [] };
 	}
 
-	return { body: maskValue(body, "", tokens), rows: list ?? undefined };
+	return { body: maskValue(body, "", isSessionValue), rows: list ?? undefined };
 }
 
 /** Which kind of made-up row a replaced list path wants. */

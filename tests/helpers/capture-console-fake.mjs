@@ -85,8 +85,17 @@ export async function startFakeConsole({ cert, answers = {}, hang = [] }) {
 	return { url: `https://127.0.0.1:${port}`, requests, connections: () => connections, close };
 }
 
-/** Picks the answer for a request path: the login and logout by path, then the longest matching suffix, then the default. */
+/** Picks the answer for a request path: the answers map first (so a test can refuse the login), then the login and logout by
+ * path, then the default. */
 function answerFor(pathname, answers) {
+	const normalize = (answer) => ({
+		status: answer.status ?? 200,
+		headers: { "content-type": "application/json", ...answer.headers },
+		body: typeof answer.body === "string" ? answer.body : JSON.stringify(answer.body)
+	});
+	const keys = Object.keys(answers).sort((a, b) => b.length - a.length);
+	const key = keys.find((candidate) => pathname.endsWith(candidate));
+	if (key) return normalize(answers[key]);
 	if (pathname === "/api/auth/login") {
 		return {
 			status: 200,
@@ -97,12 +106,5 @@ function answerFor(pathname, answers) {
 	if (pathname === "/api/auth/logout") {
 		return { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ meta: { rc: "ok" } }) };
 	}
-	const keys = Object.keys(answers).sort((a, b) => b.length - a.length);
-	const key = keys.find((candidate) => pathname.endsWith(candidate));
-	const answer = key ? answers[key] : DEFAULT_ANSWER;
-	return {
-		status: answer.status ?? 200,
-		headers: { "content-type": "application/json", ...answer.headers },
-		body: typeof answer.body === "string" ? answer.body : JSON.stringify(answer.body)
-	};
+	return normalize(DEFAULT_ANSWER);
 }

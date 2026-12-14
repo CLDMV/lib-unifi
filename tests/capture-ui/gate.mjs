@@ -80,13 +80,32 @@ export function openGate({ baseUrl, spkiPins, credentials, site, mode = "exact",
 		}
 	};
 
-	/** The answer's text, refused when it is over the per-read limit. */
+	/**
+	 * The answer's text, refused when it is over the per-read limit. The limit holds while the answer streams, not after it is
+	 * buffered (lib-unifi#70 r1 should-fix 12): the read stops as soon as the running total passes 20 MB.
+	 */
 	const readBody = async (response) => {
-		const buffer = await response.arrayBuffer();
-		if (buffer.byteLength > READ_BODY_LIMIT) {
-			throw new Error(`the answer is over ${Math.round(READ_BODY_LIMIT / (1024 * 1024))} MB; refused`);
+		const over = `the answer is over ${Math.round(READ_BODY_LIMIT / (1024 * 1024))} MB; refused`;
+		const reader = response.body?.getReader?.();
+		if (!reader) {
+			const buffer = await response.arrayBuffer();
+			if (buffer.byteLength > READ_BODY_LIMIT) throw new Error(over);
+			return new TextDecoder().decode(buffer);
 		}
-		return new TextDecoder().decode(buffer);
+		const decoder = new TextDecoder();
+		let total = 0;
+		let text = "";
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			total += value?.byteLength ?? 0;
+			if (total > READ_BODY_LIMIT) {
+				await reader.cancel().catch(() => {});
+				throw new Error(over);
+			}
+			text += decoder.decode(value, { stream: true });
+		}
+		return text + decoder.decode();
 	};
 
 	/** The gate's own headers for a read: Accept and the session cookie. A header from the page is never forwarded. */
@@ -132,6 +151,8 @@ export function openGate({ baseUrl, spkiPins, credentials, site, mode = "exact",
 	const login = async () => {
 		if (loggedIn) throw new Error("the gate logs in once");
 		if (loggedOut) throw new Error("logged out: the run is over");
+		// The flag goes up before the send: a failed login ends the run, and there is no second login (lib-unifi#70 r1 should-fix 12).
+		loggedIn = true;
 		const response = await send({
 			url: "/api/auth/login",
 			method: "POST",
@@ -146,7 +167,6 @@ export function openGate({ baseUrl, spkiPins, credentials, site, mode = "exact",
 		} catch {
 			csrfToken = null;
 		}
-		loggedIn = true;
 		return { ok: true };
 	};
 
@@ -167,8 +187,19 @@ export function openGate({ baseUrl, spkiPins, credentials, site, mode = "exact",
 		login,
 		read,
 		logout,
-		/** The session's own tokens, for the mask's token-equality rule. Nothing else of the session leaves the gate. */
-		session: () => ({ cookie, csrfToken }),
+		/**
+		 * True when a string is one of the session's own values: the csrf token, the session cookie's header, or the bare cookie
+		 * value after the `=` (lib-unifi#70 r1 should-fix 7). The mask asks this instead of holding the values itself; nothing else
+		 * of the session leaves the gate.
+		 */
+		isSessionValue: (text) => {
+			if (typeof text !== "string" || text === "") return false;
+			if (csrfToken && text === csrfToken) return true;
+			if (!cookie) return false;
+			if (text === cookie) return true;
+			const eq = cookie.indexOf("=");
+			return eq !== -1 && text === cookie.slice(eq + 1);
+		},
 		blocked: () => [...blockedList],
 		close: closeFetch
 	};

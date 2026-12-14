@@ -25,7 +25,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeCert } from "./helpers/tls-cert.mjs";
-import { runProof, attemptInPage, ATTEMPTS } from "./capture-ui/proof.mjs";
+import { runProof, attemptInPage, ATTEMPTS, PROOF_PAGE } from "./capture-ui/proof.mjs";
 import { launchCaptureBrowser, buildContext } from "./capture-ui/browser.mjs";
 import { startDeadProxy, startTestListener } from "./capture-ui/listeners.mjs";
 
@@ -128,19 +128,25 @@ describe("the proof fails closed (lib-unifi#70 r1 should-fix 1)", () => {
 		const proof = await runProof({ tmpdir: scratch, contextBuilder: (browser) => buildContext(browser, {}) });
 		expect(proof.ok).toBe(false);
 		expect(proof.failures.length, proof.failures.join("\n")).toBeGreaterThan(0);
-		expect(proof.failures.join("\n")).toContain("the listener got");
-	}, 120000);
+		// With no proxy the unrouted attempts go straight to the listener: the routes-off phase says so.
+		expect(proof.failures.join("\n")).toContain("with the routes off, something reached the listener");
+	}, 180000);
 
 	test("a context with no route handler makes the proof fail: the attempts are never seen", async () => {
 		const proof = await runProof({
 			tmpdir: scratch,
-			contextBuilder: async (browser, options) => {
-				const context = await buildContext(browser, options);
+			contextBuilder: async (browser, { proxyPort, pageUrl }) => {
+				const context = await buildContext(browser, { proxyPort });
+				// The proof page's own load is answered locally (its script binds the page's fetch); every other request is left
+				// unrouted, which is the setup the proof must catch: the attempts are never seen by any route handler.
+				await context.route(`${pageUrl}/*`, (route) =>
+					route.fulfill({ status: 200, contentType: "text/html", headers: { "cache-control": "no-store" }, body: PROOF_PAGE })
+				);
 				return Object.assign(Object.create(context), { route: async () => {}, unroute: async () => {} });
 			}
 		});
 		expect(proof.ok).toBe(false);
 		expect(proof.failures.length, proof.failures.join("\n")).toBeGreaterThan(0);
 		expect(proof.failures.join("\n")).toContain("the route handler never saw");
-	}, 120000);
+	}, 180000);
 });

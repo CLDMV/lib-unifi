@@ -312,7 +312,8 @@ export async function runCapture({
 	const blockedWrites = [];
 	const seenPaths = [];
 	const values = new Set();
-	let seenAfterLogout = 0;
+	let lateAnswered = 0;
+	let lateBlocked = 0;
 	const latePaths = [];
 	let logoutAt = Infinity;
 	let boundary = null;
@@ -365,7 +366,8 @@ export async function runCapture({
 	try {
 		await gate.login();
 
-		// The two role reads, before the browser gets its first answer.
+		// The two role reads, before the browser gets its first answer. A stop here goes through the one tail below — the output
+		// is written whatever happened, and the caller's TMPDIR is restored (lib-unifi#70 r1, the run's own structure).
 		const self = await gate.read("/api/users/self");
 		const networkSelf = await gate.read(`/proxy/network/api/s/${site}/self`);
 		const selfAnswer = JSON.parse(self.body);
@@ -375,89 +377,96 @@ export async function runCapture({
 			io.log?.(
 				`capture: discovery stops; the role reads do not open it: ${roleReport({ self: selfAnswer, networkSelf: networkSelfAnswer }) || "no role field found"}`
 			);
-			exitCode = EXIT.stopped;
-			return exitCode;
+			stop(EXIT.stopped, "discovery stops: the role reads do not open the run");
 		}
-		roleWord = roleWordOf(networkSelfAnswer);
-		// The role prints only as a known word, else {word} (lib-unifi#70 r1 M3) — on the screen as in the file.
-		io.log?.(`capture: mode ${mode}, role: ${ROLE_KNOWN_WORDS.includes(String(roleWord).toLowerCase()) ? roleWord : "{word}"}`);
 
-		// The version and the networks, for the output and the made-up rows' subnet; both stay in memory.
-		const sysinfo = await gate.read(`/proxy/network/api/s/${site}/stat/sysinfo`);
-		version = versionOf(JSON.parse(sysinfo.body));
-		const networkAnswer = await gate.read(`/proxy/network/api/s/${site}/rest/networkconf`);
-		const networks = (JSON.parse(networkAnswer.body)?.data ?? []).filter((row) => row?._id && row?.ip_subnet);
+		if (!stopped) {
+			roleWord = roleWordOf(networkSelfAnswer);
+			// The role prints only as a known word, else {word} (lib-unifi#70 r1 M3) — on the screen as in the file.
+			io.log?.(`capture: mode ${mode}, role: ${ROLE_KNOWN_WORDS.includes(String(roleWord).toLowerCase()) ? roleWord : "{word}"}`);
 
-		// The made-up rows: two clients, one RADIUS user, one Forward Domain. Their ids are answered by the tool, never sent.
-		const madeUpRows = {
-			clients: buildMadeUpRows({ kind: "clients", real: [], networks }).rows,
-			radius: buildMadeUpRows({ kind: "radius", real: [], networks }).rows,
-			dns: buildMadeUpRows({ kind: "dns", real: [], networks }).rows
-		};
-		const [radius] = madeUpRows.radius;
-		const [dns] = madeUpRows.dns;
-		const madeUpIds = [...madeUpRows.clients, radius, dns].flatMap((row) => [row.mac, row.name, row._id, row.id].filter(Boolean));
-		const ours = [...new Set([...madeUpRows.clients, radius, dns].flatMap((row) => [row.name, row.mac, row.fixed_ip].filter(Boolean)))];
+			// The version and the networks, for the output and the made-up rows' subnet; both stay in memory.
+			const sysinfo = await gate.read(`/proxy/network/api/s/${site}/stat/sysinfo`);
+			version = versionOf(JSON.parse(sysinfo.body));
+			const networkAnswer = await gate.read(`/proxy/network/api/s/${site}/rest/networkconf`);
+			const networks = (JSON.parse(networkAnswer.body)?.data ?? []).filter((row) => row?._id && row?.ip_subnet);
 
-		const session = gate.session();
-		boundary = await wirePage({
-			context,
-			gate,
-			site,
-			mode,
-			tokens: [session.cookie, session.csrfToken].filter(Boolean),
-			networks,
-			madeUpIds,
-			madeUpRows,
-			onSeen: (entry) => {
-				const url = new URL(entry.url);
-				seenPaths.push(`${url.pathname}${url.search}`);
-				if (Date.now() > logoutAt) {
-					seenAfterLogout++;
-					latePaths.push(url.pathname);
+			// The made-up rows: two clients, one RADIUS user, one Forward Domain. Their ids are answered by the tool, never sent.
+			const madeUpRows = {
+				clients: buildMadeUpRows({ kind: "clients", real: [], networks }).rows,
+				radius: buildMadeUpRows({ kind: "radius", real: [], networks }).rows,
+				dns: buildMadeUpRows({ kind: "dns", real: [], networks }).rows
+			};
+			const [radius] = madeUpRows.radius;
+			const [dns] = madeUpRows.dns;
+			const madeUpIds = [...madeUpRows.clients, radius, dns].flatMap((row) => [row.mac, row.name, row._id, row.id].filter(Boolean));
+			const ours = [...new Set([...madeUpRows.clients, radius, dns].flatMap((row) => [row.name, row.mac, row.fixed_ip].filter(Boolean)))];
+
+			boundary = await wirePage({
+				context,
+				gate,
+				site,
+				mode,
+				isSessionValue: gate.isSessionValue,
+				networks,
+				madeUpIds,
+				madeUpRows,
+				onSeen: (entry) => {
+					seenPaths.push(`${new URL(entry.url).pathname}${new URL(entry.url).search}`);
+				},
+				onAnswer: (entry) => {
+					if (Date.now() > logoutAt) {
+						lateAnswered++;
+						latePaths.push(new URL(entry.url).pathname);
+					}
+					// The words are the raw answer's strings, for the new-name note only; they never reach the output.
+					const { words, ...answer } = entry;
+					answers.push({ step: boundary?.counts().step ?? 0, ...answer });
+					for (const word of words ?? []) values.add(word);
+				},
+				onBlocked: (entry) => {
+					blockedWrites.push(entry);
+					if (Date.now() > logoutAt) {
+						lateBlocked++;
+						latePaths.push(new URL(entry.url).pathname);
+					}
 				}
-			},
-			onAnswer: (entry) => {
-				answers.push({ step: boundary?.counts().step ?? 0, ...entry });
-				for (const word of entry.words ?? []) values.add(word);
-			},
-			onBlocked: (entry) => blockedWrites.push(entry)
-		});
-
-		// The UI. If the page shows a login form anyway, stop.
-		page = await context.newPage();
-		await page.goto(`${BASE_URL}/`, { waitUntil: "load", timeout: 60000 });
-		const loginForm = await page
-			.locator("input[type=password]")
-			.first()
-			.isVisible()
-			.catch(() => false);
-		if (loginForm) {
-			io.error?.("capture: the page shows a login form; the run stops");
-			exitCode = EXIT.stopped;
-			return exitCode;
-		}
-
-		// The steps, with the run's own time limit. A step's own limit ends the step; the run's limit ends the run. A signal ends
-		// the run before the next step starts (lib-unifi#70 r1 M1).
-		const deadline = Date.now() + RUN_LIMIT_MS;
-		for (const step of STEPS) {
-			if (Date.now() > deadline) {
-				stop(EXIT.stopped, "the run reached its 10 minute limit");
-				break;
-			}
-			if (stopped) break;
-			boundary.nextStep();
-			await runStep({
-				page,
-				step,
-				ours,
-				onEvent: (event) => io.log?.(`capture: ${step.name}: ${event.kind}${event.word ? ` (${event.word})` : ""}`)
 			});
-			const ended = boundary.end();
-			if (ended?.scope === "run") {
-				stop(EXIT.stopped, `a run limit was reached: ${ended.message}`);
-				break;
+
+			// The UI. If the page shows a login form anyway, stop.
+			page = await context.newPage();
+			await page.goto(`${BASE_URL}/`, { waitUntil: "load", timeout: 60000 });
+			const loginForm = await page
+				.locator("input[type=password]")
+				.first()
+				.isVisible()
+				.catch(() => false);
+			if (loginForm) {
+				io.error?.("capture: the page shows a login form; the run stops");
+				stop(EXIT.stopped, "the page shows a login form; the run stops");
+			}
+
+			// The steps, with the run's own time limit. A step's own limit ends the step; the run's limit ends the run. A signal ends
+			// the run before the next step starts (lib-unifi#70 r1 M1).
+			const deadline = Date.now() + RUN_LIMIT_MS;
+			for (const step of STEPS) {
+				if (Date.now() > deadline) {
+					stop(EXIT.stopped, "the run reached its 10 minute limit");
+					break;
+				}
+				if (stopped) break;
+				boundary.nextStep();
+				await runStep({
+					page,
+					step,
+					ours,
+					onEvent: (event) => io.log?.(`capture: ${step.name}: ${event.kind}${event.word ? ` (${event.word})` : ""}`)
+				});
+				const ended = boundary.end();
+				if (ended?.scope === "run") {
+					stop(EXIT.stopped, `a run limit was reached: ${ended.message}`);
+					break;
+				}
 			}
 		}
 	} catch (err) {
@@ -471,11 +480,15 @@ export async function runCapture({
 			io.log?.(`capture: ${stopped.message}`);
 			exitCode = stopped.code;
 		}
-		if (seenAfterLogout > 0) {
+		// Exit 4 stays for anything that got through; a read the boundary refused after the logout is a refused late read, reported
+		// and not an exit (lib-unifi#70 r1 should-fix 10).
+		if (lateAnswered > 0) {
 			io.error?.(
-				`capture: ${seenAfterLogout} request(s) were seen after the logout; the block did not hold: ${[...new Set(latePaths)].join(", ")}`
+				`capture: ${lateAnswered} read(s) were answered after the logout; the block did not hold: ${[...new Set(latePaths)].join(", ")}`
 			);
 			exitCode = EXIT.block;
+		} else if (lateBlocked > 0) {
+			io.log?.(`capture: ${lateBlocked} request(s) after the logout were refused as late reads: ${[...new Set(latePaths)].join(", ")}`);
 		}
 	}
 

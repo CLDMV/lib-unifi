@@ -37,7 +37,7 @@ const EFFECT_TIMEOUT_MS = 4000;
  * The proof page: a real page, small enough to read at a glance. Its script binds the page's own fetch under another name, so the
  * snippets below call it only under that name — the one-way-out check scans this file too, and it must stay clean.
  */
-const PROOF_PAGE = `<!doctype html><html><head><title>capture proof</title></head><body><p id="proof">lib-unifi capture proof page</p><script>window.pageFetch = window.fetch.bind(window);</script></body></html>`;
+export const PROOF_PAGE = `<!doctype html><html><head><title>capture proof</title></head><body><p id="proof">lib-unifi capture proof page</p><script>window.pageFetch = window.fetch.bind(window);</script></body></html>`;
 
 /**
  * One way a page can try to send. Each has its own path; a `proxy` attempt is one the route handler cannot see in this
@@ -85,7 +85,7 @@ export async function attemptInPage(page, name) {
 
 /**
  * Runs the whole proof. Returns the failures; an empty list means the block held and the run may go on.
- * @param {{ tmpdir: string, site?: string, browserEnv?: Record<string, string>, contextBuilder?: (browser: import("playwright").Browser, options: { proxyPort: number }) => Promise<import("playwright").BrowserContext> }} options
+ * @param {{ tmpdir: string, site?: string, browserEnv?: Record<string, string>, contextBuilder?: (browser: import("playwright").Browser, options: { proxyPort: number, pageUrl: string }) => Promise<import("playwright").BrowserContext> }} options
  * @returns {Promise<{ ok: boolean, failures: string[] }>}
  */
 export async function runProof({ tmpdir, site = "example-site", browserEnv, contextBuilder = buildContext } = {}) {
@@ -127,7 +127,8 @@ export async function runProof({ tmpdir, site = "example-site", browserEnv, cont
 	let webrtc = "not run";
 	try {
 		browser = await launchCaptureBrowser({ env: browserEnv, tmpdir });
-		const context = await contextBuilder(browser, { proxyPort: proxy.port });
+		// The builder also gets the proof page's own URL, so an injected builder can serve that page locally.
+		const context = await contextBuilder(browser, { proxyPort: proxy.port, pageUrl: listener.url });
 		const gate = openGate({
 			baseUrl: listener.url,
 			spkiPins: [cert.pin],
@@ -141,7 +142,7 @@ export async function runProof({ tmpdir, site = "example-site", browserEnv, cont
 			gate,
 			site,
 			mode: "discover",
-			tokens: ["proof-session-token-0001", "proof-csrf-token-0001"],
+			isSessionValue: (text) => ["proof-session-token-0001", "proof-csrf-token-0001"].includes(text),
 			networks: [],
 			madeUpIds: [],
 			onSeen: (entry) => seen.push(`${entry.method} ${new URL(entry.url).pathname}`)
