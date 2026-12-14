@@ -400,9 +400,9 @@ export function legacyOnly(capability, report) {
  * a 405). A non-strict collection's legacy lane is closed by the session alone, and its official lane only by a "none". A lane the
  * probe could not prove (a 5xx, wrong data, a timeout — the design's open list) is open. `legacyLogin` says the legacy login
  * succeeded (`hasLegacySession(caps, true)`); a legacy-form id takes the legacy lane only when the login worked — credentials that
- * are configured but refused leave the lane closed, and the call falls back (fail-closed). It is separate from `legacySession`,
- * which is the fallback flag `laneOf` reads and which a strict operation's leaf keeps false (the verdict gates that fallback, as
- * the confined plan's lane always said).
+ * are configured but refused leave the lane closed, and the call is refused at once (r4 M1), not sent anywhere else. It is separate
+ * from `legacySession`, which is the fallback flag `laneOf` reads and which a strict operation's leaf keeps false (the verdict gates
+ * that fallback, as the confined plan's lane always said).
  * @param {"official"|"legacy"} lane the lane the id's form asks for
  * @param {string} listOp the list operation the id came from
  * @param {string} probed the report's verdict for the collection
@@ -416,16 +416,18 @@ function formLaneUsable(lane, listOp, probed, options) {
 }
 
 /**
- * The lane an id-bearing operation uses for one id. The id's form picks the API first (design Q22 (a), r3): a UUID is an official id
- * and a 24-hex ObjectId or a MAC a legacy one, and the form's lane takes the call whenever its gate passes — the legacy login
- * succeeded, or the official surface exists — and the probe did not certainly close it, whatever the other lane's verdict says (the
- * official API's state is irrelevant to a legacy-form id, and the other way round). Only when the form's lane is closed (the login
- * refused, the surface absent) or certainly closed by the probe does the call fall back to the lane that returned
- * the id (recorded from every list read, per instance, not scoped to the connection token, so a re-login or a transient refusal that
- * moved the list reads to the other lane does not move the id), or to `laneOf` for an id nothing remembers. That fallback lane then
- * goes through the shape guard: a UUID is never sent to a legacy id route, and a 24-hex ObjectId never to an official one (a
- * `ValidationError` with code `VALIDATION_ID_LANE`, nothing sent). MACs are not guarded (the legacy detail reads take them, as they
- * always did).
+ * The lane an id-bearing operation uses for one id. A remembered id keeps the lane the list that returned it answered from, and then
+ * the shape guard runs — as it always did (r4 U2): the memory is read before anything else, per instance, not scoped to the
+ * connection token, so a re-login or a transient refusal that moved the list reads to the other lane does not move the id. For an id
+ * nothing remembers, the id's form picks the API (design Q22 (a), r3): a UUID is an official id and a 24-hex ObjectId or a MAC a
+ * legacy one, and the form's lane takes the call whenever its gate passes — the legacy login succeeded, or the official surface
+ * exists — and the probe did not certainly close it, whatever the other lane's verdict says (the official API's state is irrelevant
+ * to a legacy-form id, and the other way round). Only these three forms are read (r4 L3): any other id follows `laneOf`, as on dev2
+ * (Q22's "anything else to the controller API" is carried to 7c). When the form's lane is closed — the login refused, the surface
+ * absent, or the probe certainly closed it — the call is refused at once (r4 M1): the memory and `laneOf` are not consulted, and a
+ * call with an id never switches API. The memory's lane and `laneOf`'s then go through the shape guard: a UUID is never sent to a
+ * legacy id route, and a 24-hex ObjectId or a MAC never to an official one (a `ValidationError` with code `VALIDATION_ID_LANE`,
+ * nothing sent).
  *
  * Returns null when no lane names itself for the id, and the caller refuses without a request. A remembered lane that is no longer
  * usable (the probe now says the collection is not served there) is not replaced by the other lane: the walk finds no usable row and
@@ -435,20 +437,49 @@ function formLaneUsable(lane, listOp, probed, options) {
  * @param {string} id
  * @param {{ legacySession?: boolean, legacyLogin?: boolean, officialSession?: boolean }} [options]
  * @returns {Promise<"official"|"legacy"|null>}
- * @throws {ValidationError} VALIDATION_ID_LANE when the id's format does not fit the fallback lane
+ * @throws {ValidationError} VALIDATION_ID_LANE when the id's format does not fit the lane, or the id's own lane is closed
  */
 export async function laneForId(listOp, probed, id, options = {}) {
 	const text = String(id).trim();
+	// A remembered id keeps its remembered lane, and the shape guard runs on it (r4 U2) — the form rule decides only for an id
+	// nothing remembers.
+	const remembered = idLanes.get(composedSettings().site, collectionOf(listOp), text);
+	if (remembered) return guardedLane(remembered, text);
 	// The form's two legacy shapes are the controller's own ids: the 24-hex `_id`, and the MAC the legacy detail reads are
-	// addressed by (normalizeMac is the readers' own MAC test). Anything else is formless and falls back to the remembered lane
-	// or `laneOf`.
+	// addressed by (normalizeMac is the readers' own MAC test). Only these three forms are read (r4 L3); anything else follows
+	// `laneOf`, as on dev2.
 	const formLane = OFFICIAL_ID.test(text) ? "official" : CONTROLLER_ID.test(text) || normalizeMac(text) !== null ? "legacy" : null;
-	if (formLane !== null && formLaneUsable(formLane, listOp, probed, options)) return formLane;
-	const lane = idLanes.get(composedSettings().site, collectionOf(listOp), text) ?? (await laneOf(listOp, probed, options));
-	// The shape guard covers a remembered lane too: an id in the other lane's format is refused whichever way the lane was chosen.
+	if (formLane !== null) {
+		// The id's own lane is closed: refuse at once (r4 M1) — the memory and `laneOf` are not consulted, and a call with an id
+		// never switches API.
+		if (!formLaneUsable(formLane, listOp, probed, options)) throw idLaneClosed(formLane);
+		return formLane;
+	}
+	return guardedLane(await laneOf(listOp, probed, options), text);
+}
+
+/**
+ * The shape guard over a lane the memory or `laneOf` chose: an id in the other lane's format is refused whichever way the lane was
+ * chosen, and a MAC never rides an official id route (r4 M1 — its own lane was unusable, or it would not have got here).
+ * @param {"official"|"legacy"} lane the lane the call is bound for
+ * @param {string} text the trimmed id
+ * @returns {"official"|"legacy"|null} the lane, when the id's format fits it
+ * @throws {ValidationError} VALIDATION_ID_LANE
+ */
+function guardedLane(lane, text) {
 	if (lane === "legacy" && OFFICIAL_ID.test(text)) throw idLaneError("official", "legacy");
-	if (lane === "official" && CONTROLLER_ID.test(text)) throw idLaneError("legacy", "official");
+	if (lane === "official" && (CONTROLLER_ID.test(text) || normalizeMac(text) !== null)) throw idLaneError("legacy", "official");
 	return lane;
+}
+
+/**
+ * The refusal when the id's own lane is closed (r4 M1): the form names the lane, and the lane cannot take the call — the login is
+ * refused, the surface is absent, or the probe certainly closed it. Nothing is sent, and the memory and `laneOf` are not consulted.
+ * @param {"official"|"legacy"} lane the lane the id's form names
+ * @returns {ValidationError} VALIDATION_ID_LANE
+ */
+function idLaneClosed(lane) {
+	return new ValidationError("VALIDATION_ID_LANE", `this id is in the ${lane} format and the ${lane} lane is closed to it`);
 }
 
 /**

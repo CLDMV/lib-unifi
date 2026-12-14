@@ -129,8 +129,9 @@ export default routes({ name: "base", app: "network", api: "controller", surface
 		family: "devices:stat",
 		method: "GET",
 		path: "api/s/{site}/stat/device",
-		// What the answer can't do without (lib-unifi#63 step 7a): a list at `data` with at least one row that has a MAC.
-		valid: { list: "data", row: { mac: "mac" } },
+		// What the answer can't do without (lib-unifi#63 step 7a): a list at `data` with at least one row that has a MAC. The device
+		// row's own shape (r4 L1): the device reader reads `macAddress`, then `mac`, then the ucore row's `info.mac`.
+		valid: { list: "data", row: { mac: "device-mac" } },
 		confidence: "cli",
 		sources: ["unifi-cli lib/api/map/map.mjs:70"],
 		verified: true,

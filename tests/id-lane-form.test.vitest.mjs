@@ -27,11 +27,13 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { createUnifi } from "@cldmv/lib-unifi";
 import { rowCache, walkLog, idLanes } from "../src/lib/session.mjs";
 import { fixture } from "./helpers/mock-fetch.mjs";
-import { officialRoutes, legacyRoutes, mockFetch, CONTROLLER, OFFICIAL_ROOT, SITE_ID } from "./helpers/routes.mjs";
+import { officialRoutes, legacyRoutes, mockFetch, CONTROLLER, OFFICIAL_ROOT, SITE_ID, LEGACY_ROOT } from "./helpers/routes.mjs";
 
 const BOTH_CREDS = { apiKey: "doc-api-key", legacy: { username: "digby", password: "doc-password" } };
+const LEGACY_CREDS = { legacy: { username: "digby", password: "doc-password" } };
 const SITE = `${OFFICIAL_ROOT}/sites/${SITE_ID}`;
 const PROBLEM = { statusCode: 404, statusName: "NOT_FOUND", code: "api.not-found", message: "gone" };
+const PROBLEM_LEGACY = { meta: { rc: "error", msg: "api.err.NotFound" }, data: [] };
 const OFFICIAL_NETWORK = "11111111-2222-4333-8444-555555555555";
 const LEGACY_DEVICE = "b1a2b3c4d5e6f7a8b9c0d1e2";
 
@@ -101,6 +103,57 @@ describe("the id's form picks the API (lib-unifi#63 r3)", () => {
 		await unifi.devices.get("00:00:5e:00:53:01");
 		expect(fetch.calls.slice(mark).filter((call) => call.pathname.includes("/stat/device/00:00:5e:00:53:01"))).toHaveLength(1);
 		expect(officialCalls(fetch, mark)).toEqual([]);
+		await unifi.slothlet.shutdown();
+	});
+
+	test("a strict collection whose probe closed both lanes: a legacy _id is refused, and nothing is sent (r4 L2 STRICTNONE)", async () => {
+		// The probe certainly closed both networks lanes (404 on the official page and on rest/networkconf): the verdict is none, so
+		// the legacy _id's own lane is certainly closed — the call is refused at once, and the walk's own unavailable error does not
+		// answer either.
+		const fetch = mockFetch([
+			{ path: `${SITE}/networks`, status: 404, body: PROBLEM },
+			{ path: `${LEGACY_ROOT}/s/default/rest/networkconf`, status: 404, body: PROBLEM_LEGACY },
+			...officialRoutes(),
+			...legacyRoutes({ networkconf: false })
+		]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
+		const report = await unifi.capabilities();
+		expect(report.networks).toBe("none");
+		const mark = fetch.calls.length;
+		await expect(unifi.networks.get(LEGACY_DEVICE)).rejects.toMatchObject({ code: "VALIDATION_ID_LANE" });
+		expect(fetch.calls.slice(mark)).toEqual([]);
+		await unifi.slothlet.shutdown();
+	});
+
+	test("an official surface that does not exist: a uuid is refused, and nothing is sent (r4 L2 OFFSESSION)", async () => {
+		// Legacy credentials only: the official surface is absent, so the uuid's own lane is closed — the call is refused at once,
+		// never sent to the legacy route (a uuid means nothing there). The devices read is the gate's own shape: its list op is not
+		// strict, so the session clause is the only thing that closes the official lane here.
+		const fetch = mockFetch([...legacyRoutes()]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
+		await unifi.capabilities();
+		const mark = fetch.calls.length;
+		await expect(unifi.devices.get(OFFICIAL_NETWORK)).rejects.toMatchObject({ code: "VALIDATION_ID_LANE" });
+		expect(fetch.calls.slice(mark)).toEqual([]);
+		await unifi.slothlet.shutdown();
+	});
+
+	test("a non-strict collection whose probe closed both lanes: a uuid is refused, and nothing is sent (r4 L2 OFFNONSTRICT)", async () => {
+		// Both devices lanes certainly closed at the probe (404 on stat/device and on the official page): the verdict is none, so the
+		// uuid's own lane is certainly closed — refused at once with nothing sent. The devices read is the gate's own shape: its list
+		// op is not strict, so the non-strict "none" clause is the only thing that closes the official lane here.
+		const fetch = mockFetch([
+			{ path: `${SITE}/devices`, status: 404, body: PROBLEM },
+			{ path: `${LEGACY_ROOT}/s/default/stat/device`, status: 404, body: PROBLEM_LEGACY },
+			...officialRoutes(),
+			...legacyRoutes({ devices: false })
+		]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
+		const report = await unifi.capabilities();
+		expect(report.devices).toBe("none");
+		const mark = fetch.calls.length;
+		await expect(unifi.devices.get(OFFICIAL_NETWORK)).rejects.toMatchObject({ code: "VALIDATION_ID_LANE" });
+		expect(fetch.calls.slice(mark)).toEqual([]);
 		await unifi.slothlet.shutdown();
 	});
 });

@@ -94,18 +94,21 @@ const firstText = (...values) => {
 /**
  * Whether a list entry has the field the row can't do without (`row.valid.row` maps the field name to its shape). A MAC is the
  * required field because that is what the readers match on (lib-unifi#63 step 7a, r2 M5): an entry whose MAC the readers cannot
- * normalise does not count — a list where no row carries one is wrong data, not a list the reader skips row by row. The MAC is read
- * the way the device reader reads it (r3 L4): `macAddress`, then `mac`, then the ucore row's `info.mac` — a `stat/device` answer
- * whose rows carry only `info.mac` is readable, so it counts. Any other shape is a non-empty string. An entry without the field is
- * dropped by the reader, as it is dropped today.
+ * normalise does not count — a list where no row carries one is wrong data, not a list the reader skips row by row. The client rows'
+ * shape (`mac`, on `stat/sta` and `rest/user`) reads the field the client reader reads — `row.mac` only (r4 L1): a row whose only
+ * MAC sits in `macAddress` is wrong data, because the reader would drop every row. The device row's shape (`device-mac`, on
+ * `stat/device`) reads the way the device reader reads it (r3 L4): `macAddress`, then `mac`, then the ucore row's `info.mac` — a
+ * `stat/device` answer whose rows carry only `info.mac` is readable, so it counts. Any other shape is a non-empty string. An entry
+ * without the field is dropped by the reader, as it is dropped today.
  */
 function hasField(entry, spec) {
 	const [field, shape] = Object.entries(spec)[0];
-	if (shape === "mac") {
+	if (shape === "device-mac") {
 		const info = entry.unifi_device_info_from_ucore;
 		const mac = firstText(entry.macAddress, entry.mac, info && typeof info === "object" ? info.mac : null);
 		return normalizeMac(mac ?? "") !== null;
 	}
+	if (shape === "mac") return normalizeMac(entry.mac ?? "") !== null;
 	const value = entry[field];
 	return typeof value === "string" && value.length > 0;
 }

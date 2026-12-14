@@ -109,6 +109,14 @@ describe("the data check", () => {
 		expect(classify({ body: envelope([ucore("00:00:5e:00:53:01")]) }, { row: statDevice }).outcome).toBe("answered");
 		expect(classify({ body: envelope([ucore("not a mac")]) }, { row: statDevice }).outcome).toBe("wrong-data");
 	});
+
+	test("the client rows' MAC is the field the client reader reads: only `mac` (lib-unifi#63 r4 L1)", () => {
+		// The client reader reads row.mac (normalize/client.mjs): a stat/sta row whose only MAC sits in `macAddress` is dropped by the
+		// reader, so a list of such rows is wrong data — the device row's wider read does not extend to the client lists.
+		const statSta = ROWS.find((candidate) => candidate.id === "clients.list@legacy:stat-sta");
+		expect(classify({ body: envelope([{ macAddress: "00:00:5e:00:53:01" }]) }, { row: statSta }).outcome).toBe("wrong-data");
+		expect(classify({ body: envelope([{ mac: "00:00:5e:00:53:01" }]) }, { row: statSta }).outcome).toBe("answered");
+	});
 });
 
 describe("a 200 whose text is not JSON", () => {
