@@ -35,7 +35,6 @@ describe("the exact list (an admin run)", () => {
 			`/proxy/network/api/s/${SITE}/stat/device`,
 			"/proxy/network/v2/api/site/example-site/clients/active",
 			"/proxy/network/v2/api/site/example-site/clients/history",
-			"/proxy/protect/api/bootstrap",
 			"/api/users/self",
 			"/api/system",
 			`/proxy/network/api/s/${SITE}/self`
@@ -45,15 +44,48 @@ describe("the exact list (an admin run)", () => {
 		}
 	});
 
+	test("the Protect bootstrap is not on any list (lib-unifi#70 r1 should-fix 11)", () => {
+		expect(ask("/proxy/protect/api/bootstrap").allowed).toBe(false);
+		expect(ask("/proxy/protect/api/bootstrap", { mode: "discover" }).allowed).toBe(false);
+	});
+
+	test("a data path does not end in a slash, and a second trailing slash is an empty segment (lib-unifi#70 r1 should-fix 3)", () => {
+		const slashed = ask(`/proxy/network/api/s/${SITE}/stat/sysinfo/`);
+		expect(slashed.allowed).toBe(false);
+		expect(slashed.reason).toBe("a data path does not end in a slash");
+		const doubled = ask("/network/example-site/dashboard//", { mode: "discover" });
+		expect(doubled.allowed).toBe(false);
+		expect(doubled.reason).toBe("the path has an empty or a dot segment");
+	});
+
+	test("/s/ and /site/ compare without regard to case (lib-unifi#70 r1 should-fix 3)", () => {
+		expect(ask(`/proxy/network/api/S/${SITE}/stat/whatever-new`, { mode: "discover" }).allowed).toBe(true);
+		expect(ask(`/proxy/network/api/Site/${SITE}/stat/whatever-new`, { mode: "discover" }).allowed).toBe(true);
+	});
+
+	test("a real id is refused before anything is sent; a made-up id is answered by the tool (lib-unifi#70 r1 should-fix 4)", () => {
+		const exact = ask(`/proxy/network/api/s/${SITE}/stat/user/abcdef0123456789abcdef01`);
+		expect(exact.allowed).toBe(false);
+		expect(exact.reason).toBe("the path carries a real id; only a made-up id is answered");
+		expect(ask(`/proxy/network/v2/api/site/${SITE}/user/abcdef0123456789abcdef01`).allowed).toBe(false);
+		// Discovery's wide data paths too: an id-shaped segment that is not one of the made-up rows' is refused.
+		const wide = ask(`/proxy/network/api/s/${SITE}/stat/planted/abcdef0123456789abcdef01`, { mode: "discover" });
+		expect(wide.allowed).toBe(false);
+		// A device read for a made-up MAC is answered by the tool, never sent.
+		const made = ask(`/proxy/network/api/s/${SITE}/stat/device/${MADE_UP_MACS[0]}`);
+		expect(made.allowed).toBe(true);
+		expect(made.madeUp).toBe(true);
+	});
+
 	test("{site} is the one chosen site: another site's name is refused even on a listed template", () => {
 		expect(ask("/proxy/network/api/s/other-site/stat/sysinfo").allowed).toBe(false);
 		expect(ask("/proxy/network/api/s/other-site/stat/sysinfo").reason).toMatch(/site/);
 	});
 
-	test("an id segment must match its own pattern", () => {
-		expect(ask(`/proxy/network/api/s/${SITE}/stat/device/00:00:5e:00:53:a1`).allowed).toBe(true);
+	test("an id segment must match its own pattern, and a real id is refused (lib-unifi#70 r1 should-fix 4)", () => {
+		expect(ask(`/proxy/network/api/s/${SITE}/stat/device/${MADE_UP_MACS[0]}`).madeUp).toBe(true);
 		expect(ask(`/proxy/network/api/s/${SITE}/stat/device/planted-device-id`).allowed).toBe(false);
-		expect(ask(`/proxy/network/api/s/${SITE}/stat/user/abcdef0123456789abcdef01`).allowed).toBe(true);
+		expect(ask(`/proxy/network/api/s/${SITE}/stat/user/abcdef0123456789abcdef01`).allowed).toBe(false);
 		expect(ask(`/proxy/network/api/s/${SITE}/stat/user/planted-id`).allowed).toBe(false);
 	});
 
@@ -130,7 +162,7 @@ describe("the discovery mode's wider rules", () => {
 			expect(ask(path, { mode: "discover" }).allowed, path).toBe(true);
 		}
 		expect(ask("/proxy/network/api/s/other-site/stat/whatever", { mode: "discover" }).allowed).toBe(false);
-		expect(ask("/proxy/protect/api/bootstrap", { mode: "discover" }).allowed).toBe(true);
+		expect(ask("/proxy/protect/api/bootstrap", { mode: "discover" }).allowed).toBe(false);
 		expect(ask("/api/users/self", { mode: "discover" }).allowed).toBe(true);
 		// The console's own api stays exact: an unknown path under /api/ is refused.
 		expect(ask("/api/some/new/read", { mode: "discover" }).allowed).toBe(false);

@@ -38,7 +38,6 @@ export const EXACT_READS = [
 	{ path: "/proxy/network/v2/api/site/{site}/user/{id}", queries: [], id: "hex24" },
 	{ path: "/proxy/network/api/s/{site}/rest/admin", queries: [] },
 	{ path: "/proxy/network/api/stat/admin", queries: [] },
-	{ path: "/proxy/protect/api/bootstrap", queries: [] },
 	{ path: "/proxy/network/v2/api/site/{site}/devices", queries: [] },
 	{ path: "/proxy/network/v2/api/site/{site}/device", queries: [] },
 	{ path: "/proxy/network/v2/api/site/{site}/clients/active", queries: [] },
@@ -72,15 +71,14 @@ export const DEVICE_READS = [
 	"/proxy/network/api/s/{site}/stat/device",
 	"/proxy/network/api/s/{site}/stat/device/{mac}",
 	"/proxy/network/v2/api/site/{site}/devices",
-	"/proxy/network/v2/api/site/{site}/device",
-	"/proxy/protect/api/bootstrap"
+	"/proxy/network/v2/api/site/{site}/device"
 ];
 
 /** The two prefixes discovery's data reads may range over. */
 export const DISCOVERY_PREFIXES = ["/proxy/network/api/", "/proxy/network/v2/api/"];
 
 /** The reads that stay exact in discovery: the console's own api answers the role and the system questions. */
-export const DISCOVERY_EXACT = ["/api/users/self", "/api/system", "/proxy/protect/api/bootstrap"];
+export const DISCOVERY_EXACT = ["/api/users/self", "/api/system"];
 
 /** Bad words, matched as part of the path and of the query names, in lower case with `-` and `_` removed. */
 export const BAD_WORDS = [

@@ -92,21 +92,24 @@ export function classifyRequest({ url, mode = "exact", site, method = "GET" }) {
 	if (segments.some((segment) => isMadeUpId(segment)))
 		return { allowed: true, madeUp: true, kind: "data", path: parsed.pathname, queryNames };
 
-	// The raw path's characters, before the parser normalises anything away. One trailing slash is a page address's shape, not an
-	// empty segment; an empty segment between words, or a dot segment, never passes.
-	const rawPath = url
-		.split("?")[0]
-		.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*\//i, "/")
-		.replace(/\/+$/, "");
-	const rawSegments = rawPath === "" ? [] : rawPath.replace(/^\/+/, "").split("/");
+	// The raw path's characters, before the parser normalises anything away. Empty and dot segments are checked before any slash
+	// is stripped (lib-unifi#70 r1 should-fix 3), so a second trailing slash cannot hide one; exactly one trailing slash is a page
+	// address's shape, and never a data path's.
+	const rawPath = url.split("?")[0].replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*\//i, "/");
+	const hasTrailingSlash = rawPath.endsWith("/") && rawPath !== "/";
+	const stripped = hasTrailingSlash ? rawPath.slice(0, -1) : rawPath;
+	const rawSegments = stripped === "/" ? [] : stripped.replace(/^\/+/, "").split("/");
 	if (/%|\\|;/.test(rawPath)) return refused("the path holds a %, a backslash or a semicolon");
 	if (rawSegments.some((segment) => segment === "" || segment === "." || segment === ".."))
 		return refused("the path has an empty or a dot segment");
 
-	const exact = matchExact(parsed.pathname, site);
+	// The match runs on the stripped path, so a trailing slash on a data path is refused by name (lib-unifi#70 r1 should-fix 3).
+	const exact = matchExact(stripped, site);
 	if (exact?.siteMismatch) return refused("the site in the path is not the chosen one");
 	if (exact) {
 		if (method !== "GET") return refused("only a GET is sent", "possible read");
+		if (hasTrailingSlash) return refused("a data path does not end in a slash");
+		if (realIdIn(rawSegments)) return refused("the path carries a real id; only a made-up id is answered", "possible read");
 		const listed = new Set(exact.read.queries);
 		for (const name of queryNames) {
 			if (!listed.has(name)) return refused(`a query name this read does not list`);
@@ -140,6 +143,8 @@ export function classifyRequest({ url, mode = "exact", site, method = "GET" }) {
 	// Discovery's data reads: the two Network prefixes, with the chosen site after /s/ or /site/. A static extension there is an
 	// api path pretending to be a file; it is refused, not served as a static file.
 	if (isDiscoveryDataPath(parsed.pathname, segments, site)) {
+		if (hasTrailingSlash) return refused("a data path does not end in a slash");
+		if (realIdIn(rawSegments)) return refused("the path carries a real id; only a made-up id is answered", "possible read");
 		const last = segments.at(-1) ?? "";
 		if (last.includes(".") && STATIC_EXTENSIONS.includes(last.split(".").pop()?.toLowerCase() ?? "")) {
 			return refused("a static extension on an api path");
@@ -174,6 +179,12 @@ function matchExact(path, site) {
 	return null;
 }
 
+/** A real id in the path: a segment shaped like a MAC, a 24-hex id or a UUID that is not one of the made-up rows'. The made-up
+ * ids were recognised before this, so anything id-shaped left here is real, and it is refused before anything is sent (lib-unifi#70
+ * r1 should-fix 4). */
+const realIdIn = (segments) =>
+	segments.some((segment) => Object.values(ID_PATTERNS).some((pattern) => pattern.test(segment)) && !isMadeUpId(segment));
+
 /** The discovery query rules: letters first, then letters, digits and `_`, at most 40 characters, none of the forbidden words. */
 export function queryNameAllowed(name) {
 	if (!/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(name)) return false;
@@ -204,7 +215,8 @@ function isDiscoveryDataPath(path, segments, site) {
 	if (segments[2] === "api") rest = segments.slice(3);
 	else if (segments[2] === "v2" && segments[3] === "api") rest = segments.slice(4);
 	else return false;
-	if (rest[0] === "s" || rest[0] === "site") {
+	// /s/ and /site/ are compared without regard to case (lib-unifi#70 r1 should-fix 3).
+	if (["s", "site"].includes(String(rest[0] ?? "").toLowerCase())) {
 		return rest[1] === site;
 	}
 	return true;
