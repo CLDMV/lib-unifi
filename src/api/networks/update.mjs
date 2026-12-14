@@ -81,10 +81,10 @@ export default async function update(id, patch = {}, options = {}) {
 			"no networks write surface: neither the official Integration API nor the legacy controller API answered the probe"
 		);
 	const lane = await laneForId("networks.list", caps.networks, id, {
-		// The id's form picks the API (design Q22 (a), r3): the form's lane needs the credentials' state, while the fallback's
+		// The id's form picks the API (design Q22 (a), r3): the form's lane needs the legacy login's state, while the fallback's
 		// `legacySession` stays false — the strict verdict gates that fallback, as the confined plan's lane always said.
 		legacySession: false,
-		legacyConfigured: hasLegacySession(caps, true),
+		legacyLogin: hasLegacySession(caps, true),
 		officialSession: caps.official === true
 	});
 	// The probe found no lane for the collection and no list read has answered: nothing is sent, as the probe's verdict always decided.

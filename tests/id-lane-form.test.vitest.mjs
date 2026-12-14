@@ -2,12 +2,12 @@
  *
  *	@Project: @cldmv/lib-unifi
  *	@Filename: tests/id-lane-form.test.vitest.mjs
- *	@Date: 2026-12-13T00:00:00-08:00 (1765622400)
+ *	@Date: 2026-12-13T00:00:00-08:00 (1797148800)
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Shinrai <CLDMV>
- *	@Last modified time: 2026-12-13T00:00:00-08:00 (1765622400)
+ *	@Last modified time: 2026-12-13T20:46:13-08:00 (1797223573)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,6 +26,7 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import { createUnifi } from "@cldmv/lib-unifi";
 import { rowCache, walkLog, idLanes } from "../src/lib/session.mjs";
+import { fixture } from "./helpers/mock-fetch.mjs";
 import { officialRoutes, legacyRoutes, mockFetch, CONTROLLER, OFFICIAL_ROOT, SITE_ID } from "./helpers/routes.mjs";
 
 const BOTH_CREDS = { apiKey: "doc-api-key", legacy: { username: "digby", password: "doc-password" } };
@@ -78,6 +79,24 @@ describe("the id's form picks the API (lib-unifi#63 r3)", () => {
 		// The get went to the official detail route — not refused with VALIDATION_ID_LANE, and not sent to the legacy lane.
 		const detail = officialCalls(fetch, mark).filter((call) => call.pathname.endsWith(`/networks/${OFFICIAL_NETWORK}`));
 		expect(detail).toHaveLength(1);
+		await unifi.slothlet.shutdown();
+	});
+
+	test("a MAC goes to the legacy lane on a both-lanes instance: the detail read goes to stat/device, and no official call goes out", async () => {
+		// A MAC is a controller id (Q22 (a)): its form names the legacy lane, so the detail read is addressed to stat/device even
+		// though the official probe answered — the official API's state is irrelevant to a legacy-form id. Before the form rule the
+		// MAC fell to laneOf and rode the official detail route.
+		const fetch = mockFetch([
+			{ path: /\/stat\/device\/[^/]+$/, body: { meta: { rc: "ok" }, data: [fixture("legacy/devices").data[0]] } },
+			...officialRoutes(),
+			...legacyRoutes()
+		]);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: BOTH_CREDS });
+		await unifi.capabilities();
+		const mark = fetch.calls.length;
+		await unifi.devices.get("00:00:5e:00:53:01");
+		expect(fetch.calls.slice(mark).filter((call) => call.pathname.includes("/stat/device/00:00:5e:00:53:01"))).toHaveLength(1);
+		expect(officialCalls(fetch, mark)).toEqual([]);
 		await unifi.slothlet.shutdown();
 	});
 });

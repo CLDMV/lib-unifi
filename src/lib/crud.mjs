@@ -27,6 +27,7 @@ import { listAtOf } from "./classify.mjs";
 import { runProbe } from "./probe.mjs";
 import { ID_KEY as OFFICIAL_ID_KEY, OFFICIAL_ID, officialPageShape } from "./drivers/official.mjs";
 import { CONTROLLER_ID, ID_KEY as CONTROLLER_ID_KEY } from "./drivers/controller.mjs";
+import { normalizeMac } from "./normalize/client.mjs";
 
 /**
  * @fileoverview The shared collection operations behind the thin leaves, r5
@@ -397,18 +398,20 @@ export function legacyOnly(capability, report) {
  * official surface for official — and the probe did not certainly close it. A strict collection's verdict gates both lanes: "none"
  * closes legacy, and "legacy" or "none" close the official route (the probe certainly saw it refused there — a 401, a 403, a 404 or
  * a 405). A non-strict collection's legacy lane is closed by the session alone, and its official lane only by a "none". A lane the
- * probe could not prove (a 5xx, wrong data, a timeout — the design's open list) is open. `legacyConfigured` says the legacy
- * credentials are configured; it is separate from `legacySession`, which is the fallback flag `laneOf` reads and which a strict
- * operation's leaf keeps false (the verdict gates that fallback, as the confined plan's lane always said).
+ * probe could not prove (a 5xx, wrong data, a timeout — the design's open list) is open. `legacyLogin` says the legacy login
+ * succeeded (`hasLegacySession(caps, true)`); a legacy-form id takes the legacy lane only when the login worked — credentials that
+ * are configured but refused leave the lane closed, and the call falls back (fail-closed). It is separate from `legacySession`,
+ * which is the fallback flag `laneOf` reads and which a strict operation's leaf keeps false (the verdict gates that fallback, as
+ * the confined plan's lane always said).
  * @param {"official"|"legacy"} lane the lane the id's form asks for
  * @param {string} listOp the list operation the id came from
  * @param {string} probed the report's verdict for the collection
- * @param {{ legacySession?: boolean, legacyConfigured?: boolean, officialSession?: boolean }} options
+ * @param {{ legacySession?: boolean, legacyLogin?: boolean, officialSession?: boolean }} options
  * @returns {boolean}
  */
 function formLaneUsable(lane, listOp, probed, options) {
 	const strict = verdictGatesLanes(listOp);
-	if (lane === "legacy") return (options.legacyConfigured ?? options.legacySession) === true && !(strict && probed === "none");
+	if (lane === "legacy") return (options.legacyLogin ?? options.legacySession) === true && !(strict && probed === "none");
 	return options.officialSession === true && (strict ? probed === "official" : probed !== "none");
 }
 
@@ -429,13 +432,16 @@ function formLaneUsable(lane, listOp, probed, options) {
  * @param {string} listOp the list operation the id came from, e.g. "networks.list"
  * @param {string} probed the report's verdict for the collection
  * @param {string} id
- * @param {{ legacySession?: boolean, officialSession?: boolean }} [options]
+ * @param {{ legacySession?: boolean, legacyLogin?: boolean, officialSession?: boolean }} [options]
  * @returns {Promise<"official"|"legacy"|null>}
  * @throws {ValidationError} VALIDATION_ID_LANE when the id's format does not fit the fallback lane
  */
 export async function laneForId(listOp, probed, id, options = {}) {
 	const text = String(id).trim();
-	const formLane = OFFICIAL_ID.test(text) ? "official" : CONTROLLER_ID.test(text) ? "legacy" : null;
+	// The form's two legacy shapes are the controller's own ids: the 24-hex `_id`, and the MAC the legacy detail reads are
+	// addressed by (normalizeMac is the readers' own MAC test). Anything else is formless and falls back to the remembered lane
+	// or `laneOf`.
+	const formLane = OFFICIAL_ID.test(text) ? "official" : CONTROLLER_ID.test(text) || normalizeMac(text) !== null ? "legacy" : null;
 	if (formLane !== null && formLaneUsable(formLane, listOp, probed, options)) return formLane;
 	const lane = idLanes.get(composedSettings().site, collectionOf(listOp), text) ?? (await laneOf(listOp, probed, options));
 	// The shape guard covers a remembered lane too: an id in the other lane's format is refused whichever way the lane was chosen.
