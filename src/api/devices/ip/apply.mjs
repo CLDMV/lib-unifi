@@ -51,8 +51,10 @@ import { describeError, readApplyOptions, reservationIndex, validatePlan } from 
  * and the entries are copied before they are used. The official-only lane has no fixed-IP write, so apply refuses
  * it up front with `CAPABILITY_UNAVAILABLE`. An empty plan sends and reads nothing.
  * Reads: one `stat/sta` read per apply, and one `rest/user` read before each step (see below), however many entries. A `rest/user` answer that is
- * not a list (a string, a number, `{}`, `null`, an envelope whose `data` is missing or not an array) is refused with `TRANSPORT_BODY_UNPARSEABLE`: before
- * any write the call throws and sends nothing (a dry run too), after a write it is the `readError` below. A real empty list is "no reservations".
+ * not a list is wrong data now (lib-unifi#63 step 7a): the walk refuses it with `CAPABILITY_UNAVAILABLE` before this leaf sees it, and that refusal
+ * surfaces as any other read failure — before any write the call throws and sends nothing (a dry run too), after a write it is the `readError` below.
+ * This leaf's own `TRANSPORT_BODY_UNPARSEABLE` guard remains for a row without a `valid` spec, which the check does not cover. A real empty list is
+ * "no reservations".
  * Order: entries are written dependency-first, in steps (an entry's step is one after the latest step of the entries in its `after`). Before
  * each step the reservations are read again, and an entry is dropped as `stale` (reason `target-reserved`: another MAC
  * now reserves its target; `current-changed`: its reservation is no longer what the plan saw) instead of being written.
@@ -138,9 +140,11 @@ export default async function apply(plan, options = {}) {
 	// answer for step 2 what `rest/user` answered for step 1).
 	let recordsRow = null;
 	let written = false;
-	// A 2xx answer is a list only when the body is an array or an envelope whose `data` is an array. The walk unwraps a `null` body to `[]`,
-	// so the body as it came (`keepBody`) is what is checked, on every read: a string, a number, `{}`, a missing or non-array `data` and a
-	// `null` body all refuse before anything is written (nothing here can say what is reserved), and after a write they are a read failure.
+	// A 2xx answer is a list only when the body is an array or an envelope whose `data` is an array. Since the data check (lib-unifi#63
+	// step 7a) the walk refuses such an answer before this leaf sees it — a body that is not a list where the row says one is is wrong
+	// data, and the walk's `CAPABILITY_UNAVAILABLE` surfaces as any other read failure. This leaf's own check stays as the guard for a
+	// row without a `valid` spec (the check skips it), and the walk unwraps a `null` body to `[]`, so the body as it came (`keepBody`)
+	// is what is checked.
 	const isList = (body) => Array.isArray(body) || (body !== null && typeof body === "object" && Array.isArray(body.data));
 	const readRecords = async () => {
 		let read;

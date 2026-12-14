@@ -71,6 +71,7 @@ async function open() {
 			});
 		}
 		if (mode.value === "empty") return new Response("{}", { status: 200 });
+		if (mode.value === "html") return new Response("<!DOCTYPE html><title>UniFi</title>", { status: 200 });
 		return new Response(JSON.stringify({ meta: { rc: "error", msg: "api.err.Doc" }, data: [] }), { status: mode.value });
 	};
 	fetch.calls = base.calls;
@@ -170,6 +171,18 @@ describe("a clients body that is not a list", () => {
 		const plan = await unifi.devices.ip.plan(RULES);
 		expect(plan).toMatchObject({ clientsKnown: false });
 		expect(plan.entries.find((entry) => entry.mac === mac(11))).toMatchObject({ action: "set", target: T(45) });
+		await unifi.slothlet.shutdown();
+	});
+
+	test("a start page — a 200 whose text is not JSON — stops the plan (lib-unifi#63 step 7a S7-4)", async () => {
+		const { unifi, mode } = await open();
+		mode.value = "html";
+		mode.only = "stat/sta";
+		const error = await unifi.devices.ip.plan(RULES).catch((caught) => caught);
+		// The lone ready stat/sta row rethrows its own not-JSON answer, so the plan never runs on a page: the design's named test
+		// ("a start page on the client list stops devices.ip.plan"). A plan that kept going would hand out addresses that are in use.
+		expect(error).toMatchObject({ name: "TransportError", code: "TRANSPORT_BODY_NOT_JSON" });
+		expect(error.attempts.map((attempt) => attempt.outcome)).toEqual(["wrong-data"]);
 		await unifi.slothlet.shutdown();
 	});
 });

@@ -93,12 +93,12 @@ function hasField(entry, spec) {
 
 /**
  * Whether a body is not the data the row says it can't do without (`row.valid`): no list where the row puts it (a bare array when the spec
- * says `$`, else the named key — the answer arrives as an envelope on the wire and the readers see both shapes), or — on the id lists —
- * no entry in it that has the one field it can't do without. An EMPTY list in the right place is not wrong — it is right and empty, and
- * the rows below decide `empty` from it as today. The MAC lists (`stat/sta`, `rest/user`, `stat/device` — the lists an address plan or
- * an address write works from) have the design's carve-out: a row without a valid MAC is skipped and recorded, as it is skipped today,
- * and it does not block the write — so a list of such rows is not wrong data either; what the check catches here is the structure. A
- * row without a `valid` spec is checked no further. Wrong data is its own outcome, not a refusal.
+ * says `$`, else the named key — the answer arrives as an envelope on the wire and the readers see both shapes), or no entry in it that has
+ * the one field it can't do without (lib-unifi#63 step 7a S7-1: the design's table — "a list where no row has the required field" is wrong —
+ * with no carve-out for the MAC lists; a row without a valid MAC is skipped and recorded by the reader, as it is skipped today, which is
+ * the design's "some rows don't have it" row, not this one). An EMPTY list in the right place is not wrong — it is right and empty, and
+ * the rows below decide `empty` from it as today. A row without a `valid` spec is checked no further. Wrong data is its own outcome, not a
+ * refusal.
  */
 function wrongData(body, row) {
 	const valid = row.valid;
@@ -108,7 +108,6 @@ function wrongData(body, row) {
 	else if (valid.list !== "$" && body && typeof body === "object" && Array.isArray(body[valid.list])) list = body[valid.list];
 	if (!Array.isArray(list)) return true;
 	if (list.length === 0) return false;
-	if (Object.values(valid.row)[0] === "mac") return false;
 	return !list.some((entry) => entry && typeof entry === "object" && hasField(entry, valid.row));
 }
 
@@ -149,6 +148,18 @@ function classifyError(error, row) {
 		// row's own request on page 1 can say the row is wrong (lib-unifi#63 step 7a M7-1): a later page, or another request's answer
 		// (the official site-id lookup, a detail read), ends the call as before — the row had half a list and the call never counts it
 		// as "nothing fitted". A write ends there — the request was dispatched, so what it did is unknown.
+		const own = error.route === row.id && !(error.page > 1);
+		if (isWrite(row)) return result("terminal", own ? "unknown" : "not-applied", error.status ?? null, null, errorCode);
+		return own
+			? result("wrong-data", null, error.status ?? null, null, errorCode)
+			: result("terminal", null, error.status ?? null, null, errorCode);
+	}
+	if (name === "TransportError" && errorCode === "TRANSPORT_PAGE_INCOMPLETE") {
+		// An official page that is not a trustworthy listing (lib-unifi#63 step 7a S7-3): on page 1 of the row's own request that is the
+		// design's `{}` / "no list where it should be" — wrong data, and the walk tries the next route. A later page, or another request's
+		// page (the official site-id lookup), ends the call as before — the row had half a list and the call never counts it as "nothing
+		// fitted" (a page drift or repeat never arrives on page 1 with a route, so it stays terminal). A write ends there — the request was
+		// dispatched, so what it did is unknown.
 		const own = error.route === row.id && !(error.page > 1);
 		if (isWrite(row)) return result("terminal", own ? "unknown" : "not-applied", error.status ?? null, null, errorCode);
 		return own

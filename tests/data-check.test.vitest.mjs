@@ -81,12 +81,15 @@ describe("the data check", () => {
 		expect(classify({ body: [{ name: "no id" }] }, { row: row(LIST_IDS) }).outcome).toBe("wrong-data");
 	});
 
-	test("the mac lists check the structure, not the rows: a list of rows without a valid mac is right (the design's carve-out)", () => {
+	test("the mac lists are checked like any list: no row with a mac is wrong data (lib-unifi#63 step 7a S7-1)", () => {
+		// Some rows without it are right — the reader drops and records them, as it drops them today.
 		expect(classify({ body: envelope([{ mac: "00:00:5e:00:53:01" }, { ip: "192.0.2.1" }]) }, { row: row(LIST_MACS) }).outcome).toBe(
 			"answered"
 		);
+		// No row with a mac is wrong data, the design's table row with no carve-out for the MAC lists.
 		expect(classify({ body: envelope([{ mac: "not a mac" }]) }, { row: row(LIST_MACS) }).outcome).toBe("answered");
-		expect(classify({ body: envelope([{ _id: "a" }]) }, { row: row(LIST_MACS) }).outcome).toBe("answered");
+		expect(classify({ body: envelope([{ _id: "a" }]) }, { row: row(LIST_MACS) }).outcome).toBe("wrong-data");
+		expect(classify({ body: envelope([{ foo: 1 }]) }, { row: row(LIST_MACS) }).outcome).toBe("wrong-data");
 		expect(classify({ body: envelope([]) }, { row: row(LIST_MACS) }).outcome).toBe("answered");
 	});
 
@@ -111,6 +114,42 @@ describe("a 200 whose text is not JSON", () => {
 			outcome: "terminal",
 			writeState: "unknown",
 			status: 200
+		});
+	});
+});
+
+describe("an official page that is not a trustworthy listing", () => {
+	// The official site-id lookup throws the same code with no route on it; a later page carries `page` and no `route`.
+	const pageIncomplete = (over = {}) =>
+		Object.assign(new TransportError("TRANSPORT_PAGE_INCOMPLETE", "list page at offset 0 of x has no data/totalCount/count"), {
+			status: 200,
+			route: "x.list@official:fake",
+			...over
+		});
+	const officialRow = (over = {}) => row({ id: "x.list@official:fake", lane: "official", path: "sites/{site}/x", ...over });
+
+	test("page 1 of the row's own request is the design's `{}`: wrong data, and the walk moves on (lib-unifi#63 step 7a S7-3)", () => {
+		expect(classify({ error: pageIncomplete() }, { row: officialRow() })).toMatchObject({
+			outcome: "wrong-data",
+			writeState: null,
+			status: 200,
+			errorCode: "TRANSPORT_PAGE_INCOMPLETE"
+		});
+	});
+
+	test("a later page, or another request's page, ends the call as before", () => {
+		const page2 = Object.assign(pageIncomplete(), { page: 2, route: undefined });
+		expect(classify({ error: page2 }, { row: officialRow() })).toMatchObject({ outcome: "terminal", writeState: null });
+		const foreign = Object.assign(pageIncomplete(), { route: undefined });
+		expect(classify({ error: foreign }, { row: officialRow() })).toMatchObject({ outcome: "terminal", writeState: null });
+	});
+
+	test("on a write, the row's own page ends unknown; a foreign request's ends not-applied", () => {
+		const writeRow = { ...officialRow(), kind: "create" };
+		expect(classify({ error: pageIncomplete() }, { row: writeRow })).toMatchObject({ outcome: "terminal", writeState: "unknown" });
+		expect(classify({ error: Object.assign(pageIncomplete(), { route: undefined }) }, { row: writeRow })).toMatchObject({
+			outcome: "terminal",
+			writeState: "not-applied"
 		});
 	});
 });
@@ -175,6 +214,13 @@ describe("through the composed api", () => {
 			unifi.countries.list().catch((err) => err)
 		);
 		expect(otherError).toMatchObject({ code: "TRANSPORT_BODY_NOT_JSON", status: 200, bodyKind: "other" });
+		// A page behind a byte-order mark is still a page (review nit N7-1): trimStart strips the mark, so the kind is html.
+		const bom = "﻿<html>the console's page</html>";
+		const officialBom = mockFetch([{ method: "GET", path: `${OFFICIAL_ROOT}/countries`, status: 200, body: bom }, ...officialRoutes()]);
+		const bomError = await withInstance({ baseUrl: CONTROLLER, fetch: officialBom, credentials: { apiKey: "doc-key" } }, (unifi) =>
+			unifi.countries.list().catch((err) => err)
+		);
+		expect(bomError).toMatchObject({ code: "TRANSPORT_BODY_NOT_JSON", status: 200, bodyKind: "html" });
 		// The legacy lane's not-JSON answer is wrong data through the walk, with the bodyKind on the row's own error.
 		const legacy = mockFetch([{ method: "GET", path: /\/stat\/sta$/, status: 200, body: html }, ...legacyRoutes()]);
 		const legacyError = await withInstance(
@@ -183,6 +229,20 @@ describe("through the composed api", () => {
 		);
 		expect(legacyError).toMatchObject({ code: "CAPABILITY_UNAVAILABLE" });
 		expect(legacyError.attempts[0].errorCode).toBe("TRANSPORT_BODY_NOT_JSON");
+	});
+
+	test("the stored page cut is in bytes, not characters (lib-unifi#63 step 7a S7-6)", async () => {
+		// 30000 three-byte characters are 90000 bytes: a character cut of 65536 characters would keep about three times the byte limit.
+		const page = "<html>" + "€".repeat(30000) + "</html>";
+		const official = mockFetch([{ method: "GET", path: `${OFFICIAL_ROOT}/countries`, status: 200, body: page }, ...officialRoutes()]);
+		const error = await withInstance({ baseUrl: CONTROLLER, fetch: official, credentials: { apiKey: "doc-key" } }, (unifi) =>
+			unifi.countries.list().catch((err) => err)
+		);
+		expect(error).toMatchObject({ code: "TRANSPORT_BODY_NOT_JSON", status: 200 });
+		expect(error.bodyCut).toEqual({ bytes: Buffer.byteLength(page), kept: 64 * 1024 });
+		// The kept text is within the byte limit, plus at most the decoder's replacement character for a sequence severed at the
+		// boundary (a 3-byte character cut in half decodes to one U+FFFD). A character cut would have kept about three times the limit.
+		expect(Buffer.byteLength(error.body)).toBeLessThanOrEqual(64 * 1024 + 3);
 	});
 
 	test("the official API's error message no longer quotes a page", async () => {

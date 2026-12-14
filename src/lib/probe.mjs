@@ -58,6 +58,19 @@ import { classifyEndpointVersion, FORWARD_DOMAIN_SINCE, hasForwardDomain, versio
  */
 
 /**
+ * Whether a failed request still leaves the API open for the probe's verdict (lib-unifi#63 step 7a S7-3): the design closes a verdict
+ * only when that is certain — no credentials, refused with 401 or 403, or every route answered 404 or 405. A 5xx, a timeout or a lost
+ * connection is none of those (the console may just be starting), so it leaves the API open and the call can still find its way. The
+ * over-limit and not-JSON answers are here too: the route answered, which is the same "there and spoke" case.
+ * @param {unknown} err the error the read threw
+ * @returns {boolean}
+ */
+function leavesOpen(err) {
+	if (typeof err?.status === "number" && err.status >= 500) return true;
+	return err?.code === "TRANSPORT_REQUEST_FAILED" || err?.code === "TRANSPORT_BODY_TOO_LARGE" || err?.code === "TRANSPORT_BODY_NOT_JSON";
+}
+
+/**
  * True when a legacy GET answered 2xx with a body. A dedicated helper so each
  * capability read reads as one line. The route-table leaf name decides the
  * endpoint; the closure sends it (relogin off — the probe already logged in).
@@ -70,9 +83,9 @@ async function legacyProbe(leafName, siteKey) {
 		// A pin mismatch fails the probe: it is not "this capability is absent".
 		const pinFailure = findTlsPinError(err);
 		if (pinFailure) throw pinFailure;
-		// An over-limit body, or a 2xx answer that is not JSON, means the route answered: the capability exists and the leaf reports the
-		// real error. Wrong data leaves the API open (lib-unifi#63 step 7a).
-		return err?.code === "TRANSPORT_BODY_TOO_LARGE" || err?.code === "TRANSPORT_BODY_NOT_JSON";
+		// The route answered (an over-limit or not-JSON body), or the failure is not a certain absence (a 5xx, a timeout, a lost
+		// connection): the API stays open (lib-unifi#63 step 7a) and the leaf reports the real error.
+		return leavesOpen(err);
 	}
 }
 
@@ -108,7 +121,11 @@ async function legacyFamily(op, siteKey, controller) {
 		}
 		if (error === null) error = envelopeError(body, row);
 		const outcome = (error === null ? classify({ body }, { row }) : classify({ error }, { row })).outcome;
-		if (outcome === "terminal") return { family: null, open };
+		if (outcome === "terminal")
+			// A certain terminal (401, 403, a 5xx-shaped judgment that is not a transport failure, a shutdown) stands as it is; a 5xx, a
+			// timeout or a lost connection leaves the API open (lib-unifi#63 step 7a S7-3), as does wrong data on an earlier row. (A 401
+			// or 403 after a wrong-data row still keeps `open` — which wins needs a ruling; parked, see the round's hand-in.)
+			return { family: null, open: leavesOpen(error) || open };
 		// Wrong data says the route is there and spoke: the API stays open, and the check asks the next row, as the walk would.
 		if (outcome === "wrong-data") open = true;
 		// A 2xx with no body stops the check at no family, as a lone row always did: the walk would take that answer from this row (and
@@ -135,10 +152,10 @@ async function officialProbe(leafName) {
 	} catch (err) {
 		const pinFailure = findTlsPinError(err);
 		if (pinFailure) throw pinFailure;
-		// An over-limit body, or a 2xx answer that is not JSON, means the route answered: the capability exists and the leaf reports the
-		// real error (lib-unifi#63 step 7a). The status still rides along for the Forward Domain reason (lib-unifi#66).
-		if (err?.code === "TRANSPORT_BODY_TOO_LARGE" || err?.code === "TRANSPORT_BODY_NOT_JSON")
-			return { ok: true, status: err.status ?? null };
+		// The route answered (an over-limit or not-JSON body), or the failure is not a certain absence (a 5xx, a timeout, a lost
+		// connection): the capability stays open and the leaf reports the real error (lib-unifi#63 step 7a). The status still rides along
+		// for the Forward Domain reason (lib-unifi#66).
+		if (leavesOpen(err)) return { ok: true, status: err.status ?? null };
 		return { ok: false, status: err?.status ?? null };
 	}
 }

@@ -54,7 +54,16 @@ export default async function get(id) {
 		// string passes through to stat/device/{x} as given (like clients.get).
 		target = normalizeMac(id);
 		if (!target) {
-			const listed = (await walkRead("devices.list", { confine: { lane: "legacy" }, unavailable })).data;
+			// The `_id` → MAC resolution is best effort (lib-unifi#63 step 7a S7-5, as before): a list that answers wrong data (a start
+			// page, `{}` — the walk's clear refusal) is "not resolved", and the id passes through, as with an id that is not in the list. A
+			// terminal error (401, 403, 5xx, TLS, shutdown) still propagates.
+			// `listed` starts null and is assigned only on an answer, so a caught error leaves it null.
+			let listed = null;
+			try {
+				listed = (await walkRead("devices.list", { confine: { lane: "legacy" }, unavailable })).data;
+			} catch (err) {
+				if (err?.code !== "CAPABILITY_UNAVAILABLE") throw err;
+			}
 			const row = (Array.isArray(listed) ? listed : []).find((entry) => entry?._id === id.trim());
 			target = normalizeMac(row?.mac) ?? id;
 		}

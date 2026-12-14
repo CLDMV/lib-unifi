@@ -209,30 +209,47 @@ export async function officialPages(leafName, options = {}) {
 	for (let page = 0; page < maxPages; page++) {
 		const offset = items.length;
 		const body = await pageRoute(leafName, { offset, ...(row ? { row, pageNumber: page + 1 } : {}) });
+		// The walker's own refusals are tagged the way the closure tags the page request's (lib-unifi#63 step 7a S7-3): page 1 of the
+		// row's own dispatch carries `route`, a later page carries its 1-based `page`. The classifier tells the row's own first page
+		// apart by it — a page-1 shape refusal is the design's `{}` (wrong data, the walk tries the next route); a later page, or a page
+		// of another request (the site-id lookup, a direct `officialList`), is terminal. A drift or repeat is terminal either way.
+		const tag = (error) => {
+			if (row && page === 0) error.route = row;
+			else if (page > 0) error.page = page + 1;
+			return error;
+		};
 		if (!officialPageShape(body)) {
-			throw new TransportError("TRANSPORT_PAGE_INCOMPLETE", `list page at offset ${offset} of ${leafName} has no data/totalCount/count`);
+			throw tag(
+				new TransportError("TRANSPORT_PAGE_INCOMPLETE", `list page at offset ${offset} of ${leafName} has no data/totalCount/count`)
+			);
 		}
 		if (total >= 0 && body.totalCount !== total) {
-			throw new TransportError("TRANSPORT_PAGE_DRIFT", `totalCount changed from ${total} to ${body.totalCount} while paging ${leafName}`);
+			throw tag(
+				new TransportError("TRANSPORT_PAGE_DRIFT", `totalCount changed from ${total} to ${body.totalCount} while paging ${leafName}`)
+			);
 		}
 		total = body.totalCount;
 		if (body.count !== body.data.length) {
-			throw new TransportError(
-				"TRANSPORT_PAGE_INCOMPLETE",
-				`page at offset ${offset} of ${leafName} reports count ${body.count} for ${body.data.length} items`
+			throw tag(
+				new TransportError(
+					"TRANSPORT_PAGE_INCOMPLETE",
+					`page at offset ${offset} of ${leafName} reports count ${body.count} for ${body.data.length} items`
+				)
 			);
 		}
 		if (body.data.length === 0 && offset < total) {
-			throw new TransportError("TRANSPORT_PAGE_INCOMPLETE", `empty page at offset ${offset} of ${total} while paging ${leafName}`);
+			throw tag(new TransportError("TRANSPORT_PAGE_INCOMPLETE", `empty page at offset ${offset} of ${total} while paging ${leafName}`));
 		}
 		for (const item of body.data) {
 			if (idOf) {
 				const id = idOf(item);
 				if (id === undefined || id === null || id === "") {
-					throw new TransportError("TRANSPORT_PAGE_INCOMPLETE", `page at offset ${offset} of ${leafName} contains an item without an id`);
+					throw tag(
+						new TransportError("TRANSPORT_PAGE_INCOMPLETE", `page at offset ${offset} of ${leafName} contains an item without an id`)
+					);
 				}
 				if (seen.has(id)) {
-					throw new TransportError("TRANSPORT_PAGE_REPEAT", `page at offset ${offset} of ${leafName} repeats id ${id}`);
+					throw tag(new TransportError("TRANSPORT_PAGE_REPEAT", `page at offset ${offset} of ${leafName} repeats id ${id}`));
 				}
 				seen.add(id);
 			}

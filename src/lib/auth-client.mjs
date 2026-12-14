@@ -236,8 +236,11 @@ function bodyNotJsonError(what, text, status) {
 	const error = new TransportError("TRANSPORT_BODY_NOT_JSON", `${what} with ${kind} instead of JSON`);
 	error.status = status;
 	error.bodyKind = kind;
+	// The cut is in BYTES (lib-unifi#63 step 7a S7-6): a `text.slice` cuts characters and can keep about three times the limit in
+	// multibyte text, and it can split a surrogate pair. A Buffer cut keeps the byte budget exact; the decoder replaces a sequence
+	// severed at the boundary with U+FFFD instead of carrying half a character.
 	Object.defineProperty(error, "body", {
-		value: bytes > MAX_ERROR_BODY_BYTES ? text.slice(0, MAX_ERROR_BODY_BYTES) : text,
+		value: bytes > MAX_ERROR_BODY_BYTES ? Buffer.from(text, "utf8").subarray(0, MAX_ERROR_BODY_BYTES).toString("utf8") : text,
 		enumerable: false
 	});
 	Object.defineProperty(error, "bodyCut", {
