@@ -81,17 +81,31 @@ function collectStringValues(body, out, depth = 0) {
  *   gate: { read: (url: string, init?: object) => Promise<{ status: number, body: string, headers: object }> },
  *   site: string,
  *   mode: "exact"|"discover",
- *   tokens: string[],
+ *   isSessionValue?: (text: string) => boolean,
  *   networks: { _id: string, ip_subnet: string }[],
  *   madeUpIds: string[],
  *   madeUpRows: { clients?: unknown[], radius?: unknown[], dns?: unknown[] },
  *   onSeen?: (entry: { method: string, url: string, outcome: string, kind?: string, listed?: string, reason?: string }) => void,
  *   onAnswer?: (entry: { url: string, status: number, fields: { name: string, type: string }[], list: boolean, madeUp?: boolean, words: string[] }) => void,
- *   onBlocked?: (entry: { method: string, url: string, reason: string, fields?: string[] }) => void
- * }} options
+ *   onBlocked?: (entry: { method: string, url: string, reason: string, fields?: string[] }) => void,
+ *   limits?: object
+ * }} options the design's numbers come from LIMITS; a test may pass its own
  * @returns {Promise<{ nextStep: () => void, counts: () => object, end: () => LimitReached|null, stop: () => Promise<void> }>}
  */
-export async function wirePage({ context, gate, site, mode, tokens, networks, madeUpIds, madeUpRows, onSeen, onAnswer, onBlocked }) {
+export async function wirePage({
+	context,
+	gate,
+	site,
+	mode,
+	isSessionValue = () => false,
+	networks,
+	madeUpIds,
+	madeUpRows,
+	onSeen,
+	onAnswer,
+	onBlocked,
+	limits = LIMITS
+}) {
 	const dataCache = new Map();
 	const pageCache = new Map();
 	const stepFetches = new Map();
@@ -128,14 +142,14 @@ export async function wirePage({ context, gate, site, mode, tokens, networks, ma
 				lastSecond = now;
 				thisSecond = 0;
 			}
-			if (thisSecond < LIMITS.dataPerSecond) {
+			if (thisSecond < limits.dataPerSecond) {
 				thisSecond++;
 				break;
 			}
 			await new Promise((resolve) => setTimeout(resolve, Math.max(25, 1050 - (Date.now() % 1000))));
 		}
 		if (ended) throw ended;
-		while (dataInFlight >= LIMITS.dataConcurrency) await new Promise((resolve) => setTimeout(resolve, 25));
+		while (dataInFlight >= limits.dataConcurrency) await new Promise((resolve) => setTimeout(resolve, 25));
 		dataInFlight++;
 	};
 
@@ -143,15 +157,49 @@ export async function wirePage({ context, gate, site, mode, tokens, networks, ma
 		dataInFlight--;
 	};
 
-	/** The page's content type: only what the design lets through, checked against the answer's own; null when it does not fit. */
-	const checkedType = (headers) => {
+	/**
+	 * The page's content type, checked against the answer's own; null when it does not fit. A page address must answer HTML, and a
+	 * static file's type must match its extension (lib-unifi#70 r1 should-fix 5); the rest is the design's list.
+	 */
+	const STATIC_TYPE_OF = {
+		js: "javascript",
+		mjs: "javascript",
+		css: "css",
+		map: "json",
+		json: "json",
+		woff: "font",
+		woff2: "font",
+		ttf: "font",
+		otf: "font",
+		eot: "font",
+		svg: "svg",
+		png: "png",
+		jpg: "jpeg",
+		jpeg: "jpeg",
+		gif: "gif",
+		ico: "image",
+		webp: "webp"
+	};
+	const typeFits = (given, kind, path) => {
+		if (kind === "page") return given === "text/html";
+		if (kind === "static") {
+			const ext = path.split(".").pop()?.toLowerCase() ?? "";
+			const want = STATIC_TYPE_OF[ext];
+			if (want === "font") return given.startsWith("font/");
+			if (want === "image") return given.startsWith("image/");
+			if (!want) return false;
+			return given.includes(want);
+		}
+		return (
+			["application/json", "text/html", "text/css"].includes(given) || /^(?:text|application)\/javascript|^image\/|^font\//.test(given)
+		);
+	};
+	const checkedType = (headers, kind, path) => {
 		const given = String(headers["content-type"] ?? "")
 			.split(";")[0]
 			.trim()
 			.toLowerCase();
-		const fits =
-			["application/json", "text/html", "text/css"].includes(given) || /^(?:text|application)\/javascript|^image\/|^font\//.test(given);
-		return fits ? given || "application/octet-stream" : null;
+		return typeFits(given, kind, path) ? given || "application/octet-stream" : null;
 	};
 
 	const checkStatus = (status) => {
@@ -249,12 +297,12 @@ export async function wirePage({ context, gate, site, mode, tokens, networks, ma
 				await route.fulfill({ ...cached.fulfill, headers: { ...cached.fulfill.headers, "cache-control": "no-store" } });
 				return;
 			}
-			if (pageCache.size >= LIMITS.pageFiles) tooMany("run", "more than 1,000 page files in memory");
+			if (pageCache.size >= limits.pageFiles) tooMany("run", "more than 1,000 page files in memory");
 			if (ended) {
 				await route.abort("blockedbyclient");
 				return;
 			}
-			while (pageInFlight >= LIMITS.pageConcurrency) await new Promise((resolve) => setTimeout(resolve, 25));
+			while (pageInFlight >= limits.pageConcurrency) await new Promise((resolve) => setTimeout(resolve, 25));
 			pageInFlight++;
 			try {
 				let answer;
@@ -288,12 +336,12 @@ export async function wirePage({ context, gate, site, mode, tokens, networks, ma
 		const key = `${method} ${verdict.path}${search ? `?${search}` : ""}`;
 		const fetched = stepFetches.get(`${step}:${key}`) ?? 0;
 		const cached = dataCache.get(key);
-		if (cached && fetched >= LIMITS.sameGetPerStep) {
+		if (cached && fetched >= limits.sameGetPerStep) {
 			await route.fulfill({ ...cached.fulfill, headers: { ...cached.fulfill.headers, "cache-control": "no-store" } });
 			return;
 		}
-		if (dataRun >= LIMITS.dataPerRun) tooMany("run", "more than 600 data reads in the run");
-		if ((stepFetches.get(step) ?? 0) >= LIMITS.dataPerStep) tooMany("step", "more than 150 data reads in the step");
+		if (dataRun >= limits.dataPerRun) tooMany("run", "more than 600 data reads in the run");
+		if ((stepFetches.get(step) ?? 0) >= limits.dataPerStep) tooMany("step", "more than 150 data reads in the step");
 		if (ended) {
 			await route.abort("blockedbyclient");
 			return;
@@ -322,7 +370,7 @@ export async function wirePage({ context, gate, site, mode, tokens, networks, ma
 				await route.abort("blockedbyclient");
 				return;
 			}
-			const masked = maskForPage(parsed, { path: verdict.path, site, tokens, networks, madeUpIds, madeUpRows });
+			const masked = maskForPage(parsed, { path: verdict.path, site, isSessionValue, networks, madeUpIds, madeUpRows });
 			const madeUpAnswer =
 				Array.isArray(masked.rows) && masked.rows.some((row) => typeof row?.name === "string" && row.name.startsWith("lib-unifi-capture-"));
 			if (onAnswer)
@@ -332,7 +380,10 @@ export async function wirePage({ context, gate, site, mode, tokens, networks, ma
 					fields: summarizeFields(masked.body),
 					list: Array.isArray(parsed) || Array.isArray(parsed?.data),
 					madeUp: madeUpAnswer || undefined,
-					words: [...collectStringValues(masked.body, new Set())]
+					// The raw answer's strings, for the "also appears as a value" note only (lib-unifi#70 r1 should-fix 8): the note
+					// compares a path word against what the answer carried, which the mask must not rewrite first. They stay in
+					// memory; the output keeps the masked fields only.
+					words: [...collectStringValues(parsed, new Set())]
 				});
 			const fulfill = { status: answer.status, contentType: "application/json", body: JSON.stringify(masked.body) };
 			dataCache.set(key, { fulfill });
@@ -344,9 +395,10 @@ export async function wirePage({ context, gate, site, mode, tokens, networks, ma
 
 	await context.route("**/*", handle);
 	return {
-		/** A new step: the per-step counts start over. */
+		/** A new step: the per-step counts start over, and a step's own end is forgotten (lib-unifi#70 r1 should-fix 9). */
 		nextStep: () => {
 			step++;
+			if (ended?.scope === "step") ended = null;
 		},
 		counts: () => ({ dataRun, dataInFlight, pageInFlight, step, cacheSize: dataCache.size, pageFiles: pageCache.size }),
 		/** The end a limit reached, or null. */

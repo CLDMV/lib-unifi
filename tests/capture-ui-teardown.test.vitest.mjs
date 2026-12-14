@@ -31,7 +31,7 @@ import { spawnSync } from "node:child_process";
 import { makeCert } from "./helpers/tls-cert.mjs";
 import { startTestListener } from "./capture-ui/listeners.mjs";
 import { runCapture, EXIT, makeTempFolder } from "./capture-ui/run.mjs";
-import { wirePage } from "./capture-ui/page.mjs";
+import { wirePage, LIMITS } from "./capture-ui/page.mjs";
 
 const SITE = "example-site";
 const CREDENTIALS = { username: "planted-login-user", password: "planted-password-0001" };
@@ -44,7 +44,8 @@ const answers = () => ({
 		body: JSON.stringify({ meta: { rc: "ok" }, csrfToken: "made-up-csrf-token-0001" })
 	},
 	"/api/auth/logout": { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ meta: { rc: "ok" } }) },
-	"/api/users/self": { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ role: "admin" }) },
+	// The console account says readonly too: the role words count in /api/users/self (lib-unifi#70 r1 should-fix 6).
+	"/api/users/self": { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ role: "readonly" }) },
 	"/self": { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ role: "readonly" }) },
 	"/stat/sysinfo": { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify([{ version: "9.3.43" }]) },
 	"/rest/networkconf": {
@@ -108,12 +109,14 @@ async function runAndSignal(signal) {
 	);
 	const signals = new EventEmitter();
 	const exits = [];
+	const logs = [];
+	const errors = [];
 	try {
 		const run = runCapture({
 			argv: ["--discover"],
 			envFile,
 			outRoot: scratch,
-			io: { log: () => {}, error: () => {} },
+			io: { log: (line) => logs.push(String(line)), error: (line) => errors.push(String(line)) },
 			signals,
 			exit: (code) => exits.push(code),
 			proof: async () => ({ ok: true, failures: [] }),
@@ -131,7 +134,7 @@ async function runAndSignal(signal) {
 		).toBe(true);
 		signals.emit(signal);
 		const code = await run;
-		return { code, exits, requests };
+		return { code, exits, requests, logs, errors };
 	} finally {
 		await listener.close();
 	}
@@ -155,6 +158,13 @@ describe("every way out ends in the one teardown (lib-unifi#70 r1 M1)", () => {
 		expect(requests.filter((entry) => entry === "POST /api/auth/logout")).toHaveLength(1);
 		expect(readdirSync("/dev/shm").filter((entry) => entry.startsWith("lib-unifi-capture-"))).toEqual([]);
 	}, 30000);
+
+	test("no planted value reaches the run's output lines (lib-unifi#70 r1 should-fix 13)", async () => {
+		const { logs, errors } = await runAndSignal("SIGINT");
+		const printed = logs.concat(errors).join("\n");
+		for (const planted of [CREDENTIALS.username, CREDENTIALS.password, "made-up-session-token-0001", "made-up-csrf-token-0001"])
+			expect(printed.includes(planted), planted).toBe(false);
+	}, 30000);
 });
 
 describe("the page boundary's own errors cannot escape (lib-unifi#70 r1 M1)", () => {
@@ -175,7 +185,7 @@ describe("the page boundary's own errors cannot escape (lib-unifi#70 r1 M1)", ()
 			gate,
 			site: SITE,
 			mode: "discover",
-			tokens: [],
+			isSessionValue: () => false,
 			networks: [],
 			madeUpIds: [],
 			madeUpRows: {},
@@ -220,6 +230,102 @@ describe("the page boundary's own errors cannot escape (lib-unifi#70 r1 M1)", ()
 		expect(blocked).toHaveLength(1);
 		expect(blocked[0].reason).toBe("the gate refused it");
 		expect(JSON.stringify(blocked).includes("192.0.2.1")).toBe(false);
+	});
+
+	describe("the content-type rules (lib-unifi#70 r1 should-fix 5)", () => {
+		test("a page address must answer HTML; anything else is refused", async () => {
+			const blocked = [];
+			const { handler } = await wire(
+				{ read: async () => ({ status: 200, body: "{}", headers: { "content-type": "application/json" } }) },
+				(entry) => blocked.push(entry)
+			);
+			const outcomes = { fulfilled: 0, aborted: [] };
+			await handler(routeFor(`https://capture.invalid/network/${SITE}/dashboard`, outcomes));
+			expect(outcomes.fulfilled).toBe(0);
+			expect(outcomes.aborted).toEqual(["blockedbyclient"]);
+			expect(blocked[0].reason).toContain("content type");
+		});
+
+		test("a static file's type must match its extension; one that fits is answered", async () => {
+			const blocked = [];
+			const { handler } = await wire(
+				{
+					read: async (url) => ({
+						status: 200,
+						body: url.endsWith(".js") ? "const x = 1;" : "<html><body>p</body></html>",
+						headers: { "content-type": url.endsWith(".js") ? "text/css" : "text/html" }
+					})
+				},
+				(entry) => blocked.push(entry)
+			);
+			const outcomes = { fulfilled: 0, aborted: [] };
+			await handler(routeFor(`https://capture.invalid/network/${SITE}/app.js`, outcomes));
+			expect(outcomes.fulfilled).toBe(0);
+			expect(outcomes.aborted).toEqual(["blockedbyclient"]);
+			expect(blocked[0].reason).toContain("content type");
+		});
+
+		test("a page that answers HTML and a static file whose type fits are answered", async () => {
+			const { handler } = await wire({
+				read: async (url) => ({
+					status: 200,
+					body: url.endsWith(".js") ? "const x = 1;" : "<html><body>p</body></html>",
+					headers: { "content-type": url.endsWith(".js") ? "text/javascript" : "text/html" }
+				})
+			});
+			const outcomes = { fulfilled: 0, aborted: [] };
+			await handler(routeFor(`https://capture.invalid/network/${SITE}/dashboard`, outcomes));
+			await handler(routeFor(`https://capture.invalid/network/${SITE}/app.js`, outcomes));
+			expect(outcomes.fulfilled).toBe(2);
+			expect(outcomes.aborted).toEqual([]);
+		});
+	});
+
+	test("a step's own limit is forgotten when the next step starts (lib-unifi#70 r1 should-fix 9)", async () => {
+		const small = { ...LIMITS, dataPerStep: 2 };
+		const { boundary, handler } = await wire(undefined, undefined, { limits: small });
+		const outcomes = { fulfilled: 0, aborted: [] };
+		for (let i = 0; i < 2; i++)
+			await handler(routeFor(`https://capture.invalid/proxy/network/api/s/${SITE}/stat/sysinfo?within=${i}`, outcomes));
+		expect(outcomes.fulfilled).toBe(2);
+		await handler(routeFor(`https://capture.invalid/proxy/network/api/s/${SITE}/stat/sysinfo?within=2`, outcomes));
+		expect(outcomes.aborted.length).toBe(1);
+		expect(boundary.end()?.scope).toBe("step");
+		boundary.nextStep();
+		expect(boundary.end()).toBe(null);
+		await handler(routeFor(`https://capture.invalid/proxy/network/api/s/${SITE}/stat/sysinfo?within=3`, outcomes));
+		expect(outcomes.fulfilled).toBe(3);
+	});
+
+	test("the raw answer's strings feed the value check, and the page still gets the masked body (lib-unifi#70 r1 should-fix 8)", async () => {
+		const answered = [];
+		const { handler } = await wire(
+			{
+				read: async () => ({
+					status: 200,
+					body: JSON.stringify({ data: [{ note: "TOKEN=made-up-session-token-0001", plain: "wan" }] }),
+					headers: { "content-type": "application/json" }
+				})
+			},
+			undefined,
+			{ isSessionValue: (text) => text === "TOKEN=made-up-session-token-0001", onAnswer: (entry) => answered.push(entry) }
+		);
+		let body = null;
+		await handler({
+			request: () => ({
+				url: () => `https://capture.invalid/proxy/network/api/s/${SITE}/stat/planted`,
+				method: () => "GET",
+				postData: () => null
+			}),
+			fulfill: async (reply) => {
+				body = reply.body;
+			},
+			abort: async () => {}
+		});
+		// The value check sees the raw answer's strings; the page gets the masked body, without the session value.
+		expect(answered[0].words).toContain("TOKEN=made-up-session-token-0001");
+		expect(body).not.toContain("TOKEN=made-up-session-token-0001");
+		expect(JSON.parse(body).data[0].note).toBe("replaced-secret");
 	});
 
 	test("a burst over the per-second rate waits for the next second instead of throwing", async () => {
@@ -295,4 +401,85 @@ describe("the temp folder's rules (lib-unifi#70 r1 M2)", () => {
 			rmSync(join("/dev/shm", "lib-unifi-capture-live"), { recursive: true, force: true });
 		}
 	});
+});
+
+describe("a late read after the logout is refused and reported, not an exit (lib-unifi#70 r1 should-fix 10)", () => {
+	test("a request that arrives during the drain is refused as a late read, and the run still ends 0", async () => {
+		const cert = makeCert({ cn: "controller.example", sans: ["controller.example", "127.0.0.1"] });
+		const requests = [];
+		const listener = await startTestListener({
+			cert,
+			handler: (req, res) => {
+				const path = (req.url ?? "/").split("?")[0];
+				requests.push(`${req.method} ${path}`);
+				const keys = Object.keys(answers()).sort((a, b) => b.length - a.length);
+				const key = keys.find((candidate) => path.endsWith(candidate));
+				if (!key) {
+					res.writeHead(404, { "content-type": "application/json" });
+					res.end("{}");
+					return;
+				}
+				const answer = answers()[key];
+				res.writeHead(answer.status, answer.headers);
+				res.end(answer.body);
+			}
+		});
+		const envFile = join(scratch, "recorder.env");
+		writeFileSync(
+			envFile,
+			`BASE_URL=${listener.url}\nUNIFI_USERNAME=${CREDENTIALS.username}\nPASSWORD=${CREDENTIALS.password}\nUNIFI_SPKI_PIN=${cert.pin}\nSITE=${SITE}\n`
+		);
+		const exits = [];
+		const logs = [];
+		const errors = [];
+		try {
+			const run = runCapture({
+				argv: ["--discover"],
+				envFile,
+				outRoot: scratch,
+				io: { log: (line) => logs.push(String(line)), error: (line) => errors.push(String(line)) },
+				exit: (code) => exits.push(code),
+				proof: async () => ({ ok: true, failures: [] }),
+				launch: async () => ({ close: async () => {} }),
+				makeContext: async () => {
+					const handlers = [];
+					const fakeRoute = {
+						request: () => ({
+							url: () => `https://capture.invalid/proxy/network/api/s/${SITE}/stat/late`,
+							method: () => "GET",
+							postData: () => null
+						}),
+						fulfill: async () => {},
+						abort: async () => {}
+					};
+					return {
+						route: async (pattern, handler) => handlers.push(handler),
+						unroute: async () => {},
+						close: async () => {},
+						newPage: async () => ({
+							// The run's own tail tears down right after the steps; a request scheduled into the drain window arrives
+							// after the logout and before the routes are off.
+							goto: async () => {
+								setTimeout(() => {
+									for (const handler of handlers) handler(fakeRoute);
+								}, 1000);
+							},
+							locator: () => ({ first: () => ({ isVisible: async () => false }) }),
+							waitForTimeout: async () => {},
+							getByRole: () => ({ count: async () => 0 }),
+							getByText: () => ({ first: () => ({ isVisible: async () => false }) })
+						})
+					};
+				}
+			});
+			const code = await run;
+			expect(code).toBe(EXIT.done);
+			expect(exits).toEqual([]);
+			// The late read is reported as refused, and the run is not an exit 4.
+			expect(logs.concat(errors).join("\n")).toContain("refused as late reads");
+			expect(logs.concat(errors).join("\n")).not.toContain("the block did not hold");
+		} finally {
+			await listener.close();
+		}
+	}, 30000);
 });
