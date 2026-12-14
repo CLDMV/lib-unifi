@@ -77,6 +77,24 @@ describe("the exact list (an admin run)", () => {
 		expect(made.madeUp).toBe(true);
 	});
 
+	test("a name that is not an id after a user read is refused in discovery, before anything is fetched (lib-unifi#70 r2 L5)", () => {
+		// The page may ask for .../stat/user/<name> in the wide mode; a name is not an id, and the rules refuse it — the mask's own
+		// refusal used to be the only one, and it came after the fetch.
+		for (const path of [
+			`/proxy/network/api/s/${SITE}/stat/user/planted-person-name`,
+			`/proxy/network/api/s/${SITE}/rest/user/planted-person-name`,
+			`/proxy/network/v2/api/site/${SITE}/user/planted-person-name`
+		]) {
+			const answer = ask(path, { mode: "discover" });
+			expect(answer.allowed, path).toBe(false);
+			expect(answer.reason, path).toMatch(/id/);
+		}
+		// An id-shaped tail is still governed by the real-id rule, and a made-up id is answered by the tool.
+		expect(ask(`/proxy/network/api/s/${SITE}/stat/user/abcdef0123456789abcdef01`, { mode: "discover" }).allowed).toBe(false);
+		const made = ask(`/proxy/network/api/s/${SITE}/stat/user/${MADE_UP_MACS[0]}`, { mode: "discover" });
+		expect(made.madeUp).toBe(true);
+	});
+
 	test("{site} is the one chosen site: another site's name is refused even on a listed template", () => {
 		expect(ask("/proxy/network/api/s/other-site/stat/sysinfo").allowed).toBe(false);
 		expect(ask("/proxy/network/api/s/other-site/stat/sysinfo").reason).toMatch(/site/);

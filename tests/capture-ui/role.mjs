@@ -16,8 +16,10 @@
 /**
  * @fileoverview The capture tool's discovery role gate (DESIGN-70, R1, with lib-unifi#70 r1 should-fix 6): `--discover` opens only
  * when both answers — the Network application's one row for the chosen site, and the console account's own `/api/users/self` — say
- * `readonly` in their role fields and nothing else, and every admin flag (`is_super`, `isSuper`, `isOwner`, `is_admin`) is plainly
- * false or absent in both. An admin flag that holds anything but `false` blocks the wide mode. Pure functions; nothing here reaches
+ * `readonly` in their role fields and nothing else, and every admin flag the data file lists (`is_super`, `isSuper`, `isOwner`) is
+ * plainly false or absent in both. An admin flag that holds anything but `false` blocks the wide mode. The design's own sentence —
+ * "opens only when the console itself says the account is `readonly`; if the role is anything else or can't be read, the exact list
+ * applies" — is the strict side: a console that never states a role does not open discovery. Pure functions; nothing here reaches
  * a console.
  */
 

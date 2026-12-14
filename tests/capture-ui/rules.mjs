@@ -145,6 +145,13 @@ export function classifyRequest({ url, mode = "exact", site, method = "GET" }) {
 	if (isDiscoveryDataPath(parsed.pathname, segments, site)) {
 		if (hasTrailingSlash) return refused("a data path does not end in a slash");
 		if (realIdIn(rawSegments)) return refused("the path carries a real id; only a made-up id is answered", "possible read");
+		// A user read's tail must look like an id (lib-unifi#70 r2 L5): a name after stat/user/, rest/user/ or user/ is refused here,
+		// before anything is fetched — the mask's own refusal used to be the only one, and it came after the send.
+		for (let i = 1; i < segments.length; i++) {
+			if (segments[i - 1].toLowerCase() !== "user") continue;
+			if (!Object.values(ID_PATTERNS).some((pattern) => pattern.test(segments[i])))
+				return refused("a user id must look like an id", "possible read");
+		}
 		const last = segments.at(-1) ?? "";
 		if (last.includes(".") && STATIC_EXTENSIONS.includes(last.split(".").pop()?.toLowerCase() ?? "")) {
 			return refused("a static extension on an api path");
