@@ -1158,6 +1158,4 @@ export function scrub(value, scrubber = createScrubber(), endpoint = "", stats =
 	if (stats) stats.droppedTopLevelKeys = 0;
 	return walk(value, "");
 }
-
-// Approved by the user, relayed 2026-12-13 (SIGNOFF-70): the capture tool unions these into its known words.
 export const SCRUB_KEYS = Object.freeze([...new Set([...BASE_KEYS, ...Object.values(ALLOWED_KEYS).flat()])]);
