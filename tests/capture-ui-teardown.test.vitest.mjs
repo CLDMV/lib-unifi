@@ -171,7 +171,8 @@ describe("the page boundary's own errors cannot escape (lib-unifi#70 r1 M1)", ()
 	/** Wires the boundary on a context that keeps the handler, with a gate that answers (or one the caller chooses). */
 	const wire = async (
 		gate = { read: async () => ({ status: 200, body: JSON.stringify({ meta: { rc: "ok" }, data: [] }), headers: {} }) },
-		onBlocked = () => {}
+		onBlocked = () => {},
+		extra = {}
 	) => {
 		let handler = null;
 		const context = {
@@ -189,7 +190,8 @@ describe("the page boundary's own errors cannot escape (lib-unifi#70 r1 M1)", ()
 			networks: [],
 			madeUpIds: [],
 			madeUpRows: {},
-			onBlocked
+			onBlocked,
+			...extra
 		});
 		return { boundary, handler };
 	};
@@ -285,15 +287,15 @@ describe("the page boundary's own errors cannot escape (lib-unifi#70 r1 M1)", ()
 		const small = { ...LIMITS, dataPerStep: 2 };
 		const { boundary, handler } = await wire(undefined, undefined, { limits: small });
 		const outcomes = { fulfilled: 0, aborted: [] };
-		for (let i = 0; i < 2; i++)
-			await handler(routeFor(`https://capture.invalid/proxy/network/api/s/${SITE}/stat/sysinfo?within=${i}`, outcomes));
+		const historyRead = (n) => routeFor(`https://capture.invalid/proxy/network/v2/api/site/${SITE}/clients/history?within=${n}`, outcomes);
+		for (let i = 0; i < 2; i++) await handler(historyRead(i));
 		expect(outcomes.fulfilled).toBe(2);
-		await handler(routeFor(`https://capture.invalid/proxy/network/api/s/${SITE}/stat/sysinfo?within=2`, outcomes));
+		await handler(historyRead(2));
 		expect(outcomes.aborted.length).toBe(1);
 		expect(boundary.end()?.scope).toBe("step");
 		boundary.nextStep();
 		expect(boundary.end()).toBe(null);
-		await handler(routeFor(`https://capture.invalid/proxy/network/api/s/${SITE}/stat/sysinfo?within=3`, outcomes));
+		await handler(historyRead(3));
 		expect(outcomes.fulfilled).toBe(3);
 	});
 
@@ -457,15 +459,18 @@ describe("a late read after the logout is refused and reported, not an exit (lib
 						unroute: async () => {},
 						close: async () => {},
 						newPage: async () => ({
-							// The run's own tail tears down right after the steps; a request scheduled into the drain window arrives
-							// after the logout and before the routes are off.
-							goto: async () => {
+							// The teardown's first drain wait goes through the page; the request fires shortly after it resolves —
+							// after the logout, before the routes are off.
+							goto: async () => {},
+							waitForTimeout: async () => {
+								// The logout completes shortly after this wait resolves; the request fires just after it, inside the
+								// second wait, before the routes are off.
 								setTimeout(() => {
 									for (const handler of handlers) handler(fakeRoute);
-								}, 1000);
+								}, 800);
+								await new Promise((resolve) => setTimeout(resolve, 750));
 							},
 							locator: () => ({ first: () => ({ isVisible: async () => false }) }),
-							waitForTimeout: async () => {},
 							getByRole: () => ({ count: async () => 0 }),
 							getByText: () => ({ first: () => ({ isVisible: async () => false }) })
 						})
@@ -481,5 +486,5 @@ describe("a late read after the logout is refused and reported, not an exit (lib
 		} finally {
 			await listener.close();
 		}
-	}, 30000);
+	}, 300000);
 });

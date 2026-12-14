@@ -316,7 +316,7 @@ export async function wirePage({
 					return;
 				}
 				checkStatus(answer.status);
-				const type = checkedType(answer.headers);
+				const type = checkedType(answer.headers, verdict.kind, verdict.path);
 				if (type === null) {
 					blocked({ method, url, reason: `the answer's content type is not one the page gets` });
 					await route.abort("blockedbyclient");
