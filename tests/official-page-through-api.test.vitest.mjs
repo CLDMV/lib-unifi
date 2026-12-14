@@ -39,6 +39,13 @@ const CLIENT = {
 	name: "doc-wired",
 	type: "WIRED"
 };
+const CLIENT2 = {
+	id: "e1a2b3c4-d5e6-4f7a-8b9c-0d1e2f3a4b02",
+	macAddress: mac(4),
+	ipAddress: "192.0.2.104",
+	name: "doc-wired-2",
+	type: "WIRED"
+};
 const page = (data, offset, totalCount) => ({ offset, limit: 200, count: data.length, totalCount, data });
 const START_PAGE = "<!DOCTYPE html><title>UniFi</title>";
 
@@ -52,20 +59,37 @@ beforeEach(() => {
 	idLanes.clear();
 });
 
-/** Both lanes' credentials; the official clients list serves a good page 1 and `page2` on page 2. */
-async function open(page2 = START_PAGE) {
+/** Both lanes' credentials; the official clients list serves a good page 1, `page2` on page 2, and (when given) `page3` on page 3. */
+async function open(page2 = START_PAGE, page3 = null) {
 	const fetch = mockFetch([
 		{
 			path: `${site}/clients`,
 			match: ({ url }) => url.searchParams.get("offset") === "0",
-			body: page([CLIENT], 0, 2)
+			body: page([CLIENT], 0, page3 === null ? 2 : 3)
 		},
-		{
-			path: `${site}/clients`,
-			match: ({ url }) => url.searchParams.get("offset") !== "0",
-			status: 200,
-			body: page2
-		},
+		...(page3 === null
+			? [
+					{
+						path: `${site}/clients`,
+						match: ({ url }) => url.searchParams.get("offset") !== "0",
+						status: 200,
+						body: page2
+					}
+				]
+			: [
+					{
+						path: `${site}/clients`,
+						match: ({ url }) => url.searchParams.get("offset") === "1",
+						status: 200,
+						body: page2
+					},
+					{
+						path: `${site}/clients`,
+						match: ({ url }) => url.searchParams.get("offset") !== "0",
+						status: 200,
+						body: page3
+					}
+				]),
 		{ path: /\/stat\/sta$/, body: envelope([{ _id: "c1a2b3c4d5e6f7a8b9c0d101", mac: mac(2), name: "doc-client", is_wired: true }]) },
 		{ path: /\/stat\/device$/, body: envelope([]) },
 		{ path: /\/rest\/user$/, body: envelope([]) },
@@ -97,6 +121,21 @@ describe("a start page on page 2 of an official list ends the call (r2 L3)", () 
 		expect(error).toMatchObject({ name: "TransportError", code: "TRANSPORT_PAGE_INCOMPLETE", page: 2 });
 		expect(error.attempts).toHaveLength(1);
 		expect(legacyClientReads(fetch, mark)).toEqual([]);
+		await unifi.slothlet.shutdown();
+	});
+
+	test("a count mismatch on page 3 carries its page (lib-unifi#63 r3 L9)", async () => {
+		// A later page's gap ends the call as before; the tag only says which page broke (the classification does not change — a
+		// later page is terminal whatever it carries).
+		const { unifi } = await open(page([CLIENT2], 1, 3), {
+			offset: 2,
+			limit: 200,
+			count: 1,
+			totalCount: 3,
+			data: [CLIENT, CLIENT2]
+		});
+		const error = await unifi.clients.list({ enrich: false }).catch((caught) => caught);
+		expect(error).toMatchObject({ name: "TransportError", code: "TRANSPORT_PAGE_INCOMPLETE", page: 3 });
 		await unifi.slothlet.shutdown();
 	});
 });

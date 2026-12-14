@@ -25,6 +25,7 @@ import { describe, expect, test } from "vitest";
 import { createUnifi } from "@cldmv/lib-unifi";
 import { classify } from "../src/lib/classify.mjs";
 import { TransportError } from "../src/lib/errors.mjs";
+import { ROWS } from "../src/lib/rows/table.mjs";
 import { legacyRoutes, officialRoutes, mockFetch, CONTROLLER, OFFICIAL_ROOT, LEGACY_ROOT } from "./helpers/routes.mjs";
 
 /** A fake row with the shape the classifier reads; `over` adds the `valid` spec under test. */
@@ -98,6 +99,15 @@ describe("the data check", () => {
 	test("a row that states no shape is checked no further than today", () => {
 		expect(classify({ body: envelope([{ name: "anything" }]) }, { row: row() }).outcome).toBe("answered");
 		expect(classify({ body: {} }, { row: row() }).outcome).toBe("answered");
+	});
+
+	test("the stat/device MAC is read the way the device reader reads it (lib-unifi#63 r3 L4)", () => {
+		// The device reader picks firstText(macAddress, mac, info.mac): a row whose only MAC is the ucore row's info.mac is readable,
+		// so the list counts as answered; a MAC the reader cannot normalise still does not count.
+		const statDevice = ROWS.find((candidate) => candidate.id === "devices.list@legacy:stat-device");
+		const ucore = (mac) => ({ unifi_device_info_from_ucore: { mac } });
+		expect(classify({ body: envelope([ucore("00:00:5e:00:53:01")]) }, { row: statDevice }).outcome).toBe("answered");
+		expect(classify({ body: envelope([ucore("not a mac")]) }, { row: statDevice }).outcome).toBe("wrong-data");
 	});
 });
 

@@ -60,9 +60,10 @@ import { classifyEndpointVersion, FORWARD_DOMAIN_SINCE, hasForwardDomain, versio
 /**
  * Whether a failed request still leaves the API open for the probe's verdict (lib-unifi#63 step 7a S7-3): the design closes a verdict
  * only when that is certain — no credentials, refused with 401 or 403, or every route answered 404 or 405. A 5xx, a timeout or a lost
- * connection is none of those (the console may just be starting), and neither is a rate limit (429) or a redirect (a 3xx the gate
- * surfaced instead of following) (r2 L2) — none says the API is absent, so each leaves the API open and the call can still find its
- * way. The over-limit and not-JSON answers are here too: the route answered, which is the same "there and spoke" case.
+ * connection is none of those (the console may just be starting), and neither is a rate limit (429), a redirect (a 3xx the gate
+ * surfaced instead of following) (r2 L2) or a request timeout (408) (r3 L6) — none says the API is absent, so each leaves the API open
+ * and the call can still find its way. The over-limit and not-JSON answers are here too: the route answered, which is the same
+ * "there and spoke" case.
  * @param {unknown} err the error the read threw
  * @returns {boolean}
  */
@@ -70,6 +71,7 @@ function leavesOpen(err) {
 	if (typeof err?.status === "number") {
 		if (err.status >= 500) return true;
 		if (err.status === 429) return true;
+		if (err.status === 408) return true;
 		if (err.status >= 300 && err.status < 400) return true;
 	}
 	return err?.code === "TRANSPORT_REQUEST_FAILED" || err?.code === "TRANSPORT_BODY_TOO_LARGE" || err?.code === "TRANSPORT_BODY_NOT_JSON";
@@ -164,13 +166,10 @@ async function officialProbe(leafName) {
 	} catch (err) {
 		const pinFailure = findTlsPinError(err);
 		if (pinFailure) throw pinFailure;
-		// A page the walker refused — a shape refusal, a gap, a drift, a repeat — is the route's own answer too: the route is there and
-		// spoke (lib-unifi#63 step 7a, r2 M1), the capability stays open, and the leaf reports the real error at call time.
-		if (err?.code === "TRANSPORT_PAGE_INCOMPLETE" || err?.code === "TRANSPORT_PAGE_DRIFT" || err?.code === "TRANSPORT_PAGE_REPEAT")
-			return { ok: true, status: err.status ?? null };
-		// The route answered (an over-limit or not-JSON body), or the failure is not a certain absence (a 5xx, a timeout, a lost
-		// connection): the capability stays open and the leaf reports the real error (lib-unifi#63 step 7a). The status still rides along
-		// for the Forward Domain reason (lib-unifi#66).
+		// The probe reads one raw page (no walker checks run on it), so the walker's own page codes never arrive here. The route
+		// answered (an over-limit or not-JSON body), or the failure is not a certain absence (a 5xx, a timeout, a lost connection):
+		// the capability stays open and the leaf reports the real error (lib-unifi#63 step 7a). The status still rides along for the
+		// Forward Domain reason (lib-unifi#66).
 		if (leavesOpen(err)) return { ok: true, status: err.status ?? null };
 		return { ok: false, status: err?.status ?? null };
 	}

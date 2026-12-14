@@ -90,7 +90,7 @@ describe("a 401 or 403 closes the family verdict whatever came before (r2 M7)", 
 	});
 });
 
-describe("a rate limit or a redirect is not a certain absence (lib-unifi#63 step 7a r2 L2)", () => {
+describe("a rate limit, a redirect or a request timeout is not a certain absence (lib-unifi#63 step 7a r2 L2, r3 L6)", () => {
 	test("a 429 on the first row is not a certain absence: the check stops with the API open", async () => {
 		const { fetch, unifi } = await open([
 			{ method: "GET", path: OS_REST, status: 429, body: GONE },
@@ -100,6 +100,28 @@ describe("a rate limit or a redirect is not a certain absence (lib-unifi#63 step
 		// A 429 is terminal (the check stops, as it does on a 500) but not a certain absence: the verdict names the legacy lane instead
 		// of `none`, so the call can still find its way. The version was unreadable on this console, so the Forward Domain reason is
 		// `version-unread`.
+		expect(caps.dns).toMatchObject({ records: "legacy", forward: "none", family: null, forwardReason: "version-unread" });
+		expect(dnsGets(fetch)).toEqual([OS_REST]);
+		await unifi.slothlet.shutdown();
+	});
+
+	test("a 302 on the first row is not a certain absence either (r2 L2's redirect half)", async () => {
+		const { fetch, unifi } = await open([
+			{ method: "GET", path: OS_REST, status: 302, body: GONE },
+			{ method: "GET", path: OS_V2, body: fixture("legacy/static-dns") }
+		]);
+		const caps = await unifi.capabilities();
+		expect(caps.dns).toMatchObject({ records: "legacy", forward: "none", family: null, forwardReason: "version-unread" });
+		expect(dnsGets(fetch)).toEqual([OS_REST]);
+		await unifi.slothlet.shutdown();
+	});
+
+	test("a 408 on the first row is not a certain absence: a request timeout is the design's timeout (r3 L6)", async () => {
+		const { fetch, unifi } = await open([
+			{ method: "GET", path: OS_REST, status: 408, body: GONE },
+			{ method: "GET", path: OS_V2, body: fixture("legacy/static-dns") }
+		]);
+		const caps = await unifi.capabilities();
 		expect(caps.dns).toMatchObject({ records: "legacy", forward: "none", family: null, forwardReason: "version-unread" });
 		expect(dnsGets(fetch)).toEqual([OS_REST]);
 		await unifi.slothlet.shutdown();

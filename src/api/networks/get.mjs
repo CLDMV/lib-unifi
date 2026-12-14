@@ -16,6 +16,7 @@
 import { self } from "@cldmv/slothlet/runtime";
 import { ValidationError } from "../../lib/errors.mjs";
 import { laneForId, noSurface, walkRead } from "../../lib/crud.mjs";
+import { hasLegacySession } from "../../lib/legacy-session.mjs";
 
 /**
  * @fileoverview `networks.get(id)` — one network's full row: the Integration
@@ -43,7 +44,13 @@ export default async function get(id) {
 			"networks",
 			"no network detail surface: neither the official Integration API nor the legacy controller API answered the probe"
 		);
-	const lane = await laneForId("networks.list", caps.networks, id);
+	const lane = await laneForId("networks.list", caps.networks, id, {
+		// The id's form picks the API (design Q22 (a), r3): the form's lane needs the credentials' state, while the fallback's
+		// `legacySession` stays false — the strict verdict gates that fallback, as the confined plan's lane always said.
+		legacySession: false,
+		legacyConfigured: hasLegacySession(caps, true),
+		officialSession: caps.official === true
+	});
 	// The probe found no lane for the collection and no list read has answered: refuse before any request, as the probe's verdict always did.
 	if (lane === null) throw unavailable();
 	const { data } = await walkRead("networks.get", { vars: { id }, confine: { lane }, unavailable });

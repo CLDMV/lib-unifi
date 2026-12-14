@@ -21,7 +21,7 @@ import { envelopeData } from "./transport/request.mjs";
 import { ROWS } from "./rows/table.mjs";
 import { handlerFor } from "./rows/handlers.mjs";
 import { epochToken, idLanes, rowCache, walkLog } from "./session.mjs";
-import { lanesForOp } from "./lanes.mjs";
+import { lanesForOp, verdictGatesLanes } from "./lanes.mjs";
 import { formsOf, walk } from "./walk.mjs";
 import { listAtOf } from "./classify.mjs";
 import { runProbe } from "./probe.mjs";
@@ -210,42 +210,53 @@ export async function officialPages(leafName, options = {}) {
 		const offset = items.length;
 		const body = await pageRoute(leafName, { offset, ...(row ? { row, pageNumber: page + 1 } : {}) });
 		// Only the shape refusal — no data/totalCount/count, the design's `{}` / "no list where it should be" — carries the row's tag
-		// (lib-unifi#63 step 7a S7-3, narrowed r2 M1): page 1 of the row's own dispatch carries `route`, a later page carries its
-		// 1-based `page`. The classifier tells the row's own first page apart by it and calls it wrong data, so the walk tries the next
-		// route. A page whose shape held but cannot be trusted to be complete — a gap, a count mismatch, an empty page before
-		// `totalCount`, an item without an id — and a drift or repeat are terminal either way: the design ends the call, and the call
-		// never counts a half-trusted listing as "nothing fitted". So they are not tagged.
+		// on page 1 (lib-unifi#63 step 7a S7-3, narrowed r2 M1): page 1 of the row's own dispatch carries `route`, and the classifier
+		// tells the row's own first page apart by it and calls it wrong data, so the walk tries the next route. A page whose shape
+		// held but cannot be trusted to be complete — a gap, a count mismatch, an empty page before `totalCount`, an item without an
+		// id — and a drift or repeat are terminal either way: the design ends the call, and the call never counts a half-trusted
+		// listing as "nothing fitted", so a page-1 gap is not tagged (tagging it with the route would make it wrong data). A later
+		// page tags every error it raises with its 1-based `page` (r3 L9): the classification does not change — a later page is
+		// terminal whatever it carries — the tag says which page broke.
 		const tag = (error) => {
 			if (row && page === 0) error.route = row;
 			else if (page > 0) error.page = page + 1;
 			return error;
 		};
+		const laterTag = (error) => (page > 0 ? tag(error) : error);
 		if (!officialPageShape(body)) {
 			throw tag(
 				new TransportError("TRANSPORT_PAGE_INCOMPLETE", `list page at offset ${offset} of ${leafName} has no data/totalCount/count`)
 			);
 		}
 		if (total >= 0 && body.totalCount !== total) {
-			throw new TransportError("TRANSPORT_PAGE_DRIFT", `totalCount changed from ${total} to ${body.totalCount} while paging ${leafName}`);
+			throw laterTag(
+				new TransportError("TRANSPORT_PAGE_DRIFT", `totalCount changed from ${total} to ${body.totalCount} while paging ${leafName}`)
+			);
 		}
 		total = body.totalCount;
 		if (body.count !== body.data.length) {
-			throw new TransportError(
-				"TRANSPORT_PAGE_INCOMPLETE",
-				`page at offset ${offset} of ${leafName} reports count ${body.count} for ${body.data.length} items`
+			throw laterTag(
+				new TransportError(
+					"TRANSPORT_PAGE_INCOMPLETE",
+					`page at offset ${offset} of ${leafName} reports count ${body.count} for ${body.data.length} items`
+				)
 			);
 		}
 		if (body.data.length === 0 && offset < total) {
-			throw new TransportError("TRANSPORT_PAGE_INCOMPLETE", `empty page at offset ${offset} of ${total} while paging ${leafName}`);
+			throw laterTag(
+				new TransportError("TRANSPORT_PAGE_INCOMPLETE", `empty page at offset ${offset} of ${total} while paging ${leafName}`)
+			);
 		}
 		for (const item of body.data) {
 			if (idOf) {
 				const id = idOf(item);
 				if (id === undefined || id === null || id === "") {
-					throw new TransportError("TRANSPORT_PAGE_INCOMPLETE", `page at offset ${offset} of ${leafName} contains an item without an id`);
+					throw laterTag(
+						new TransportError("TRANSPORT_PAGE_INCOMPLETE", `page at offset ${offset} of ${leafName} contains an item without an id`)
+					);
 				}
 				if (seen.has(id)) {
-					throw new TransportError("TRANSPORT_PAGE_REPEAT", `page at offset ${offset} of ${leafName} repeats id ${id}`);
+					throw laterTag(new TransportError("TRANSPORT_PAGE_REPEAT", `page at offset ${offset} of ${leafName} repeats id ${id}`));
 				}
 				seen.add(id);
 			}
@@ -382,24 +393,50 @@ export function legacyOnly(capability, report) {
 }
 
 /**
- * The lane an id-bearing operation uses for one id. The lane that returned the id wins (recorded from every list read, per instance, not
- * scoped to the connection token, so a re-login or a transient refusal that moved the list reads to the other lane does not move the id).
- * An id nothing remembers falls back to `laneOf`. Either way the lane then goes through a shape guard: a UUID is never sent to a legacy
- * id route, and a 24-hex ObjectId never to an official one (a `ValidationError` with code `VALIDATION_ID_LANE`, nothing sent). MACs are
- * not guarded (the legacy detail reads take them, as they always did).
+ * Whether the id's form lane may take the call (design Q22 (a), r3): the lane is configured — legacy credentials for legacy, the
+ * official surface for official — and the probe did not certainly close it. A strict collection's verdict gates both lanes: "none"
+ * closes legacy, and "legacy" or "none" close the official route (the probe certainly saw it refused there — a 401, a 403, a 404 or
+ * a 405). A non-strict collection's legacy lane is closed by the session alone, and its official lane only by a "none". A lane the
+ * probe could not prove (a 5xx, wrong data, a timeout — the design's open list) is open. `legacyConfigured` says the legacy
+ * credentials are configured; it is separate from `legacySession`, which is the fallback flag `laneOf` reads and which a strict
+ * operation's leaf keeps false (the verdict gates that fallback, as the confined plan's lane always said).
+ * @param {"official"|"legacy"} lane the lane the id's form asks for
+ * @param {string} listOp the list operation the id came from
+ * @param {string} probed the report's verdict for the collection
+ * @param {{ legacySession?: boolean, legacyConfigured?: boolean, officialSession?: boolean }} options
+ * @returns {boolean}
+ */
+function formLaneUsable(lane, listOp, probed, options) {
+	const strict = verdictGatesLanes(listOp);
+	if (lane === "legacy") return (options.legacyConfigured ?? options.legacySession) === true && !(strict && probed === "none");
+	return options.officialSession === true && (strict ? probed === "official" : probed !== "none");
+}
+
+/**
+ * The lane an id-bearing operation uses for one id. The id's form picks the API first (design Q22 (a), r3): a UUID is an official id
+ * and a 24-hex ObjectId or a MAC a legacy one, and the form's lane takes the call whenever it is configured and the probe did not
+ * certainly close it — whatever the other lane's verdict says (the official API's state is irrelevant to a legacy-form id, and the
+ * other way round). Only when the form's lane is unconfigured or certainly closed does the call fall back to the lane that returned
+ * the id (recorded from every list read, per instance, not scoped to the connection token, so a re-login or a transient refusal that
+ * moved the list reads to the other lane does not move the id), or to `laneOf` for an id nothing remembers. That fallback lane then
+ * goes through the shape guard: a UUID is never sent to a legacy id route, and a 24-hex ObjectId never to an official one (a
+ * `ValidationError` with code `VALIDATION_ID_LANE`, nothing sent). MACs are not guarded (the legacy detail reads take them, as they
+ * always did).
  *
- * Returns null when no lane names itself for the id, and the caller refuses without a request. A remembered lane that is no longer usable
- * (the probe now says the collection is not served there) is not replaced by the other lane: the walk finds no usable row and the call
- * fails closed, until the next list call records the lane the ids come from now.
+ * Returns null when no lane names itself for the id, and the caller refuses without a request. A remembered lane that is no longer
+ * usable (the probe now says the collection is not served there) is not replaced by the other lane: the walk finds no usable row and
+ * the call fails closed, until the next list call records the lane the ids come from now.
  * @param {string} listOp the list operation the id came from, e.g. "networks.list"
  * @param {string} probed the report's verdict for the collection
  * @param {string} id
- * @param {{ legacySession?: boolean }} [options]
+ * @param {{ legacySession?: boolean, officialSession?: boolean }} [options]
  * @returns {Promise<"official"|"legacy"|null>}
- * @throws {ValidationError} VALIDATION_ID_LANE when the id's format does not fit the lane
+ * @throws {ValidationError} VALIDATION_ID_LANE when the id's format does not fit the fallback lane
  */
 export async function laneForId(listOp, probed, id, options = {}) {
 	const text = String(id).trim();
+	const formLane = OFFICIAL_ID.test(text) ? "official" : CONTROLLER_ID.test(text) ? "legacy" : null;
+	if (formLane !== null && formLaneUsable(formLane, listOp, probed, options)) return formLane;
 	const lane = idLanes.get(composedSettings().site, collectionOf(listOp), text) ?? (await laneOf(listOp, probed, options));
 	// The shape guard covers a remembered lane too: an id in the other lane's format is refused whichever way the lane was chosen.
 	if (lane === "legacy" && OFFICIAL_ID.test(text)) throw idLaneError("official", "legacy");

@@ -16,6 +16,7 @@
 import { self } from "@cldmv/slothlet/runtime";
 import { ValidationError } from "../../lib/errors.mjs";
 import { laneForId, noSurface, walkWrite } from "../../lib/crud.mjs";
+import { hasLegacySession } from "../../lib/legacy-session.mjs";
 import { canonicalIpv4, isIpv4 } from "../../lib/ipv4.mjs";
 import { dropNetworks } from "../../lib/enrich/sources.mjs";
 
@@ -79,7 +80,13 @@ export default async function update(id, patch = {}, options = {}) {
 			"networks",
 			"no networks write surface: neither the official Integration API nor the legacy controller API answered the probe"
 		);
-	const lane = await laneForId("networks.list", caps.networks, id);
+	const lane = await laneForId("networks.list", caps.networks, id, {
+		// The id's form picks the API (design Q22 (a), r3): the form's lane needs the credentials' state, while the fallback's
+		// `legacySession` stays false — the strict verdict gates that fallback, as the confined plan's lane always said.
+		legacySession: false,
+		legacyConfigured: hasLegacySession(caps, true),
+		officialSession: caps.official === true
+	});
 	// The probe found no lane for the collection and no list read has answered: nothing is sent, as the probe's verdict always decided.
 	if (lane === null) throw unavailable();
 	// The legacy body has four dhcpd_dns_N slots; a fifth server would be dropped

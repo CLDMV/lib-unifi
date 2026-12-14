@@ -47,7 +47,11 @@ export default async function get(id) {
 	const caps = await self.capabilities();
 	const unavailable = () =>
 		noSurface("clients", "no client detail surface: neither the official Integration API nor the legacy controller API answered the probe");
-	const lane = await laneForId("clients.list", caps.clients, id, { legacySession: hasLegacySession(caps, true) });
+	const lane = await laneForId("clients.list", caps.clients, id, {
+		legacySession: hasLegacySession(caps, true),
+		// The id's form picks the API (design Q22 (a), r3): the form's lane needs to know the official surface answered.
+		officialSession: caps.official === true
+	});
 	// No lane named and no legacy login: refuse before any request.
 	if (lane === null) throw unavailable();
 	const { data } = await walkRead("clients.get", {

@@ -110,6 +110,8 @@ describe("the classifier reads an UNPARSEABLE's status like an ApiError's (r2 H2
 	test("another request's unreadable body says nothing about the row", () => {
 		const foreign = page(404);
 		foreign.route = "other.read@legacy:any";
-		expect(classify({ error: foreign }, { row })).toMatchObject({ outcome: "terminal" });
+		// Nothing of this row was sent, so the write state is not-applied (r3 L2's pin): the foreign arm answers like the NOT_JSON and
+		// page branches' foreign arms.
+		expect(classify({ error: foreign }, { row })).toMatchObject({ outcome: "terminal", writeState: "not-applied" });
 	});
 });

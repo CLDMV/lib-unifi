@@ -61,3 +61,15 @@ export function lanesForOp(report, op) {
 	const verdict = rule.cap.split(".").reduce((node, key) => node?.[key], report);
 	return { official: official && verdict === "official", legacy: session && (!rule.strict || verdict !== "none") };
 }
+
+/**
+ * Whether the operation's collection verdict gates both lanes strictly (the networks operations and `clients.list`): on these, a
+ * `"none"` verdict closes the legacy lane and anything but `"official"` closes the official route — the probe certainly saw the
+ * route refused there (a 401, a 403, a 404 or a 405). The other collections only ever needed a legacy login, so their legacy lane
+ * is closed by the session alone and their official lane by a `"none"`.
+ * @param {string} op the route-table leaf name
+ * @returns {boolean}
+ */
+export function verdictGatesLanes(op) {
+	return VERDICTS[op]?.strict === true;
+}
