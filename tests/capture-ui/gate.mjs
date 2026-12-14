@@ -49,6 +49,7 @@ export function openGate({ baseUrl, spkiPins, credentials, site, mode = "exact",
 	let csrfToken = null;
 	let loggedIn = false;
 	let loggedOut = false;
+	let loginFailed = false;
 
 	/** A request the rules refuse: listed, and never sent. */
 	const refuse = (method, url, verdict) => {
@@ -117,6 +118,7 @@ export function openGate({ baseUrl, spkiPins, credentials, site, mode = "exact",
 	 */
 	const read = async (url, init = {}) => {
 		if (!loggedIn) throw new Error("login first: the gate sends reads only with a session");
+		if (loginFailed) throw new Error("the login failed; the run is over");
 		if (loggedOut) throw new Error("logged out: the run is over");
 		const method = typeof init.method === "string" ? init.method.toUpperCase() : "GET";
 		let current = url;
@@ -160,7 +162,10 @@ export function openGate({ baseUrl, spkiPins, credentials, site, mode = "exact",
 			body: JSON.stringify({ username: credentials.username, password: credentials.password })
 		});
 		const body = await readBody(response);
-		if (!response.ok) throw new Error(`the login was refused (status ${response.status})`);
+		if (!response.ok) {
+			loginFailed = true;
+			throw new Error(`the login was refused (status ${response.status})`);
+		}
 		cookie = (response.headers.get("set-cookie") ?? "").split(";")[0] || null;
 		try {
 			csrfToken = JSON.parse(body)?.csrfToken ?? null;
