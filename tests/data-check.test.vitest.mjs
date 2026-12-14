@@ -39,8 +39,13 @@ const row = (over = {}) => ({
 const LIST_IDS = { valid: { list: "data", row: { _id: "string" } } };
 const LIST_MACS = { valid: { list: "data", row: { mac: "mac" } } };
 const envelope = (data) => ({ meta: { rc: "ok" }, data });
+// The row's own request, as the closure tags it (the walk tells the row's own request apart by the route); a test that needs a
+// later page or a foreign request overrides `page` / `route`.
 const notJson = () =>
-	Object.assign(new TransportError("TRANSPORT_BODY_NOT_JSON", "answered 200 with html instead of JSON"), { status: 200 });
+	Object.assign(new TransportError("TRANSPORT_BODY_NOT_JSON", "answered 200 with html instead of JSON"), {
+		status: 200,
+		route: "x.list@legacy:fake"
+	});
 
 async function withInstance(config, run) {
 	const unifi = await createUnifi(config);
@@ -130,6 +135,54 @@ describe("through the composed api", () => {
 		expect(error).toMatchObject({ code: "CAPABILITY_UNAVAILABLE" });
 		expect(error.attempts.map((attempt) => attempt.outcome)).toEqual(["wrong-data", "wrong-data"]);
 		expect(error.attempts.map((attempt) => attempt.errorCode)).toEqual(["TRANSPORT_BODY_NOT_JSON", "TRANSPORT_BODY_NOT_JSON"]);
+	});
+
+	test("only the row's own request on page 1 can call the row wrong (lib-unifi#63 step 7a M7-1)", () => {
+		// A later page's not-JSON answer ends the call: the row had half a list.
+		const page2 = Object.assign(notJson(), { page: 2, route: row().id });
+		expect(classify({ error: page2 }, { row: row(LIST_IDS) })).toMatchObject({ outcome: "terminal", writeState: null });
+		// Another request's not-JSON answer (the official site-id lookup, a detail read) ends the call too.
+		const foreign = Object.assign(notJson(), { route: "other.row@legacy:fake" });
+		expect(classify({ error: foreign }, { row: row(LIST_IDS) })).toMatchObject({ outcome: "terminal", writeState: null });
+		// The row's own request on page 1 is wrong data, as before.
+		const own = Object.assign(notJson(), { route: row().id });
+		expect(classify({ error: own }, { row: row(LIST_IDS) })).toMatchObject({ outcome: "wrong-data", writeState: null });
+		// On a write, the row's own not-JSON ends unknown; a foreign request's ends not-applied — the write was never sent.
+		const writeRow = { ...row(LIST_IDS), kind: "create" };
+		expect(classify({ error: Object.assign(notJson(), { route: writeRow.id }) }, { row: writeRow })).toMatchObject({
+			outcome: "terminal",
+			writeState: "unknown"
+		});
+		expect(classify({ error: Object.assign(notJson(), { route: "other.row@legacy:fake" }) }, { row: writeRow })).toMatchObject({
+			outcome: "terminal",
+			writeState: "not-applied"
+		});
+	});
+
+	test("the not-JSON error carries a bodyKind, html and other (lib-unifi#63 step 7a M7-2)", async () => {
+		// The official countries leaf has one ready row, so the walk rethrows the row's own TransportError: the bodyKind is on it.
+		const html = "<html>the console's page</html>";
+		// The planted route sits BEFORE the fixture routes so it wins the match.
+		const official = mockFetch([{ method: "GET", path: `${OFFICIAL_ROOT}/countries`, status: 200, body: html }, ...officialRoutes()]);
+		const officialError = await withInstance({ baseUrl: CONTROLLER, fetch: official, credentials: { apiKey: "doc-key" } }, (unifi) =>
+			unifi.countries.list().catch((err) => err)
+		);
+		expect(officialError).toMatchObject({ code: "TRANSPORT_BODY_NOT_JSON", status: 200, bodyKind: "html" });
+		// A body that is neither JSON nor a page is `other`.
+		const other = "plain text, not a page";
+		const officialOther = mockFetch([{ method: "GET", path: `${OFFICIAL_ROOT}/countries`, status: 200, body: other }, ...officialRoutes()]);
+		const otherError = await withInstance({ baseUrl: CONTROLLER, fetch: officialOther, credentials: { apiKey: "doc-key" } }, (unifi) =>
+			unifi.countries.list().catch((err) => err)
+		);
+		expect(otherError).toMatchObject({ code: "TRANSPORT_BODY_NOT_JSON", status: 200, bodyKind: "other" });
+		// The legacy lane's not-JSON answer is wrong data through the walk, with the bodyKind on the row's own error.
+		const legacy = mockFetch([{ method: "GET", path: /\/stat\/sta$/, status: 200, body: html }, ...legacyRoutes()]);
+		const legacyError = await withInstance(
+			{ baseUrl: CONTROLLER, fetch: legacy, credentials: { legacy: { username: "digby", password: "doc-password" } } },
+			(unifi) => unifi.clients.list().catch((err) => err)
+		);
+		expect(legacyError).toMatchObject({ code: "CAPABILITY_UNAVAILABLE" });
+		expect(legacyError.attempts[0].errorCode).toBe("TRANSPORT_BODY_NOT_JSON");
 	});
 
 	test("the official API's error message no longer quotes a page", async () => {

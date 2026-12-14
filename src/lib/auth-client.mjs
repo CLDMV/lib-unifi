@@ -235,6 +235,7 @@ function bodyNotJsonError(what, text, status) {
 	const bytes = Buffer.byteLength(text);
 	const error = new TransportError("TRANSPORT_BODY_NOT_JSON", `${what} with ${kind} instead of JSON`);
 	error.status = status;
+	error.bodyKind = kind;
 	Object.defineProperty(error, "body", {
 		value: bytes > MAX_ERROR_BODY_BYTES ? text.slice(0, MAX_ERROR_BODY_BYTES) : text,
 		enumerable: false

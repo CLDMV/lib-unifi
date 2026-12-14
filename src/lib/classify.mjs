@@ -145,11 +145,15 @@ function classifyError(error, row) {
 	const name = error?.name;
 	const errorCode = error?.code;
 	if (name === "TransportError" && errorCode === "TRANSPORT_BODY_NOT_JSON") {
-		// The route answered 2xx with text that is not JSON: the route is there and spoke, its answer is just not the API's. On a read the
-		// walk moves on (the row is wrong, not the route); a write ends there — the request was dispatched, so what it did is unknown.
-		return isWrite(row)
-			? result("terminal", "unknown", error.status ?? null, null, errorCode)
-			: result("wrong-data", null, error.status ?? null, null, errorCode);
+		// The route answered 2xx with text that is not JSON: the route is there and spoke, its answer is just not the API's. Only the
+		// row's own request on page 1 can say the row is wrong (lib-unifi#63 step 7a M7-1): a later page, or another request's answer
+		// (the official site-id lookup, a detail read), ends the call as before — the row had half a list and the call never counts it
+		// as "nothing fitted". A write ends there — the request was dispatched, so what it did is unknown.
+		const own = error.route === row.id && !(error.page > 1);
+		if (isWrite(row)) return result("terminal", own ? "unknown" : "not-applied", error.status ?? null, null, errorCode);
+		return own
+			? result("wrong-data", null, error.status ?? null, null, errorCode)
+			: result("terminal", null, error.status ?? null, null, errorCode);
 	}
 	if (name === "TransportError") {
 		// A shutdown refusal before the request was dispatched wrote nothing. One raised after the row's own request was dispatched
