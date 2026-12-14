@@ -23,6 +23,7 @@ import { findTlsPinError } from "./errors.mjs";
 import { ROWS } from "./rows/table.mjs";
 import { orderRows } from "./select.mjs";
 import { classify, envelopeError } from "./classify.mjs";
+import { isSessionCode } from "./drivers/controller.mjs";
 import { classifyEndpointVersion, FORWARD_DOMAIN_SINCE, hasForwardDomain, versionNumber } from "./drivers/network/facts.mjs";
 
 /**
@@ -60,13 +61,18 @@ import { classifyEndpointVersion, FORWARD_DOMAIN_SINCE, hasForwardDomain, versio
 /**
  * Whether a failed request still leaves the API open for the probe's verdict (lib-unifi#63 step 7a S7-3): the design closes a verdict
  * only when that is certain — no credentials, refused with 401 or 403, or every route answered 404 or 405. A 5xx, a timeout or a lost
- * connection is none of those (the console may just be starting), so it leaves the API open and the call can still find its way. The
- * over-limit and not-JSON answers are here too: the route answered, which is the same "there and spoke" case.
+ * connection is none of those (the console may just be starting), and neither is a rate limit (429) or a redirect (a 3xx the gate
+ * surfaced instead of following) (r2 L2) — none says the API is absent, so each leaves the API open and the call can still find its
+ * way. The over-limit and not-JSON answers are here too: the route answered, which is the same "there and spoke" case.
  * @param {unknown} err the error the read threw
  * @returns {boolean}
  */
 function leavesOpen(err) {
-	if (typeof err?.status === "number" && err.status >= 500) return true;
+	if (typeof err?.status === "number") {
+		if (err.status >= 500) return true;
+		if (err.status === 429) return true;
+		if (err.status >= 300 && err.status < 400) return true;
+	}
 	return err?.code === "TRANSPORT_REQUEST_FAILED" || err?.code === "TRANSPORT_BODY_TOO_LARGE" || err?.code === "TRANSPORT_BODY_NOT_JSON";
 }
 
@@ -121,11 +127,17 @@ async function legacyFamily(op, siteKey, controller) {
 		}
 		if (error === null) error = envelopeError(body, row);
 		const outcome = (error === null ? classify({ body }, { row }) : classify({ error }, { row })).outcome;
-		if (outcome === "terminal")
-			// A certain terminal (401, 403, a shutdown) stands as it is; a 5xx, a timeout or a lost connection leaves the API open
-			// (lib-unifi#63 step 7a S7-3), as does wrong data on an earlier row. (A 401
-			// or 403 after a wrong-data row still keeps `open` — which wins needs a ruling; parked, see the round's hand-in.)
+		if (outcome === "terminal") {
+			// A 401 or 403 is a certain close, with no exception (lib-unifi#63 step 7a, the parked question settled r2 M7): the design
+			// lists a refusal with 401 or 403 among the certain closes and nothing in the rule lets an uncertain signal — wrong data on
+			// an earlier row — override a certain one. The call-time rule agrees: with the verdict open the next call walks the
+			// wrong-data row into the same refusal and stops there, so leaving it open buys nothing while the report claims a store the
+			// console refused us. A session or permission code names the session, not the route: it closes the same way, on any status.
+			// A 5xx, a timeout or a lost connection is not certain, and wrong data on an earlier row is not certain either — both leave
+			// the API open (lib-unifi#63 step 7a S7-3).
+			if (error?.status === 401 || error?.status === 403 || isSessionCode(error?.controllerCode)) return { family: null, open: false };
 			return { family: null, open: leavesOpen(error) || open };
+		}
 		// Wrong data says the route is there and spoke: the API stays open, and the check asks the next row, as the walk would.
 		if (outcome === "wrong-data") open = true;
 		// A 2xx with no body stops the check at no family, as a lone row always did: the walk would take that answer from this row (and
@@ -152,6 +164,10 @@ async function officialProbe(leafName) {
 	} catch (err) {
 		const pinFailure = findTlsPinError(err);
 		if (pinFailure) throw pinFailure;
+		// A page the walker refused — a shape refusal, a gap, a drift, a repeat — is the route's own answer too: the route is there and
+		// spoke (lib-unifi#63 step 7a, r2 M1), the capability stays open, and the leaf reports the real error at call time.
+		if (err?.code === "TRANSPORT_PAGE_INCOMPLETE" || err?.code === "TRANSPORT_PAGE_DRIFT" || err?.code === "TRANSPORT_PAGE_REPEAT")
+			return { ok: true, status: err.status ?? null };
 		// The route answered (an over-limit or not-JSON body), or the failure is not a certain absence (a 5xx, a timeout, a lost
 		// connection): the capability stays open and the leaf reports the real error (lib-unifi#63 step 7a). The status still rides along
 		// for the Forward Domain reason (lib-unifi#66).

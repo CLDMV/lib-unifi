@@ -86,8 +86,10 @@ describe("the data check", () => {
 		expect(classify({ body: envelope([{ mac: "00:00:5e:00:53:01" }, { ip: "192.0.2.1" }]) }, { row: row(LIST_MACS) }).outcome).toBe(
 			"answered"
 		);
-		// No row with a mac is wrong data, the design's table row with no carve-out for the MAC lists.
-		expect(classify({ body: envelope([{ mac: "not a mac" }]) }, { row: row(LIST_MACS) }).outcome).toBe("answered");
+		// No row with a mac the readers can use is wrong data, the design's table row with no carve-out for the MAC lists. A MAC that
+		// cannot be normalised does not count as having the field (lib-unifi#63 step 7a r2 M5): the MAC is the required field because
+		// that is what the readers match on, so a list whose only row cannot be matched is "no row has it".
+		expect(classify({ body: envelope([{ mac: "not a mac" }]) }, { row: row(LIST_MACS) }).outcome).toBe("wrong-data");
 		expect(classify({ body: envelope([{ _id: "a" }]) }, { row: row(LIST_MACS) }).outcome).toBe("wrong-data");
 		expect(classify({ body: envelope([{ foo: 1 }]) }, { row: row(LIST_MACS) }).outcome).toBe("wrong-data");
 		expect(classify({ body: envelope([]) }, { row: row(LIST_MACS) }).outcome).toBe("answered");
@@ -239,10 +241,11 @@ describe("through the composed api", () => {
 			unifi.countries.list().catch((err) => err)
 		);
 		expect(error).toMatchObject({ code: "TRANSPORT_BODY_NOT_JSON", status: 200 });
-		expect(error.bodyCut).toEqual({ bytes: Buffer.byteLength(page), kept: 64 * 1024 });
-		// The kept text is within the byte limit, plus at most the decoder's replacement character for a sequence severed at the
-		// boundary (a 3-byte character cut in half decodes to one U+FFFD). A character cut would have kept about three times the limit.
-		expect(Buffer.byteLength(error.body)).toBeLessThanOrEqual(64 * 1024 + 3);
+		// The cut steps back to a UTF-8 boundary (lib-unifi#63 step 7a r2 L1), so `kept` is the exact byte count of the stored text: the
+		// boundary sits at 65535 here, before the 3-byte character that spans the limit.
+		expect(error.bodyCut).toEqual({ bytes: Buffer.byteLength(page), kept: 65535 });
+		// The stored text is exactly `kept` bytes — no replacement character at the edge, because the cut never severs a sequence.
+		expect(Buffer.byteLength(error.body)).toBe(65535);
 	});
 
 	test("the official API's error message no longer quotes a page", async () => {

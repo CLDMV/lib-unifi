@@ -209,10 +209,12 @@ export async function officialPages(leafName, options = {}) {
 	for (let page = 0; page < maxPages; page++) {
 		const offset = items.length;
 		const body = await pageRoute(leafName, { offset, ...(row ? { row, pageNumber: page + 1 } : {}) });
-		// The walker's own refusals are tagged the way the closure tags the page request's (lib-unifi#63 step 7a S7-3): page 1 of the
-		// row's own dispatch carries `route`, a later page carries its 1-based `page`. The classifier tells the row's own first page
-		// apart by it — a page-1 shape refusal is the design's `{}` (wrong data, the walk tries the next route); a later page, or a page
-		// of another request (the site-id lookup, a direct `officialList`), is terminal. A drift or repeat is terminal either way.
+		// Only the shape refusal — no data/totalCount/count, the design's `{}` / "no list where it should be" — carries the row's tag
+		// (lib-unifi#63 step 7a S7-3, narrowed r2 M1): page 1 of the row's own dispatch carries `route`, a later page carries its
+		// 1-based `page`. The classifier tells the row's own first page apart by it and calls it wrong data, so the walk tries the next
+		// route. A page whose shape held but cannot be trusted to be complete — a gap, a count mismatch, an empty page before
+		// `totalCount`, an item without an id — and a drift or repeat are terminal either way: the design ends the call, and the call
+		// never counts a half-trusted listing as "nothing fitted". So they are not tagged.
 		const tag = (error) => {
 			if (row && page === 0) error.route = row;
 			else if (page > 0) error.page = page + 1;
@@ -224,32 +226,26 @@ export async function officialPages(leafName, options = {}) {
 			);
 		}
 		if (total >= 0 && body.totalCount !== total) {
-			throw tag(
-				new TransportError("TRANSPORT_PAGE_DRIFT", `totalCount changed from ${total} to ${body.totalCount} while paging ${leafName}`)
-			);
+			throw new TransportError("TRANSPORT_PAGE_DRIFT", `totalCount changed from ${total} to ${body.totalCount} while paging ${leafName}`);
 		}
 		total = body.totalCount;
 		if (body.count !== body.data.length) {
-			throw tag(
-				new TransportError(
-					"TRANSPORT_PAGE_INCOMPLETE",
-					`page at offset ${offset} of ${leafName} reports count ${body.count} for ${body.data.length} items`
-				)
+			throw new TransportError(
+				"TRANSPORT_PAGE_INCOMPLETE",
+				`page at offset ${offset} of ${leafName} reports count ${body.count} for ${body.data.length} items`
 			);
 		}
 		if (body.data.length === 0 && offset < total) {
-			throw tag(new TransportError("TRANSPORT_PAGE_INCOMPLETE", `empty page at offset ${offset} of ${total} while paging ${leafName}`));
+			throw new TransportError("TRANSPORT_PAGE_INCOMPLETE", `empty page at offset ${offset} of ${total} while paging ${leafName}`);
 		}
 		for (const item of body.data) {
 			if (idOf) {
 				const id = idOf(item);
 				if (id === undefined || id === null || id === "") {
-					throw tag(
-						new TransportError("TRANSPORT_PAGE_INCOMPLETE", `page at offset ${offset} of ${leafName} contains an item without an id`)
-					);
+					throw new TransportError("TRANSPORT_PAGE_INCOMPLETE", `page at offset ${offset} of ${leafName} contains an item without an id`);
 				}
 				if (seen.has(id)) {
-					throw tag(new TransportError("TRANSPORT_PAGE_REPEAT", `page at offset ${offset} of ${leafName} repeats id ${id}`));
+					throw new TransportError("TRANSPORT_PAGE_REPEAT", `page at offset ${offset} of ${leafName} repeats id ${id}`);
 				}
 				seen.add(id);
 			}

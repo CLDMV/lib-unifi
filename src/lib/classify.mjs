@@ -48,6 +48,7 @@
 import { findTlsPinError } from "./errors.mjs";
 import { CODE_SHAPE, envelopeError, isSessionCode, listAtOf } from "./drivers/controller.mjs";
 import { isValidationCode } from "./drivers/official.mjs";
+import { normalizeMac } from "./normalize/client.mjs";
 
 export { AUTH_CODES, CODE_SHAPE, envelopeError, listAtOf, v2CodesOf } from "./drivers/controller.mjs";
 
@@ -83,12 +84,17 @@ const result = (outcome, writeState, status, controllerCode, errorCode) => ({
 const isWrite = (row) => row.kind === "create" || row.kind === "update" || row.kind === "delete" || row.kind === "action";
 
 /**
- * Whether a list entry has the field the row can't do without: a non-empty string (`row.valid.row` maps the field name to its shape —
- * the id lists). An entry without it is dropped by the reader, as it is dropped today.
+ * Whether a list entry has the field the row can't do without (`row.valid.row` maps the field name to its shape). A MAC is the
+ * required field because that is what the readers match on (lib-unifi#63 step 7a, r2 M5): an entry whose MAC the readers cannot
+ * normalise does not count — a list where no row carries one is wrong data, not a list the reader skips row by row. Any other shape
+ * is a non-empty string. An entry without the field is dropped by the reader, as it is dropped today.
  */
 function hasField(entry, spec) {
-	const [field] = Object.entries(spec)[0];
-	return typeof entry[field] === "string" && entry[field].length > 0;
+	const [field, shape] = Object.entries(spec)[0];
+	const value = entry[field];
+	if (typeof value !== "string" || value.length === 0) return false;
+	if (shape === "mac") return normalizeMac(value) !== null;
+	return true;
 }
 
 /**
@@ -155,16 +161,26 @@ function classifyError(error, row) {
 			: result("terminal", null, error.status ?? null, null, errorCode);
 	}
 	if (name === "TransportError" && errorCode === "TRANSPORT_PAGE_INCOMPLETE") {
-		// An official page that is not a trustworthy listing (lib-unifi#63 step 7a S7-3): on page 1 of the row's own request that is the
-		// design's `{}` / "no list where it should be" — wrong data, and the walk tries the next route. A later page, or another request's
-		// page (the official site-id lookup), ends the call as before — the row had half a list and the call never counts it as "nothing
-		// fitted" (a page drift or repeat never arrives on page 1 with a route, so it stays terminal). A write ends there — the request was
-		// dispatched, so what it did is unknown.
+		// An official page that is not a trustworthy listing (lib-unifi#63 step 7a S7-3): only the page-1 shape refusal of the row's own
+		// request — no data/totalCount/count, the design's `{}` / "no list where it should be" — is wrong data, and the walk tries the
+		// next route. A page whose shape held but cannot be trusted to be complete (a count mismatch, an empty page before `totalCount`,
+		// an item without an id), a later page, or another request's page (the official site-id lookup) ends the call — the design's
+		// "a gap ends the call and never counts as 'nothing fitted'" (r2 M1); a drift or repeat never arrives on page 1 with a route, so
+		// it stays terminal. A write ends there — the request was dispatched, so what it did is unknown.
 		const own = error.route === row.id && !(error.page > 1);
 		if (isWrite(row)) return result("terminal", own ? "unknown" : "not-applied", error.status ?? null, null, errorCode);
 		return own
 			? result("wrong-data", null, error.status ?? null, null, errorCode)
 			: result("terminal", null, error.status ?? null, null, errorCode);
+	}
+	if (name === "TransportError" && errorCode === "TRANSPORT_BODY_UNPARSEABLE") {
+		// The status was read before the body was parsed (lib-unifi#63 step 7a, restored r2 H2): a 404 whose body is a page is a 404,
+		// and the walk and the probe move on. #68's pinned rows keep the code and the hidden raw text; the classification follows the
+		// status the way an ApiError's does, for the row's own request only — another request's unreadable body says nothing about this
+		// row (a write ends there: the request was dispatched, so what it did is unknown).
+		if (error.route !== row.id || typeof error.status !== "number")
+			return result("terminal", isWrite(row) ? "unknown" : "not-applied", error.status ?? null, null, errorCode);
+		return classifyStatus(error, row);
 	}
 	if (name === "TransportError") {
 		// A shutdown refusal before the request was dispatched wrote nothing. One raised after the row's own request was dispatched

@@ -161,13 +161,14 @@ export default async function apply(plan, users, options = {}) {
 	// it halts the run whatever `continueOnError` says, since every later request would meet the same key.
 	const outcome = (error) => {
 		if (findTlsPinError(error)) halted = true;
-		// The console's own answer rides the entry when one arrived: an ApiError carries it on its non-enumerable `body`, and so does a
-		// `TransportError` whose answer was not JSON (the raw text is on `body` there — an answer did arrive, even unreadable). A request
-		// that got no answer at all (a timeout, a refused key) carries none. Every body is this entry's own copy: nothing is shared with
-		// the error or another entry.
+		// The console's own answer rides the entry when one arrived: an ApiError carries it on its non-enumerable `body`, and so do the
+		// two `TransportError`s whose answer was not JSON — a 2xx page (`TRANSPORT_BODY_NOT_JSON`, lib-unifi#63 step 7a) as much as a
+		// non-2xx one (`TRANSPORT_BODY_UNPARSEABLE`); the raw text is on `body` there — an answer did arrive, even unreadable (r2 M3,
+		// #68's rule). A request that got no answer at all (a timeout, a refused key) carries none. Every body is this entry's own
+		// copy: nothing is shared with the error or another entry.
 		const answered = isUnifiError(error, "API_ERROR")
 			? { status: error.status ?? null, body: error.body ?? null }
-			: isUnifiError(error, "TRANSPORT_BODY_UNPARSEABLE")
+			: isUnifiError(error, "TRANSPORT_BODY_UNPARSEABLE") || isUnifiError(error, "TRANSPORT_BODY_NOT_JSON")
 				? { status: error.status ?? null, body: error.body ?? null }
 				: null;
 		const answer = answered ? { status: answered.status, body: cloneAnswer(answered.body) } : null;

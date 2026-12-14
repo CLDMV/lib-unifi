@@ -237,14 +237,22 @@ function bodyNotJsonError(what, text, status) {
 	error.status = status;
 	error.bodyKind = kind;
 	// The cut is in BYTES (lib-unifi#63 step 7a S7-6): a `text.slice` cuts characters and can keep about three times the limit in
-	// multibyte text, and it can split a surrogate pair. A Buffer cut keeps the byte budget exact; the decoder replaces a sequence
-	// severed at the boundary with U+FFFD instead of carrying half a character.
-	Object.defineProperty(error, "body", {
-		value: bytes > MAX_ERROR_BODY_BYTES ? Buffer.from(text, "utf8").subarray(0, MAX_ERROR_BODY_BYTES).toString("utf8") : text,
-		enumerable: false
-	});
+	// multibyte text, and it can split a surrogate pair. The cut steps back to a UTF-8 boundary (r2 L1) — a lead byte starts a
+	// sequence, a continuation byte never does — so the stored string is exactly `bodyCut.kept` bytes, with no replacement character
+	// at the edge. The answer rides on the hidden-fields map like `TRANSPORT_BODY_UNPARSEABLE`'s raw text (lib-unifi#68's rule,
+	// restored r2 H1): an own property, even a non-enumerable one, shows in a `showHidden` inspect, and the map does not.
+	let kept = text;
+	let cut = null;
+	if (bytes > MAX_ERROR_BODY_BYTES) {
+		const raw = Buffer.from(text, "utf8");
+		let end = MAX_ERROR_BODY_BYTES;
+		while (end > 0 && (raw[end] & 0xc0) === 0x80) end--;
+		cut = end;
+		kept = raw.subarray(0, end).toString("utf8");
+	}
+	setHiddenField(error, kept);
 	Object.defineProperty(error, "bodyCut", {
-		value: bytes > MAX_ERROR_BODY_BYTES ? { bytes, kept: MAX_ERROR_BODY_BYTES } : null,
+		value: cut === null ? null : { bytes, kept: cut },
 		enumerable: false
 	});
 	return error;
@@ -607,9 +615,13 @@ export function createLegacyAuth(auth) {
 					body = JSON.parse(text);
 				} catch {
 					// A non-2xx answer whose body is not JSON is still an unreadable body (lib-unifi#68, kept): the raw text rides the
-					// error non-enumerably, so `radius.users.sync.apply` can report the console's answer, and the status rides on the
-					// error (the status was read before the body, lib-unifi#63 step 7a).
-					const error = new TransportError("TRANSPORT_BODY_UNPARSEABLE", `response body is not JSON: ${text.slice(0, 120)}`);
+					// error on the hidden-fields map, so `radius.users.sync.apply` can report the console's answer, and the status rides
+					// on the error (the status was read before the body, lib-unifi#63 step 7a). The message quotes nothing — a proxy or
+					// login page is not the console's own error text (r2 M2); the classifier reads the status (r2 H2).
+					const error = new TransportError(
+						"TRANSPORT_BODY_UNPARSEABLE",
+						`${plan.method} ${requestUrl} answered ${res.status} with a body that is not JSON`
+					);
 					error.status = res.status;
 					error.method = plan.method;
 					error.url = requestUrl;
