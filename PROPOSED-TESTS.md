@@ -31,6 +31,7 @@ recorded here, unapplied), and the fresh review required landing them — applie
    `expect(retried.dns).toEqual({ ...refreshed.dns, forwardReason: "dns-unread" })` replaces `expect(retried.dns).toEqual(refreshed.dns)`.
    Reason: review S5 — the kept dns block must not keep the refresh's `version-unread` reason once the retry read the version; the
    verdicts themselves are still the refresh's (the store got worse), only the reason is recomputed.
+
 ## Build `#63` step 7a (wip/glm-libunifi-63-step7a) — proposal (sign-off lines; the step stops here)
 
 The step implements the closure changes (status read before the body is parsed; a 200 whose text is not JSON throws

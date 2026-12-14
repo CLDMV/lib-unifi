@@ -528,7 +528,6 @@ export function createLegacyAuth(auth) {
 		return resolveUrl(siteDataFor(site), plan.endpoint, { id });
 	}
 
-
 	/**
 	 * Sends one route-table request on the session origin. The URL is rebuilt
 	 * from the CURRENT session state (a re-login can move the origin from the
@@ -601,7 +600,14 @@ export function createLegacyAuth(auth) {
 				try {
 					body = JSON.parse(text);
 				} catch {
-					body = null;
+					// A non-2xx answer whose body is not JSON is still an unreadable body (lib-unifi#68, kept): the raw text rides the
+					// error non-enumerably, so `radius.users.sync.apply` can report the console's answer, and the status rides on the
+					// error (the status was read before the body, lib-unifi#63 step 7a).
+					const error = new TransportError("TRANSPORT_BODY_UNPARSEABLE", `response body is not JSON: ${text.slice(0, 120)}`);
+					error.status = res.status;
+					error.method = plan.method;
+					error.url = requestUrl;
+					throw tagRoute(setHiddenField(error, text), plan.routeId);
 				}
 			}
 			const message = body?.meta?.msg ?? body?.message ?? `${res.status} ${res.statusText ?? ""}`.trim();

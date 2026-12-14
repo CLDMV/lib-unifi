@@ -137,7 +137,8 @@ async function officialProbe(leafName) {
 		if (pinFailure) throw pinFailure;
 		// An over-limit body, or a 2xx answer that is not JSON, means the route answered: the capability exists and the leaf reports the
 		// real error (lib-unifi#63 step 7a). The status still rides along for the Forward Domain reason (lib-unifi#66).
-		if (err?.code === "TRANSPORT_BODY_TOO_LARGE" || err?.code === "TRANSPORT_BODY_NOT_JSON") return { ok: true, status: err.status ?? null };
+		if (err?.code === "TRANSPORT_BODY_TOO_LARGE" || err?.code === "TRANSPORT_BODY_NOT_JSON")
+			return { ok: true, status: err.status ?? null };
 		return { ok: false, status: err?.status ?? null };
 	}
 }
