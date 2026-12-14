@@ -181,6 +181,35 @@ describe("made-up rows replace all real rows on the named list paths", () => {
 		expect(emptyRows).toEqual([]);
 	});
 
+	test("the path's own letter case does not matter: discovery accepts any case after the prefix, so the list match does too (M1)", () => {
+		// Discovery's own path check folds the letter case after the proxy prefix (rules.mjs), so the mask must match the same way:
+		// a list that arrives as SITE/…/RADIUS/users or S/…/rest/static-dns is still a replaced list, or the real rows reach the page.
+		const radius = { data: [{ _id: P.hex24, name: P.person, x_password: P.token, vlan: 10 }] };
+		for (const path of [
+			"/proxy/network/v2/api/SITE/example-site/radius/users",
+			"/proxy/network/v2/api/site/example-site/RADIUS/users",
+			"/proxy/network/api/S/example-site/rest/radiususer",
+			"/proxy/network/api/site/example-site/rest/radiususer"
+		]) {
+			expect(isReplacedListPath(path, "example-site"), path).toBe(true);
+			const { rows, body } = maskForPage(radius, { path, site: "example-site" });
+			expect(rows, path).toHaveLength(1);
+			expect(JSON.stringify(rows), path).not.toContain(P.person);
+			expect(JSON.stringify(body), path).not.toContain(P.person);
+		}
+		const dns = { data: [{ _id: P.hex24, key: P.host, record_type: "forward", value: P.ip, enabled: true }] };
+		for (const path of [
+			"/proxy/network/api/S/example-site/rest/static-dns",
+			"/proxy/network/api/site/example-site/rest/static-dns",
+			"/proxy/network/v2/api/SITE/example-site/STATIC-DNS"
+		]) {
+			expect(isReplacedListPath(path, "example-site"), path).toBe(true);
+			const { rows } = maskForPage(dns, { path, site: "example-site" });
+			expect(rows, path).toHaveLength(1);
+			expect(JSON.stringify(rows), path).not.toContain(P.host);
+		}
+	});
+
 	test("a single-record request for a real id on a replaced list path is refused, and a made-up id is answered by the tool", () => {
 		expect(() =>
 			maskForPage(

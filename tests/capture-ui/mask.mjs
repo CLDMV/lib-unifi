@@ -65,12 +65,25 @@ function maskValue(value, key, isSessionValue, seen = new Set()) {
 /** The named list paths, as the data file carries them. */
 export const replacedListPaths = () => [...REPLACED_LISTS];
 
+/**
+ * One segment of a template against one segment of the path, the way discovery accepts paths (lib-unifi#70 r2 M1): the letter
+ * case is folded, and the `/s/` marker matches `/site/` either way — discovery lets a path use either word, so a template must
+ * not miss the path because of which one it carries. The `{id}` and `{mac}` placeholders match anything left.
+ */
+const segmentMatches = (templateSegment, pathSegment) => {
+	const a = templateSegment.toLowerCase();
+	const b = pathSegment.toLowerCase();
+	if (a === "{id}" || a === "{mac}") return true;
+	if ((a === "s" || a === "site") && (b === "s" || b === "site")) return true;
+	return a === b;
+};
+
 /** True when the path is one of the named list paths, with the chosen site filled in. */
 export function isReplacedListPath(path, site) {
 	return REPLACED_LISTS.some((template) => {
 		const pattern = template.split("/").map((segment) => (segment === "{site}" ? site : segment));
 		if (pattern.length !== path.split("/").length) return false;
-		return pattern.every((segment, i) => segment === "{id}" || segment === "{mac}" || segment === path.split("/")[i]);
+		return pattern.every((segment, i) => segmentMatches(segment, path.split("/")[i]));
 	});
 }
 
@@ -79,7 +92,7 @@ export function isDeviceReadPath(path, site) {
 	return DEVICE_READS.some((template) => {
 		const pattern = template.split("/").map((segment) => (segment === "{site}" ? site : segment));
 		if (pattern.length !== path.split("/").length) return false;
-		return pattern.every((segment, i) => segment === "{mac}" || segment === path.split("/")[i]);
+		return pattern.every((segment, i) => segmentMatches(segment, path.split("/")[i]));
 	});
 }
 
