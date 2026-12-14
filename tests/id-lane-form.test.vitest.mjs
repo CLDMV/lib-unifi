@@ -26,6 +26,7 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import { createUnifi } from "@cldmv/lib-unifi";
 import { rowCache, walkLog, idLanes } from "../src/lib/session.mjs";
+import { laneForId } from "../src/lib/crud.mjs";
 import { fixture } from "./helpers/mock-fetch.mjs";
 import { officialRoutes, legacyRoutes, mockFetch, CONTROLLER, OFFICIAL_ROOT, SITE_ID, LEGACY_ROOT } from "./helpers/routes.mjs";
 
@@ -128,7 +129,8 @@ describe("the id's form picks the API (lib-unifi#63 r3)", () => {
 	test("an official surface that does not exist: a uuid is refused, and nothing is sent (r4 L2 OFFSESSION)", async () => {
 		// Legacy credentials only: the official surface is absent, so the uuid's own lane is closed — the call is refused at once,
 		// never sent to the legacy route (a uuid means nothing there). The devices read is the gate's own shape: its list op is not
-		// strict, so the session clause is the only thing that closes the official lane here.
+		// strict, so the official arm's own clauses decide — the session option is false here, and the probe's "none" verdict closes
+		// the lane as well (no public path can name a lane while the surface is absent; the gate's kill row is the direct one below).
 		const fetch = mockFetch([...legacyRoutes()]);
 		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: LEGACY_CREDS });
 		await unifi.capabilities();
@@ -136,6 +138,27 @@ describe("the id's form picks the API (lib-unifi#63 r3)", () => {
 		await expect(unifi.devices.get(OFFICIAL_NETWORK)).rejects.toMatchObject({ code: "VALIDATION_ID_LANE" });
 		expect(fetch.calls.slice(mark)).toEqual([]);
 		await unifi.slothlet.shutdown();
+	});
+
+	test("the official arm's session gate: a lane-naming verdict still needs the official session (r4 L2 OFFSESSION, direct)", async () => {
+		// The session clause cannot be staged through the composed API — a collection verdict of "official" is only assigned after the
+		// probe set the official surface's answer (probe.mjs reads it inside its hasApiKey block), so the verdict always implies the
+		// session. The gate is read directly, inside the instance's own context (a bare call to the internal has no transports of its
+		// own): with the session option false, the uuid's own lane is closed even though the verdict names it — refused at once,
+		// nothing consulted; with the session true, the verdict's lane is taken.
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch: mockFetch([...legacyRoutes()]), credentials: LEGACY_CREDS });
+		await unifi.capabilities();
+		try {
+			const ctx = await unifi.slothlet.context.get();
+			await unifi.slothlet.context.run({ unifi: { ...ctx.unifi } }, async () => {
+				await expect(laneForId("devices.list", "official", OFFICIAL_NETWORK, { officialSession: false })).rejects.toMatchObject({
+					code: "VALIDATION_ID_LANE"
+				});
+				expect(await laneForId("devices.list", "official", OFFICIAL_NETWORK, { officialSession: true })).toBe("official");
+			});
+		} finally {
+			await unifi.slothlet.shutdown();
+		}
 	});
 
 	test("a non-strict collection whose probe closed both lanes: a uuid is refused, and nothing is sent (r4 L2 OFFNONSTRICT)", async () => {
