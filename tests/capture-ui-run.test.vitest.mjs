@@ -449,3 +449,72 @@ describe("the browser's own environment (DESIGN-70 tests)", () => {
 		}
 	}, 60000);
 });
+
+describe("the late reads' paths never reach the screen (lib-unifi#70 r2 M2)", () => {
+	/** The shell page, plus a poll that keeps asking for the planted client by its real MAC — the page's own polling. */
+	function pollingPage() {
+		return shellPage().replace(
+			"</script>",
+			`setInterval(() => { window.pageFetch("/proxy/network/api/s/" + SITE + "/stat/user/${REAL_CLIENT.mac}").catch(() => {}); }, 400);\n</script>`
+		);
+	}
+
+	test("a poll that lands after the logout prints a masked path, and no planted value reaches stdout or stderr", async () => {
+		const cert = makeCert({ cn: "controller.example", sans: ["controller.example", "127.0.0.1"] });
+		const requests = [];
+		const listener = await startTestListener({
+			cert,
+			handler: (req, res) => {
+				const path = (req.url ?? "/").split("?")[0];
+				requests.push(`${req.method} ${path}`);
+				if (path === "/") {
+					res.writeHead(200, { "content-type": "text/html" });
+					res.end(pollingPage());
+				} else if (path === "/api/auth/login") {
+					res.writeHead(200, { "content-type": "application/json", "set-cookie": "TOKEN=made-up-session-token-0003; Path=/" });
+					res.end(JSON.stringify({ meta: { rc: "ok" }, csrfToken: "made-up-csrf-token-0003" }));
+				} else if (path === "/api/auth/logout") {
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(JSON.stringify({ meta: { rc: "ok" } }));
+				} else {
+					const keys = Object.keys(answersFor()).sort((a, b) => b.length - a.length);
+					const key = keys.find((candidate) => path.endsWith(candidate));
+					if (!key) {
+						res.writeHead(404, { "content-type": "application/json" });
+						res.end("{}");
+						return;
+					}
+					const answer = answersFor()[key];
+					res.writeHead(answer.status, answer.headers);
+					res.end(answer.body);
+				}
+			}
+		});
+		const envFile = join(scratch, "recorder.env");
+		const { writeFileSync } = await import("node:fs");
+		writeFileSync(
+			envFile,
+			`BASE_URL=${listener.url}\nUNIFI_USERNAME=${CREDENTIALS.username}\nPASSWORD=${CREDENTIALS.password}\nUNIFI_SPKI_PIN=${cert.pin}\nSITE=${SITE}\n`
+		);
+		const outRoot = mkdtempSync(join(scratch, "out-"));
+		const lines = [];
+		try {
+			const code = await runCapture({
+				argv: ["--discover"],
+				envFile,
+				outRoot,
+				io: { log: (l) => lines.push(String(l)), error: (l) => lines.push(String(l)) }
+			});
+			expect(code, lines.join("\n").slice(0, 2000)).toBe(EXIT.done);
+
+			// The page polls for the planted client by its real MAC; the gate refuses a real id on a replaced list path, before and
+			// after the logout. The screen must never show the MAC: every path the run prints is masked.
+			const printed = lines.join("\n");
+			for (const planted of [REAL_CLIENT.mac, REAL_CLIENT.name, REAL_CLIENT.hostname, "planted-console-name"]) {
+				expect(printed.includes(planted), planted).toBe(false);
+			}
+		} finally {
+			await listener.close();
+		}
+	}, 180000);
+});

@@ -35,6 +35,7 @@ import { STEPS, runStep } from "./clicks.mjs";
 import { ROLE_KNOWN_WORDS } from "./reads-data.mjs";
 import { evaluateRole, roleReport } from "./role.mjs";
 import { buildMadeUpRows } from "./mask.mjs";
+import { maskPath } from "./words.mjs";
 import { buildOutput, writeOutput, collectNewNames, hasTerminal, askForNames, describeError } from "./output.mjs";
 
 /** The env-file names the tool knows; anything else stops the run. */
@@ -417,7 +418,9 @@ export async function runCapture({
 				onAnswer: (entry) => {
 					if (Date.now() > logoutAt) {
 						lateAnswered++;
-						latePaths.push(new URL(entry.url).pathname);
+						// The path is masked on its way in (lib-unifi#70 r2 M2): a late read's own words — a real MAC, the site — are
+						// printed by the tail below, and the screen never shows a real value.
+						latePaths.push(maskPath(new URL(entry.url).pathname));
 					}
 					// The words are the raw answer's strings, for the new-name note only; they never reach the output.
 					const { words, ...answer } = entry;
@@ -428,7 +431,8 @@ export async function runCapture({
 					blockedWrites.push(entry);
 					if (Date.now() > logoutAt) {
 						lateBlocked++;
-						latePaths.push(new URL(entry.url).pathname);
+						// Masked on its way in, as the answered late reads' are (lib-unifi#70 r2 M2).
+						latePaths.push(maskPath(new URL(entry.url).pathname));
 					}
 				}
 			});
