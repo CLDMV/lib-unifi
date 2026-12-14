@@ -277,38 +277,20 @@ export async function runCapture({
 		else process.env.TMPDIR = savedTmpdir;
 	};
 	process.env.TMPDIR = temp.path;
-	if (!proofImpl) ({ runProof: proofImpl } = await import("./proof.mjs"));
-	if (!launchImpl || !makeContextImpl)
-		({ launchCaptureBrowser: launchImpl, buildContext: makeContextImpl } = await import("./browser.mjs"));
 
-	// The pieces the teardown and the signal handlers reach; a signal during the proof still cleans the temp folder up.
+	// The pieces the teardown and the signal handlers reach, declared before the proof and the launch run: the handlers are
+	// installed here, before either starts, so a stop that arrives during the proof or the launch still ends the run and cleans
+	// the temp folder up (lib-unifi#70 r2 L2) — the earlier comment claimed that before the handlers existed, which was wrong.
 	let proxy = null;
 	let browser = null;
 	let context = null;
 	let gate = null;
-
-	// The proof, on its own origin: a failure is exit 4, and no login to the console happened.
-	const proof = await proofImpl({ tmpdir: temp.path });
-	if (!proof.ok) {
-		proof.failures.forEach((line) => io.error?.(`capture: the block did not hold: ${line}`));
-		removeTemp();
-		restoreTmpdir();
-		return EXIT.block;
-	}
-
-	// The run's browser, the same builder as the proof's.
-	proxy = await startDeadProxy();
-	browser = await launchImpl({ tmpdir: temp.path });
-	context = await makeContextImpl(browser, { proxyPort: proxy.port });
-	const mode = discover ? "discover" : "exact";
-	gate = openGate({
-		baseUrl: BASE_URL,
-		spkiPins: pin.pins,
-		credentials: { username: UNIFI_USERNAME, password: PASSWORD },
-		site,
-		mode
-	});
-
+	let boundary = null;
+	let page = null;
+	let stopped = null;
+	let exitCode = EXIT.done;
+	let roleWord = "unknown";
+	let version = "unknown";
 	const answers = [];
 	const blockedWrites = [];
 	const seenPaths = [];
@@ -317,12 +299,7 @@ export async function runCapture({
 	let lateBlocked = 0;
 	const latePaths = [];
 	let logoutAt = Infinity;
-	let boundary = null;
-	let page = null;
-	let stopped = null;
-	let exitCode = EXIT.done;
-	let roleWord = "unknown";
-	let version = "unknown";
+	const mode = discover ? "discover" : "exact";
 
 	const stop = (code, message) => {
 		stopped = stopped ?? { code, message };
@@ -350,21 +327,62 @@ export async function runCapture({
 		removeTemp();
 	};
 
-	// SIGINT, SIGTERM, SIGHUP and an unhandled rejection run the same teardown and end the run (lib-unifi#70 r1 M1). The exit
-	// itself is injectable: the tests pass a spy, and the run's own tail finishes before it returns.
+	// SIGINT, SIGTERM, SIGHUP, an unhandled rejection and an uncaught exception run the same teardown and end the run (lib-unifi#70
+	// r1 M1; installed before the proof and the launch, r2 L2). The exit itself is injectable: the tests pass a spy, and the run's
+	// own tail finishes before it returns. A repeat while the teardown is in flight is ignored, and the listeners are gone when the
+	// run returns.
 	let signalCleanup = null;
 	const onSignal = (name) => {
+		if (signalCleanup) return;
 		stop(EXIT.stopped, `the run was stopped by ${name}`);
 		signalCleanup = teardown()
 			.catch(() => {})
 			.then(() => exit(EXIT.stopped));
 	};
-	signals.once?.("SIGINT", () => onSignal("SIGINT"));
-	signals.once?.("SIGTERM", () => onSignal("SIGTERM"));
-	signals.once?.("SIGHUP", () => onSignal("SIGHUP"));
-	signals.on?.("unhandledRejection", () => onSignal("an unhandled rejection"));
+	const onSigint = () => onSignal("SIGINT");
+	const onSigterm = () => onSignal("SIGTERM");
+	const onSighup = () => onSignal("SIGHUP");
+	const onRejection = () => onSignal("an unhandled rejection");
+	const onUncaught = () => onSignal("an uncaught exception");
+	signals.once?.("SIGINT", onSigint);
+	signals.once?.("SIGTERM", onSigterm);
+	signals.once?.("SIGHUP", onSighup);
+	signals.on?.("unhandledRejection", onRejection);
+	signals.on?.("uncaughtException", onUncaught);
+	const removeSignalListeners = () => {
+		signals.off?.("SIGINT", onSigint);
+		signals.off?.("SIGTERM", onSigterm);
+		signals.off?.("SIGHUP", onSighup);
+		signals.off?.("unhandledRejection", onRejection);
+		signals.off?.("uncaughtException", onUncaught);
+	};
 
 	try {
+		if (!proofImpl) ({ runProof: proofImpl } = await import("./proof.mjs"));
+		if (!launchImpl || !makeContextImpl)
+			({ launchCaptureBrowser: launchImpl, buildContext: makeContextImpl } = await import("./browser.mjs"));
+
+		// The proof, on its own origin: a failure is exit 4, and no login to the console happened.
+		const proof = await proofImpl({ tmpdir: temp.path });
+		if (!proof.ok) {
+			proof.failures.forEach((line) => io.error?.(`capture: the block did not hold: ${line}`));
+			removeTemp();
+			restoreTmpdir();
+			return EXIT.block;
+		}
+
+		// The run's browser, the same builder as the proof's.
+		proxy = await startDeadProxy();
+		browser = await launchImpl({ tmpdir: temp.path });
+		context = await makeContextImpl(browser, { proxyPort: proxy.port });
+		gate = openGate({
+			baseUrl: BASE_URL,
+			spkiPins: pin.pins,
+			credentials: { username: UNIFI_USERNAME, password: PASSWORD },
+			site,
+			mode
+		});
+
 		await gate.login();
 
 		// The two role reads, before the browser gets its first answer. A stop here goes through the one tail below — the output
@@ -477,9 +495,11 @@ export async function runCapture({
 		io.error?.(`capture: ${describeError(err)}`);
 		exitCode = EXIT.setup;
 	} finally {
-		// A signal's teardown finishes first, so the counting below sees the world after it (lib-unifi#70 r1 M1).
+		// A signal's teardown finishes first, so the counting below sees the world after it (lib-unifi#70 r1 M1). The listeners are
+		// gone once the run's own flow is done, on every way out (lib-unifi#70 r2 L2).
 		await signalCleanup?.catch(() => {});
 		await teardown();
+		removeSignalListeners();
 		if (stopped) {
 			io.log?.(`capture: ${stopped.message}`);
 			exitCode = stopped.code;

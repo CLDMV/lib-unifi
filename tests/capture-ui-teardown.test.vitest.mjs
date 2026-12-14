@@ -167,6 +167,95 @@ describe("every way out ends in the one teardown (lib-unifi#70 r1 M1)", () => {
 	}, 30000);
 });
 
+describe("a stop during the proof is not swallowed (lib-unifi#70 r2 L2)", () => {
+	/**
+	 * Runs one capture whose proof emits the named event on the signals object before it returns (or nothing, for null), with the
+	 * fake browser: the handlers must already be installed when the proof runs, so a stop that arrives before the login still ends
+	 * the run and cleans the temp folder up. `role: false` serves role reads without a role field, so discovery stops right after
+	 * them and the run ends early — the fake browser's steps are too slow for a full run under the test's own window.
+	 */
+	const runWithProofEvent = async (event, { twice = false, role = true } = {}) => {
+		const cert = makeCert({ cn: "controller.example", sans: ["controller.example", "127.0.0.1"] });
+		const listener = await startTestListener({
+			cert,
+			handler: (req, res) => {
+				const path = (req.url ?? "/").split("?")[0];
+				const table = answers();
+				if (!role && (path.endsWith("/api/users/self") || path.endsWith("/self"))) {
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(JSON.stringify({ meta: { rc: "ok" }, data: [] }));
+					return;
+				}
+				const keys = Object.keys(table).sort((a, b) => b.length - a.length);
+				const key = keys.find((candidate) => path.endsWith(candidate));
+				if (!key) {
+					res.writeHead(404, { "content-type": "application/json" });
+					res.end("{}");
+					return;
+				}
+				const answer = table[key];
+				res.writeHead(answer.status, answer.headers);
+				res.end(answer.body);
+			}
+		});
+		const envFile = join(scratch, "recorder.env");
+		writeFileSync(
+			envFile,
+			`BASE_URL=${listener.url}\nUNIFI_USERNAME=${CREDENTIALS.username}\nPASSWORD=${CREDENTIALS.password}\nUNIFI_SPKI_PIN=${cert.pin}\nSITE=${SITE}\n`
+		);
+		const signals = new EventEmitter();
+		const exits = [];
+		try {
+			const code = await runCapture({
+				argv: ["--discover"],
+				envFile,
+				outRoot: scratch,
+				io: { log: () => {}, error: () => {} },
+				signals,
+				exit: (code) => exits.push(code),
+				proof: async () => {
+					if (event) {
+						signals.emit(event);
+						if (twice) signals.emit(event);
+					}
+					return { ok: true, failures: [] };
+				},
+				launch: async () => ({ close: async () => {} }),
+				makeContext: async () => makeFakeContext()
+			});
+			const names = ["SIGINT", "SIGTERM", "SIGHUP", "unhandledRejection", "uncaughtException"];
+			return { code, exits, listeners: names.map((name) => signals.listenerCount(name)) };
+		} finally {
+			await listener.close();
+		}
+	};
+
+	test("SIGINT while the proof runs stops the run and removes the temp folder", async () => {
+		const { code, exits } = await runWithProofEvent("SIGINT");
+		expect(exits, "the stop was swallowed during the proof").toEqual([EXIT.stopped]);
+		expect(code).toBe(EXIT.stopped);
+		expect(readdirSync("/dev/shm").filter((entry) => entry.startsWith("lib-unifi-capture-"))).toEqual([]);
+	}, 30000);
+
+	test("an uncaught exception during the proof stops the run the same way", async () => {
+		const { code, exits } = await runWithProofEvent("uncaughtException");
+		expect(exits, "the stop was swallowed during the proof").toEqual([EXIT.stopped]);
+		expect(code).toBe(EXIT.stopped);
+		expect(readdirSync("/dev/shm").filter((entry) => entry.startsWith("lib-unifi-capture-"))).toEqual([]);
+	}, 30000);
+
+	test("a repeat while the teardown is in flight is ignored", async () => {
+		const { exits } = await runWithProofEvent("unhandledRejection", { twice: true });
+		expect(exits, "the stop fired twice").toEqual([EXIT.stopped]);
+	}, 30000);
+
+	test("the listeners are gone when the run returns", async () => {
+		// A clean end, reached early: the role reads name no role, so discovery stops right after them.
+		const { listeners } = await runWithProofEvent(null, { role: false });
+		expect(listeners).toEqual([0, 0, 0, 0, 0]);
+	}, 30000);
+});
+
 describe("the page boundary's own errors cannot escape (lib-unifi#70 r1 M1)", () => {
 	/** Wires the boundary on a context that keeps the handler, with a gate that answers (or one the caller chooses). */
 	const wire = async (
