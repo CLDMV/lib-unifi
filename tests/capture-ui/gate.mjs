@@ -23,6 +23,7 @@
 
 import { createPinnedFetch } from "../../src/lib/tls/pinned-fetch.mjs";
 import { classifyRequest } from "./rules.mjs";
+import { SECRET_STAND_IN } from "./mask.mjs";
 
 /** At most five redirects after the first request; the sixth hop is refused. */
 const MAX_REDIRECTS = 5;
@@ -215,6 +216,22 @@ export function openGate({ baseUrl, spkiPins, credentials, site, mode = "exact",
 			if (text === cookie) return true;
 			const eq = cookie.indexOf("=");
 			return eq !== -1 && text === cookie.slice(eq + 1);
+		},
+		/**
+		 * The session's own values, replaced wherever they sit inside a longer text (lib-unifi#70 r2 L6): the csrf token, the session
+		 * cookie's header, and the bare cookie value after the `=` — longest first, so the header form is replaced whole before its
+		 * bare value is. The mask and the page bodies ask this; nothing else of the session leaves the gate.
+		 * @param {string} text
+		 * @returns {string}
+		 */
+		scrubSession: (text) => {
+			if (typeof text !== "string" || text === "") return text;
+			const values = [csrfToken, cookie, cookie && cookie.includes("=") ? cookie.slice(cookie.indexOf("=") + 1) : null].filter(
+				(value) => typeof value === "string" && value !== ""
+			);
+			let out = text;
+			for (const value of [...new Set(values)].sort((a, b) => b.length - a.length)) out = out.split(value).join(SECRET_STAND_IN);
+			return out;
 		},
 		blocked: () => [...blockedList],
 		close: closeFetch

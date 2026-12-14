@@ -90,6 +90,16 @@ describe("secrets never reach the page", () => {
 		expect(row.other).not.toBe(P.csrf);
 		expect(row.deep.value).not.toBe(P.cookieToken);
 	});
+
+	test("a session value inside a longer string is replaced in place (lib-unifi#70 r2 L6)", () => {
+		const scrubSession = (text) => text.split(P.cookieToken).join("replaced-secret").split(P.csrf).join("replaced-secret");
+		const { body } = maskForPage(
+			{ data: [{ note: `before ${P.csrf} after`, deep: { value: `x ${P.cookieToken} y` } }] },
+			{ isSessionValue: () => false, scrubSession }
+		);
+		expect(body.data[0].note).toBe("before replaced-secret after");
+		expect(body.data[0].deep.value).toBe("x replaced-secret y");
+	});
 });
 
 describe("made-up rows replace all real rows on the named list paths", () => {

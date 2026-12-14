@@ -243,8 +243,10 @@ describe("what the page gets with an answer", () => {
 				const path = (req.url ?? "/").split("?")[0];
 				if (path === "/") {
 					res.writeHead(200, { "content-type": "text/html" });
+					// The console's own shell carries the session's values inside larger strings (r2 L6): the csrf token in a meta tag,
+					// the session cookie's token in a comment. The page must never see either.
 					res.end(
-						'<!doctype html><html><body><p id="probe">probe</p><script>window.pageFetch = window.fetch.bind(window);</script></body></html>'
+						'<!doctype html><html><body><p id="probe">probe</p><meta name="csrf-token" content="renewed-csrf-token-0001"><!-- TOKEN=renewed-session-token-0001 --><script>window.pageFetch = window.fetch.bind(window);</script></body></html>'
 					);
 				} else if (path === "/api/auth/login") {
 					res.writeHead(200, { "content-type": "application/json", "set-cookie": "TOKEN=renewed-session-token-0001; Path=/" });
@@ -308,6 +310,10 @@ describe("what the page gets with an answer", () => {
 			expect(JSON.stringify(answer)).not.toContain("renewed-csrf-token-0001");
 			expect(answer.cookie).toBe("");
 			expect(answer.storage).toBe(0);
+			// The shell's own text was scrubbed too: neither token is anywhere in the page the browser got (r2 L6).
+			const html = await page.content();
+			expect(html).not.toContain("renewed-session-token-0001");
+			expect(html).not.toContain("renewed-csrf-token-0001");
 			await boundary.stop();
 			await gate.logout().catch(() => {});
 			await context.close();

@@ -98,6 +98,7 @@ export async function wirePage({
 	site,
 	mode,
 	isSessionValue = () => false,
+	scrubSession: scrubSessionOption,
 	networks,
 	madeUpIds,
 	madeUpRows,
@@ -117,6 +118,10 @@ export async function wirePage({
 	let lastSecond = -1;
 	let thisSecond = 0;
 	let ended = null;
+
+	// The session's own values live in the gate; the page bodies are scrubbed with the gate's own scrubber unless the caller hands
+	// one over (the tests do, the way they hand over isSessionValue).
+	const scrubSession = scrubSessionOption ?? (typeof gate?.scrubSession === "function" ? gate.scrubSession : (text) => text);
 
 	const record = (entry) => {
 		if (onSeen) onSeen(entry);
@@ -322,7 +327,10 @@ export async function wirePage({
 					await route.abort("blockedbyclient");
 					return;
 				}
-				const fulfill = { status: answer.status, contentType: type, body: answer.body };
+				// A page or a static file is text the page reads directly: the session's own values are replaced wherever they sit in it
+				// (lib-unifi#70 r2 L6) — the console's shell can carry the csrf token, a static .json the cookie's token.
+				const body = typeof answer.body === "string" ? scrubSession(answer.body) : answer.body;
+				const fulfill = { status: answer.status, contentType: type, body };
 				pageCache.set(url, { fulfill });
 				await route.fulfill({ ...fulfill, headers: { "cache-control": "no-store" } });
 			} finally {
@@ -370,7 +378,7 @@ export async function wirePage({
 				await route.abort("blockedbyclient");
 				return;
 			}
-			const masked = maskForPage(parsed, { path: verdict.path, site, isSessionValue, networks, madeUpIds, madeUpRows });
+			const masked = maskForPage(parsed, { path: verdict.path, site, isSessionValue, scrubSession, networks, madeUpIds, madeUpRows });
 			const madeUpAnswer =
 				Array.isArray(masked.rows) && masked.rows.some((row) => typeof row?.name === "string" && row.name.startsWith("lib-unifi-capture-"));
 			if (onAnswer)

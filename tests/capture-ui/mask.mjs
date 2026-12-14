@@ -36,15 +36,19 @@ const isSecretKey = (key) =>
 	SECRET_WORD_KEYS.test(splitCamelCase(key));
 
 /** The stand-ins a masked value keeps its type with. */
-const SECRET_STAND_IN = "replaced-secret";
+export const SECRET_STAND_IN = "replaced-secret";
 const SECRET_STAND_IN_NUMBER = 0;
 
 /** The made-up rows' known words: booleans and these words pass a made-up row unchanged. */
 const KEPT_WORDS =
 	/^(?:online|offline|wired|wireless|forward|a|aaaa|cname|txt|srv|mx|ns|udm|uap|usw|ugw|ucg|active|inactive|enabled|disabled)$/i;
 
-function maskValue(value, key, isSessionValue, seen = new Set()) {
+function maskValue(value, key, isSessionValue, scrubSession, seen = new Set()) {
 	if (typeof value === "string") {
+		// A session value sitting inside a longer string is replaced in place (lib-unifi#70 r2 L6); a whole value that is one, or a
+		// value under a secret key, is replaced with the stand-in.
+		const scrubbed = scrubSession(value);
+		if (scrubbed !== value) return scrubbed;
 		if (isSessionValue(value)) return SECRET_STAND_IN;
 		if (isSecretKey(key)) return SECRET_STAND_IN;
 		return value;
@@ -57,7 +61,7 @@ function maskValue(value, key, isSessionValue, seen = new Set()) {
 	if (seen.has(value)) return "[circular]";
 	seen.add(value);
 	const out = Array.isArray(value) ? [] : {};
-	for (const [k, v] of Object.entries(value)) out[k] = maskValue(v, k, isSessionValue, seen);
+	for (const [k, v] of Object.entries(value)) out[k] = maskValue(v, k, isSessionValue, scrubSession, seen);
 	seen.delete(value);
 	return out;
 }
@@ -180,7 +184,7 @@ export function buildMadeUpRows({ kind, real = [], networks = [] }) {
  */
 export function maskForPage(
 	body,
-	{ path = "", site = "", isSessionValue = () => false, networks = [], madeUpIds = [], madeUpRows = {} } = {}
+	{ path = "", site = "", isSessionValue = () => false, scrubSession = (text) => text, networks = [], madeUpIds = [], madeUpRows = {} } = {}
 ) {
 	const replacedList = isReplacedListPath(path, site);
 	const list = Array.isArray(body) ? body : Array.isArray(body?.data) ? body.data : null;
@@ -199,7 +203,7 @@ export function maskForPage(
 				[row?.mac, row?._id, row?.id, row?.name].some((value) => value !== undefined && String(value) === id)
 			);
 			const row = own
-				? maskValue(own, "", isSessionValue)
+				? maskValue(own, "", isSessionValue, scrubSession)
 				: madeUpFrom(single, { mac: MADE_UP_MACS.includes(id) ? id : undefined, networks });
 			return { body: singleReplace(body, row), rows: [row] };
 		}
@@ -227,7 +231,7 @@ export function maskForPage(
 		return { body: Array.isArray(body) ? [] : counts, rows: [] };
 	}
 
-	return { body: maskValue(body, "", isSessionValue), rows: list ?? undefined };
+	return { body: maskValue(body, "", isSessionValue, scrubSession), rows: list ?? undefined };
 }
 
 /** Which kind of made-up row a replaced list path wants. */
