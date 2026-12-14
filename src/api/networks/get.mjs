@@ -36,8 +36,9 @@ export default async function get(id) {
 	if (typeof id !== "string" || id.trim() === "") {
 		throw new ValidationError("VALIDATION_ID_REQUIRED", "networks.get needs the network id");
 	}
-	// An id belongs to one lane (an official UUID, a legacy `_id`): the read stays in the lane of the list the id came from, and walks
-	// that lane's rows.
+	// The id's form picks the API (design Q22 (a), r3): a UUID goes to the official lane, a legacy `_id` (or a MAC, which no networks
+	// route takes) to the legacy lane, each when its lane is usable — only an id whose form nothing names falls back to the lane of the
+	// list the id came from.
 	const caps = await self.capabilities();
 	const unavailable = () =>
 		noSurface(

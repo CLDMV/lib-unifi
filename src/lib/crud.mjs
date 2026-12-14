@@ -394,8 +394,8 @@ export function legacyOnly(capability, report) {
 }
 
 /**
- * Whether the id's form lane may take the call (design Q22 (a), r3): the lane is configured — legacy credentials for legacy, the
- * official surface for official — and the probe did not certainly close it. A strict collection's verdict gates both lanes: "none"
+ * Whether the id's form lane may take the call (design Q22 (a), r3): the lane's gate passes — the legacy login succeeded for legacy,
+ * the official surface exists for official — and the probe did not certainly close it. A strict collection's verdict gates both lanes: "none"
  * closes legacy, and "legacy" or "none" close the official route (the probe certainly saw it refused there — a 401, a 403, a 404 or
  * a 405). A non-strict collection's legacy lane is closed by the session alone, and its official lane only by a "none". A lane the
  * probe could not prove (a 5xx, wrong data, a timeout — the design's open list) is open. `legacyLogin` says the legacy login
@@ -417,9 +417,10 @@ function formLaneUsable(lane, listOp, probed, options) {
 
 /**
  * The lane an id-bearing operation uses for one id. The id's form picks the API first (design Q22 (a), r3): a UUID is an official id
- * and a 24-hex ObjectId or a MAC a legacy one, and the form's lane takes the call whenever it is configured and the probe did not
- * certainly close it — whatever the other lane's verdict says (the official API's state is irrelevant to a legacy-form id, and the
- * other way round). Only when the form's lane is unconfigured or certainly closed does the call fall back to the lane that returned
+ * and a 24-hex ObjectId or a MAC a legacy one, and the form's lane takes the call whenever its gate passes — the legacy login
+ * succeeded, or the official surface exists — and the probe did not certainly close it, whatever the other lane's verdict says (the
+ * official API's state is irrelevant to a legacy-form id, and the other way round). Only when the form's lane is closed (the login
+ * refused, the surface absent) or certainly closed by the probe does the call fall back to the lane that returned
  * the id (recorded from every list read, per instance, not scoped to the connection token, so a re-login or a transient refusal that
  * moved the list reads to the other lane does not move the id), or to `laneOf` for an id nothing remembers. That fallback lane then
  * goes through the shape guard: a UUID is never sent to a legacy id route, and a 24-hex ObjectId never to an official one (a

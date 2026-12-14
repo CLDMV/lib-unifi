@@ -15,7 +15,7 @@
 
 /**
  * @fileoverview The id's form picks the API (lib-unifi#63 r3, design Q22 (a)): a controller id (`_id`, a MAC) goes to the legacy lane
- * whenever legacy credentials are configured and the legacy probe did not certainly close it, and an official id goes to the official
+ * whenever the legacy login succeeded and the legacy probe did not certainly close it, and an official id goes to the official
  * lane when the official surface exists and the official probe did not certainly close it — whatever the other lane's verdict says.
  * The official API's state is irrelevant to a legacy-form id, and the other way round. The pre-r3 behaviour refused both: an official
  * 5xx at probe names the official lane (the 5xx is not a certain absence), and a call whose list answered from the legacy lane
@@ -85,9 +85,13 @@ describe("the id's form picks the API (lib-unifi#63 r3)", () => {
 	test("a MAC goes to the legacy lane on a both-lanes instance: the detail read goes to stat/device, and no official call goes out", async () => {
 		// A MAC is a controller id (Q22 (a)): its form names the legacy lane, so the detail read is addressed to stat/device even
 		// though the official probe answered — the official API's state is irrelevant to a legacy-form id. Before the form rule the
-		// MAC fell to laneOf and rode the official detail route.
+		// MAC fell to laneOf and rode the official detail route. The detail answers the requested MAC, so the read is the requested
+		// device's row, not whatever stat/device serves first.
 		const fetch = mockFetch([
-			{ path: /\/stat\/device\/[^/]+$/, body: { meta: { rc: "ok" }, data: [fixture("legacy/devices").data[0]] } },
+			{
+				path: /\/stat\/device\/[^/]+$/,
+				body: { meta: { rc: "ok" }, data: [{ ...fixture("legacy/devices").data[0], mac: "00:00:5e:00:53:01" }] }
+			},
 			...officialRoutes(),
 			...legacyRoutes()
 		]);
