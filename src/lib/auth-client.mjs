@@ -439,14 +439,16 @@ export function createLegacyAuth(auth) {
 
 		const key = siteKey || auth.site;
 		const startedAt = Date.now();
-		const attempt = {
+		// The attempt is frozen (step 6 review N6-2): the object holds the password and goes to both drivers, so a driver cannot
+		// retarget step 2 by mutating it.
+		const attempt = Object.freeze({
 			fetch: auth.fetch,
 			baseUrl: auth.baseUrl,
 			username,
 			password,
 			loginTimeoutMs: auth.loginTimeoutMs,
 			userAgent: auth.userAgent
-		};
+		});
 
 		// --- Step 1: the UniFi OS console driver's login (the baseUrl's own port, 443 by default) ---
 		const os = await consoleLoginAttempt(attempt);
@@ -706,7 +708,11 @@ export function createLegacyAuth(auth) {
 		"session.clearAll": () => (clearAll(), null),
 		// The fixed paths are the drivers' own (lib-unifi#63 step 6): the sysinfo and sites checks the Network base's, the bootstrap
 		// Protect's — the site segment is percent-encoded here (review S-B), the paths are never a caller's.
-		"detect.sysinfo": ({ siteKey } = {}) => detectCheck(SYSINFO_PATH.replace("{site}", siteSegment(siteKey)), siteKey),
+		"detect.sysinfo": ({ siteKey } = {}) =>
+			detectCheck(
+				SYSINFO_PATH.replace("{site}", () => siteSegment(siteKey)),
+				siteKey
+			),
 		"detect.sites": ({ siteKey } = {}) => detectCheck(SITES_PATH, siteKey),
 		// The Protect bootstrap: Protect is its own application on a UniFi OS console, so this one check is sent under `/proxy/protect/`, not
 		// under the Network prefix; a standalone controller answers it at `/api/bootstrap`. The prefix is fixed here, never a caller's.
