@@ -2,12 +2,12 @@
  *
  *	@Project: @cldmv/lib-unifi
  *	@Filename: tests/devices-ip-apply-configured-non-ipv4.test.vitest.mjs
- *	@Date: 2026-12-11T21:00:00-08:00 (1797051600)
+ *	@Date: 2026-12-11T20:50:56-08:00 (1797051056)
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-12-11T21:00:00-08:00 (1797051600)
+ *	@Last modified time: 2026-12-19T18:02:27-08:00 (1797732147)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *

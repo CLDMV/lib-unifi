@@ -2,12 +2,12 @@
  *
  *	@Project: @cldmv/lib-unifi
  *	@Filename: src/lib/registry.mjs
- *	@Date: 2026-11-28T11:30:00-08:00 (1795901400)
+ *	@Date: 2026-11-28T11:30:00-08:00 (1795894200)
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-11-29T11:30:00-08:00 (1795980600)
+ *	@Last modified time: 2026-12-19T18:02:04-08:00 (1797732124)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *

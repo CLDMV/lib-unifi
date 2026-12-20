@@ -2,12 +2,12 @@
  *
  *	@Project: @cldmv/lib-unifi
  *	@Filename: tests/record-wrapper-pin.test.vitest.mjs
- *	@Date: 2026-12-09T23:12:00-08:00 (1796886720)
+ *	@Date: 2026-12-09T23:06:43-08:00 (1796886403)
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T23:12:00-08:00 (1796886720)
+ *	@Last modified time: 2026-12-19T18:02:48-08:00 (1797732168)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
