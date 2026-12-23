@@ -17,6 +17,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { inspect } from "node:util";
 import tls from "node:tls";
 import { createUnifi, createPinnedFetch, identifyController } from "@cldmv/lib-unifi";
+import { normalizeBaseUrl } from "../src/lib/config.mjs";
 import { idLanes, rowCache, walkLog } from "../src/lib/session.mjs";
 import { officialList } from "../src/lib/transport/official.mjs";
 import { officialRoutes, legacyRoutes, mockFetch, CONTROLLER, OFFICIAL_ROOT } from "./helpers/routes.mjs";
@@ -26,7 +27,7 @@ import { startTlsServer } from "./helpers/tls-server.mjs";
 /**
  * @fileoverview No error, report, result or plan the library hands back quotes text that came from outside: a failure of the
  * fetch is named by its class and its code, an answer body is described by its kind and its length, and a configuration value
- * that is refused is not echoed. Every row puts a made-up secret into the outside text and then looks for it in every way a
+ * that is refused shows no secret (a refused address shows its query and fragment, with the values of secret names masked). Every row puts a made-up secret into the outside text and then looks for it in every way a
  * caller can print what comes back: message, String, stack, hint, `util.inspect` (also with `showHidden` and `depth: null`),
  * JSON, the whole cause chain, `attempts`, the capability report, results and dry runs. Hand-written rows, made-up secrets and
  * documentation addresses only. The rows that must keep passing as they are live in `error-texts-stays.test.vitest.mjs`.
@@ -643,23 +644,25 @@ describe("an answer is described by its kind and its length, not quoted", () => 
 	});
 });
 
-describe("a configuration value that is refused is not echoed", () => {
+describe("a configuration value that is refused shows no secret", () => {
 	const fetch = () => new Response("", { status: 500 });
 
-	test("baseUrl with a query: the origin is shown, the query is not", async () => {
-		const err = await outcome(createUnifi({ baseUrl: `https://10.0.0.5/?token=${SECRET}`, fetch }));
+	test("baseUrl with a query: the query is shown, the value of a secret variable in it is not", async () => {
+		const baseUrl = `https://10.0.0.5/?a=1&token=${SECRET}`;
+		const err = await outcome(createUnifi({ baseUrl, fetch }));
 		expect(err).toMatchObject({ name: "ConfigError", code: "CONFIG_BASE_URL_QUERY" });
-		expect(err.message).toContain("https://10.0.0.5");
+		expect(err.message).toContain(`"https://10.0.0.5/?a=1&token=[redacted]"`);
 		expectClean(err);
-		const identify = await outcome(identifyController({ baseUrl: `https://10.0.0.5/?token=${SECRET}`, fetch }));
+		const identify = await outcome(identifyController({ baseUrl, fetch }));
 		expect(identify).toMatchObject({ code: "CONFIG_BASE_URL_QUERY" });
+		expect(identify.message).toContain(`?a=1&token=[redacted]`);
 		expectClean(identify);
 	});
 
-	test("baseUrl with a fragment: the origin is shown, the fragment is not", async () => {
-		const err = await outcome(createUnifi({ baseUrl: `https://10.0.0.5/#token=${SECRET}`, fetch }));
+	test("baseUrl with a fragment: the fragment is shown, the value of a secret variable in it is not", async () => {
+		const err = await outcome(createUnifi({ baseUrl: `https://10.0.0.5/#a=1&token=${SECRET}`, fetch }));
 		expect(err).toMatchObject({ name: "ConfigError", code: "CONFIG_BASE_URL_FRAGMENT" });
-		expect(err.message).toContain("https://10.0.0.5");
+		expect(err.message).toContain(`"https://10.0.0.5/#a=1&token=[redacted]"`);
 		expectClean(err);
 	});
 
@@ -709,9 +712,10 @@ describe("a configuration value that is refused is not echoed", () => {
 		}
 	});
 
-	test("officialBase that carries a query: the rule is named, the value is not", async () => {
-		const err = await outcome(createUnifi({ baseUrl: CONTROLLER, fetch, officialBase: `/integration/v1?key=${SECRET}` }));
+	test("officialBase that carries a query: the value is shown, the value of a secret variable in it is not", async () => {
+		const err = await outcome(createUnifi({ baseUrl: CONTROLLER, fetch, officialBase: `/integration/v1?a=1&key=${SECRET}` }));
 		expect(err).toMatchObject({ name: "ConfigError", code: "CONFIG_OFFICIAL_BASE_INVALID" });
+		expect(err.message).toContain(`"/integration/v1?a=1&key=[redacted]"`);
 		expectClean(err);
 	});
 
@@ -722,6 +726,348 @@ describe("a configuration value that is refused is not echoed", () => {
 		expect(err.message).toContain(`${SECRET.length} characters`);
 		expectClean(err);
 	});
+});
+
+describe("a refused address shows its query and fragment, with the values of secret names masked", () => {
+	const fetch = () => new Response("", { status: 500 });
+	const S = SECRET;
+	const BASE = "https://10.0.0.5";
+
+	/** Refuses `baseUrl` through createUnifi and checks the code, the quoted text and that nothing secret is in any printed form. */
+	async function expectShown(baseUrl, code, shownText) {
+		const err = await outcome(createUnifi({ baseUrl, fetch }));
+		expect(err).toMatchObject({ name: "ConfigError", code });
+		expect(err.message).toContain(`: ${JSON.stringify(shownText)}`);
+		expectClean(err);
+		return err;
+	}
+
+	const NAMES = [
+		"key",
+		"token",
+		"secret",
+		"pass",
+		"pwd",
+		"auth",
+		"session",
+		"sig",
+		"cred",
+		"cookie",
+		"jwt",
+		"bearer",
+		"otp",
+		"sid",
+		"apikey",
+		"api_key",
+		"X-API-KEY",
+		"password",
+		"passphrase",
+		"authorization",
+		"signature",
+		"credentials"
+	];
+
+	test("a harmless variable stays readable beside a masked one", async () => {
+		await expectShown(`${BASE}/?a=1&token=${S}&b=2`, "CONFIG_BASE_URL_QUERY", `${BASE}/?a=1&token=[redacted]&b=2`);
+		await expectShown(`${BASE}/#a=1&token=${S}&b=2`, "CONFIG_BASE_URL_FRAGMENT", `${BASE}/#a=1&token=[redacted]&b=2`);
+	});
+
+	test("every name on the list is masked, in every message that shows an address", async () => {
+		for (const name of NAMES) {
+			await expectShown(`${BASE}/?${name}=${S}&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?${name}=[redacted]&ok=1`);
+			await expectShown(`${BASE}/#${name}=${S}&ok=1`, "CONFIG_BASE_URL_FRAGMENT", `${BASE}/#${name}=[redacted]&ok=1`);
+		}
+	});
+
+	test("a name keeps its spelling, whatever its case", async () => {
+		for (const name of ["ToKeN", "API_Key", "X-Api-Key", "SID", "Sid", "PASSWORD"]) {
+			await expectShown(`${BASE}/?${name}=${S}`, "CONFIG_BASE_URL_QUERY", `${BASE}/?${name}=[redacted]`);
+		}
+	});
+
+	test("a name that only starts with sid is harmless: the whole name has to be sid", async () => {
+		const err = await outcome(createUnifi({ baseUrl: `${BASE}/?sidebar=plain-value&page=2`, fetch }));
+		expect(err).toMatchObject({ name: "ConfigError", code: "CONFIG_BASE_URL_QUERY" });
+		expect(err.message).toContain(`: "${BASE}/?sidebar=plain-value&page=2"`);
+	});
+
+	test("an encoded name is masked", async () => {
+		for (const name of ["to%6Ben", "%74oken", "%54OKEN", "t%6fk%65n", "%EF%BD%94%EF%BD%8F%EF%BD%8B%EF%BD%85%EF%BD%8E"]) {
+			await expectShown(`${BASE}/?${name}=${S}&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?${name}=[redacted]&ok=1`);
+		}
+	});
+
+	test("a name encoded twice or more is masked", async () => {
+		for (const name of ["to%256Ben", "to%25256Ben", "%2574oken", "%252574oken"]) {
+			await expectShown(`${BASE}/?${name}=${S}&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?${name}=[redacted]&ok=1`);
+		}
+	});
+
+	test("a name in full-width letters is masked", async () => {
+		await expectShown(`${BASE}/?ｔｏｋｅｎ=${S}&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?ｔｏｋｅｎ=[redacted]&ok=1`);
+	});
+
+	test("a name with separators between its letters is masked", async () => {
+		for (const name of ["to-ken", "to_ken", "to+ken", "to.ken", "to%20ken", "to%2Bken", "pass-word", "t.o.k.e.n"]) {
+			await expectShown(`${BASE}/?${name}=${S}&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?${name}=[redacted]&ok=1`);
+		}
+	});
+
+	test("tabs and line breaks are dropped before the name is read and before the length is counted", async () => {
+		await expectShown(`${BASE}/?to\tken=${S}&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?token=[redacted]&ok=1`);
+		await expectShown(`${BASE}/?to\r\nken=${S}`, "CONFIG_BASE_URL_QUERY", `${BASE}/?token=[redacted]`);
+		await expectShown(`${BASE}/?abcdefghi\tjklmnopqrs`, "CONFIG_BASE_URL_QUERY", `${BASE}/?abcdefghijklmnopqrs`);
+	});
+
+	test("a name that cannot be decoded has its value masked", async () => {
+		for (const name of ["%E0%A4%A", "to%zzken", "%ff", "100%", "%C3%28"]) {
+			await expectShown(`${BASE}/?${name}=${S}&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?${name}=[redacted]&ok=1`);
+		}
+	});
+
+	test("a harmless variable whose value carries a secret one has its whole value masked", async () => {
+		const inner = `https://example.com/?token=${S}`;
+		await expectShown(`${BASE}/?next=${encodeURIComponent(inner)}&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?next=[redacted]&ok=1`);
+		await expectShown(
+			`${BASE}/?next=${encodeURIComponent(encodeURIComponent(inner))}&ok=1`,
+			"CONFIG_BASE_URL_QUERY",
+			`${BASE}/?next=[redacted]&ok=1`
+		);
+		await expectShown(`${BASE}/?next=${inner}&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?next=https://example.com/?token=[redacted]&ok=1`);
+		await expectShown(`${BASE}/?next=a%26token%3D${S}&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?next=[redacted]&ok=1`);
+		await expectShown(`${BASE}/#next=${encodeURIComponent(inner)}`, "CONFIG_BASE_URL_FRAGMENT", `${BASE}/#next=[redacted]`);
+	});
+
+	test("a value runs from the first = to the next separator, and every repeat is masked", async () => {
+		await expectShown(`${BASE}/?token=a=b&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?token=[redacted]&ok=1`);
+		await expectShown(`${BASE}/?token=a%26b%3Dc&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?token=[redacted]&ok=1`);
+		await expectShown(
+			`${BASE}/?token=${S}1&token=${S}2&ok=1&token=${S}3`,
+			"CONFIG_BASE_URL_QUERY",
+			`${BASE}/?token=[redacted]&token=[redacted]&ok=1&token=[redacted]`
+		);
+		await expectShown(`${BASE}/?token=&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?token=&ok=1`);
+	});
+
+	test("& ; ? and # all separate variables", async () => {
+		await expectShown(`${BASE}/?a=1;token=${S}`, "CONFIG_BASE_URL_QUERY", `${BASE}/?a=1;token=[redacted]`);
+		await expectShown(`${BASE}/?a=1?token=${S}`, "CONFIG_BASE_URL_QUERY", `${BASE}/?a=1?token=[redacted]`);
+		await expectShown(`${BASE}/?a=1#token=${S}`, "CONFIG_BASE_URL_QUERY", `${BASE}/?a=1#token=[redacted]`);
+		await expectShown(`${BASE}/#token=${S}`, "CONFIG_BASE_URL_FRAGMENT", `${BASE}/#token=[redacted]`);
+		await expectShown(`${BASE}/#/page?token=${S}`, "CONFIG_BASE_URL_FRAGMENT", `${BASE}/#/page?token=[redacted]`);
+		await expectShown(`${BASE}/#a=1;token=${S}&ok=2`, "CONFIG_BASE_URL_FRAGMENT", `${BASE}/#a=1;token=[redacted]&ok=2`);
+	});
+
+	test("an encoded = or separator in the name part masks the whole part", async () => {
+		await expectShown(`${BASE}/?token%3D${S}&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?[redacted]&ok=1`);
+		await expectShown(`${BASE}/?token%3Dabc&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?[redacted]&ok=1`);
+		await expectShown(`${BASE}/?to%6Ben%3D${S}&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?[redacted]&ok=1`);
+		await expectShown(`${BASE}/?a%26token%3D${S}&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?[redacted]&ok=1`);
+		await expectShown(`${BASE}/?a%3D1&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?a%3D1&ok=1`);
+	});
+
+	test("an encoded ? or # in the path starts a part of its own, in the path and the scheme messages", async () => {
+		await expectShown(`${BASE}/%3Ftoken%3D${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/[redacted]`);
+		await expectShown(`${BASE}/%253Ftoken%253D${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/[redacted]`);
+		await expectShown(`${BASE}/%23token%3D${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/[redacted]`);
+		await expectShown(`${BASE}/some/path`, "CONFIG_BASE_URL_PATH", `${BASE}/some/path`);
+		await expectShown(`${BASE}/%3Fa%3D1`, "CONFIG_BASE_URL_PATH", `${BASE}/%3Fa%3D1`);
+		await expectShown(`http://10.0.0.5/%3Ftoken%3D${S}`, "CONFIG_BASE_URL_SCHEME", "http://10.0.0.5/[redacted]");
+		await expectShown("http://10.0.0.5", "CONFIG_BASE_URL_SCHEME", "http://10.0.0.5");
+	});
+
+	test("a part with no name of 19 characters is shown, in the query and in the fragment", async () => {
+		const part = "abcdefghijklmnopqrs";
+		expect(part).toHaveLength(19);
+		await expectShown(`${BASE}/?${part}`, "CONFIG_BASE_URL_QUERY", `${BASE}/?${part}`);
+		await expectShown(`${BASE}/?debug&x=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?debug&x=1`);
+		await expectShown(`${BASE}/#${part}`, "CONFIG_BASE_URL_FRAGMENT", `${BASE}/#${part}`);
+	});
+
+	test("a part with no name of 20 characters is masked, in the query and in the fragment", async () => {
+		const part = "abcdefghijklmnopqrst";
+		expect(part).toHaveLength(20);
+		await expectShown(`${BASE}/?${part}`, "CONFIG_BASE_URL_QUERY", `${BASE}/?[redacted]`);
+		await expectShown(`${BASE}/?x=1&${part}`, "CONFIG_BASE_URL_QUERY", `${BASE}/?x=1&[redacted]`);
+		await expectShown(`${BASE}/#${part}`, "CONFIG_BASE_URL_FRAGMENT", `${BASE}/#[redacted]`);
+	});
+
+	test("an at sign in any form still hides the whole address, and that is looked at first", async () => {
+		for (const at of ["@", "%40", "%2540", "\uFF20", "\uFE6B", "%4\t0"]) {
+			for (const [baseUrl, code] of [
+				[`${BASE}/?a=1&token=${S}&x=p${at}q`, "CONFIG_BASE_URL_QUERY"],
+				[`${BASE}/#a=1&x=p${at}q`, "CONFIG_BASE_URL_FRAGMENT"]
+			]) {
+				const err = await outcome(createUnifi({ baseUrl, fetch }));
+				expect(err).toMatchObject({ name: "ConfigError", code });
+				expect(err.message).toContain(": the address is not shown");
+				expect(err.message).not.toContain("a=1");
+				expectClean(err);
+			}
+			const official = await outcome(createUnifi({ baseUrl: CONTROLLER, fetch, officialBase: `/v1?a=1&x=p${at}q` }));
+			expect(official).toMatchObject({ code: "CONFIG_OFFICIAL_BASE_INVALID" });
+			expect(official.message).toContain(": the address is not shown");
+		}
+	});
+
+	test("officialBase shows its query with the values of secret names masked, and a value that is not a string by its type", async () => {
+		const err = await outcome(
+			createUnifi({ baseUrl: CONTROLLER, fetch, officialBase: `/v1?a=1;api_key=${S}&next=${encodeURIComponent(`/x?token=${S}`)}` })
+		);
+		expect(err).toMatchObject({ name: "ConfigError", code: "CONFIG_OFFICIAL_BASE_INVALID" });
+		expect(err.message).toContain(`: "/v1?a=1;api_key=[redacted]&next=[redacted]"`);
+		expectClean(err);
+		const number = await outcome(createUnifi({ baseUrl: CONTROLLER, fetch, officialBase: 5 }));
+		expect(number.message).toMatch(/: a number$/);
+	});
+
+	test("an address of 100000 characters is read in time", async () => {
+		const limit = 10000;
+		for (const query of [
+			"a&".repeat(50000),
+			`token=${"x".repeat(100000)}`,
+			`a=${"%25".repeat(33000)}`,
+			"%2525".repeat(20000),
+			"a".repeat(100000),
+			`a=${"token=".repeat(16000)}`,
+			`${"%".repeat(100000)}`,
+			`a=${"%E0%A4".repeat(20000)}`
+		]) {
+			const started = performance.now();
+			const err = await outcome(createUnifi({ baseUrl: `${BASE}/?${query}`, fetch }));
+			expect(err).toMatchObject({ name: "ConfigError" });
+			expect(performance.now() - started).toBeLessThan(limit);
+		}
+	});
+});
+
+/** The random generator the rows below use: 32-bit state, one step per draw. */
+function mulberry32(seed) {
+	let state = seed >>> 0;
+	return () => {
+		state = (state + 0x6d2b79f5) >>> 0;
+		let t = state;
+		t = Math.imul(t ^ (t >>> 15), t | 1);
+		t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+	};
+}
+
+describe("random addresses: a secret value never shows, a harmless one does", () => {
+	const HIDDEN = [
+		"token",
+		"apikey",
+		"api_key",
+		"password",
+		"X-API-KEY",
+		"session",
+		"signature",
+		"credentials",
+		"cookie",
+		"jwt",
+		"bearer",
+		"otp",
+		"sid",
+		"auth",
+		"secret",
+		"pwd",
+		"pass",
+		"key",
+		"sig",
+		"cred"
+	];
+	const HARMLESS = ["a", "page", "next", "debug", "view", "redirect", "lang", "sidebar"];
+	const MARK = "plain-marker-48c1";
+	const AT = ["@", "%40", "%2540", "\uFF20", "\uFE6B"];
+
+	/** One spelling of a name: case, separators between letters, percent-encoding once or twice, full-width letters. */
+	function spell(name, rand) {
+		let chars = [...name];
+		const pick = (list) => list[Math.floor(rand() * list.length)];
+		if (rand() < 0.3) chars = chars.map((ch) => (rand() < 0.5 ? ch.toUpperCase() : ch));
+		if (rand() < 0.25) chars = chars.flatMap((ch, i) => (i > 0 && rand() < 0.4 ? [pick(["-", "_", "+", ".", "%20"]), ch] : [ch]));
+		if (rand() < 0.2) chars = chars.map((ch) => (/[a-z]/i.test(ch) ? String.fromCodePoint(ch.charCodeAt(0) + 0xfee0) : ch));
+		const rounds = pick([0, 0, 1, 1, 2]);
+		for (let round = 0; round < rounds; round++) {
+			chars = chars.map((ch) => (/[A-Za-z]/.test(ch) && rand() < 0.5 ? `%${ch.charCodeAt(0).toString(16).toUpperCase()}` : ch));
+			if (round > 0) chars = chars.map((ch) => ch.replace(/%(?=[0-9A-F]{2})/g, "%25"));
+		}
+		return chars.join("");
+	}
+
+	function build(rand) {
+		const pick = (list) => list[Math.floor(rand() * list.length)];
+		const count = 1 + Math.floor(rand() * 4);
+		const parts = [];
+		let harmless = 0;
+		for (let i = 0; i < count; i++) {
+			const kind = rand();
+			if (kind < 0.4) parts.push(`${spell(pick(HIDDEN), rand)}=${SECRET}${i}`);
+			else if (kind < 0.55) {
+				const inner = `https://example.com/?${spell(pick(HIDDEN), rand)}=${SECRET}${i}`;
+				const times = Math.floor(rand() * 3);
+				let value = inner;
+				for (let t = 0; t < times; t++) value = encodeURIComponent(value);
+				parts.push(`${pick(HARMLESS)}=${value}`);
+			} else {
+				parts.push(`${pick(HARMLESS)}=${MARK}${i}`);
+				harmless++;
+			}
+		}
+		const joined = parts.map((part, i) => (i === 0 ? part : pick(["&", "&", ";"]) + part)).join("");
+		const start = pick(["?", "#"]);
+		const at = rand() < 0.15 ? pick(AT) : null;
+		const tail = at === null ? "" : `&who=p${at}q`;
+		return { url: `https://10.0.0.5/${start}${joined}${tail}`, at, harmless };
+	}
+
+	test("the generator does not repeat within the draws, and the addresses are many different ones", async () => {
+		const probe = mulberry32(20261223);
+		const draws = new Set();
+		for (let i = 0; i < 20000; i++) draws.add(probe());
+		expect(draws.size).toBeGreaterThan(19990);
+
+		const rand = mulberry32(48151623);
+		const seen = new Set();
+		let hiddenCases = 0;
+		let leaks = 0;
+		let missing = 0;
+		for (let i = 0; i < 4000; i++) {
+			const { url, at, harmless } = build(rand);
+			seen.add(url);
+			let err;
+			try {
+				normalizeBaseUrl(url);
+			} catch (caught) {
+				err = caught;
+			}
+			expect(err).toBeInstanceOf(Error);
+			expect(["CONFIG_BASE_URL_QUERY", "CONFIG_BASE_URL_FRAGMENT"]).toContain(err.code);
+			expect(printed(err)).not.toContain(SECRET);
+			if (at !== null) {
+				hiddenCases++;
+				expect(err.message).toContain(": the address is not shown");
+				expect(printed(err)).not.toContain(MARK);
+			} else if (harmless > 0) {
+				expect(err.message).toContain(MARK);
+			}
+			// The same cases through a masker that only looks for plain names: it must be seen to fail, or this run proves nothing.
+			const shown = naiveMask(url);
+			if (shown.includes(SECRET)) leaks++;
+			if (at === null && harmless > 0 && !shown.includes(MARK)) missing++;
+		}
+		console.log(`address cases: ${seen.size} different, ${hiddenCases} with an at sign, the plain-names-only masker leaked in ${leaks}`);
+		expect(seen.size).toBeGreaterThan(3000);
+		expect(leaks).toBeGreaterThan(100);
+		expect(missing).toBe(0);
+	});
+
+	/** A masker with a fault built in: it reads names as they came, with no decoding and no folding. */
+	function naiveMask(url) {
+		return url.replace(/([?#&;])([^=?#&;]*)=([^?#&;]*)/g, (all, sep, name) =>
+			/token|key|secret|pass|auth|session|sig|cred|cookie|jwt|bearer|otp|pwd|^sid$/.test(name) ? `${sep}${name}=[redacted]` : all
+		);
+	}
 });
 
 describe("the pinned fetch", () => {

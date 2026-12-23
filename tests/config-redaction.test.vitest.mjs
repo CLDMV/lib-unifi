@@ -115,10 +115,9 @@ describe("the other CONFIG_BASE_URL_* errors echo a value with the userinfo remo
 		expect(err.message).toContain("192.0.2.1");
 	});
 
-	test("an address with no userinfo stays readable, without its query (the redaction is not a blanket removal)", () => {
+	test("a value with no userinfo keeps being echoed whole (the redaction is not a blanket removal)", () => {
 		expect(refusal("https://192.0.2.1/some/path").message).toContain("https://192.0.2.1/some/path");
-		expect(refusal("https://192.0.2.1?a=1").message).toContain("origin: https://192.0.2.1");
-		expect(refusal("https://192.0.2.1?a=1").message).not.toContain("a=1");
+		expect(refusal("https://192.0.2.1?a=1").message).toContain("https://192.0.2.1?a=1");
 	});
 });
 
