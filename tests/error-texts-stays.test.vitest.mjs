@@ -15,7 +15,8 @@
 
 import { beforeEach, describe, expect, test } from "vitest";
 import tls from "node:tls";
-import { createUnifi, createPinnedFetch } from "@cldmv/lib-unifi";
+import { inspect } from "node:util";
+import { createUnifi, createPinnedFetch, identifyController } from "@cldmv/lib-unifi";
 import { TlsPinError } from "../src/lib/errors.mjs";
 import { officialList } from "../src/lib/transport/official.mjs";
 import { idLanes, rowCache, walkLog } from "../src/lib/session.mjs";
@@ -200,6 +201,68 @@ describe("configuration", () => {
 		const path = await outcome(createUnifi({ baseUrl: "https://10.0.0.5/some/path", fetch }));
 		expect(path).toMatchObject({ code: "CONFIG_BASE_URL_PATH" });
 		expect(path.message).toContain("https://10.0.0.5/some/path");
+	});
+
+	/** Everything a caller can print of a refusal. */
+	const shown = (err) => `${err.message}\n${err.stack}\n${inspect(err, { depth: null, showHidden: true })}\n${JSON.stringify(err)}`;
+
+	test("baseUrl that holds a login: a query is refused without any part of it", async () => {
+		const fetch = () => new Response("", { status: 500 });
+		for (const baseUrl of [
+			"https://opname:1234?rest@console.example.com",
+			"https://opname:1234?x=1#rest@console.example.com",
+			"https://opname:1234/?rest@console.example.com"
+		]) {
+			const err = await outcome(createUnifi({ baseUrl, fetch }));
+			expect(err).toMatchObject({ name: "ConfigError", code: "CONFIG_BASE_URL_QUERY" });
+			expect(shown(err)).not.toContain("opname");
+			expect(shown(err)).not.toContain("1234");
+			const identify = await outcome(identifyController({ baseUrl, fetch }));
+			expect(shown(identify)).not.toContain("opname");
+			expect(shown(identify)).not.toContain("1234");
+		}
+	});
+
+	test("baseUrl that holds a login: a fragment is refused without any part of it", async () => {
+		const fetch = () => new Response("", { status: 500 });
+		for (const baseUrl of [
+			"https://opname:1234#rest@console.example.com",
+			"https://opname:1234/#rest@console.example.com",
+			"https://opname:1234?#rest@console.example.com"
+		]) {
+			const err = await outcome(createUnifi({ baseUrl, fetch }));
+			expect(err).toMatchObject({ name: "ConfigError" });
+			expect(shown(err)).not.toContain("opname");
+			expect(shown(err)).not.toContain("1234");
+		}
+	});
+
+	test("a baseUrl that holds a login is refused without the login, whatever else it holds", async () => {
+		const fetch = () => new Response("", { status: 500 });
+		for (const baseUrl of [
+			"https://opname:1234/rest@console.example.com",
+			"https://opname:1234\\rest@console.example.com",
+			"https://opname:1234%23rest@console.example.com"
+		]) {
+			const err = await outcome(createUnifi({ baseUrl, fetch }));
+			expect(err).toMatchObject({ name: "ConfigError" });
+			expect(err.message).not.toContain("opname");
+			expect(err.message).not.toContain("1234");
+		}
+	});
+
+	test("a failure code that is free text is not shown", async () => {
+		const base = mockFetch([recordRoute, ...legacyRoutes()]);
+		for (const code of ["password is made-up-secret", "made-up-secret", "A".repeat(65), "Q"]) {
+			const fetch = guard(base, (url, init) => {
+				if ((init.method ?? "GET") !== "PUT") return undefined;
+				throw Object.assign(new TypeError("fetch failed"), { code });
+			});
+			await withUnifi({ fetch, credentials: LEGACY_CREDS }, async (unifi) => {
+				const err = await outcome(setIp(unifi));
+				expect(err.message).not.toContain(code);
+			});
+		}
 	});
 
 	test("a pin that is not a pin is still refused by index", async () => {

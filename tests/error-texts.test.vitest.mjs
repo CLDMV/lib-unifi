@@ -144,6 +144,27 @@ function guard(base, hook) {
 	return wrapped;
 }
 
+/** A fetch that lets the probe's first client read through and hands the next one to `answer`. */
+function afterProbe(base, answer) {
+	let reads = 0;
+	return guard(base, (url, init) => {
+		if (!/\/stat\/sta$/.test(new URL(url).pathname)) return undefined;
+		reads += 1;
+		return reads > 1 ? answer(init) : undefined;
+	});
+}
+
+/** A response whose body fails with `failure` as soon as it is read. */
+const failingBody = (failure, status = 200) =>
+	new Response(
+		new ReadableStream({
+			start(controller) {
+				controller.error(failure);
+			}
+		}),
+		{ status }
+	);
+
 async function withUnifi(config, run) {
 	const unifi = await createUnifi({ baseUrl: CONTROLLER, ...config });
 	try {
@@ -210,16 +231,44 @@ describe("a failure of the fetch is named, never quoted", () => {
 	});
 
 	test("a legacy read failing: the error a leaf raises carries none of it either", async () => {
-		const base = legacyFetch();
-		const fetch = guard(base, (url, init) => {
-			if (!isLogin(url)) throw leak(init);
-			return undefined;
+		const fetch = afterProbe(legacyFetch(), (init) => {
+			throw leak(init);
 		});
 		await withUnifi({ fetch, credentials: LEGACY_CREDS }, async (unifi) => {
 			const err = await outcome(unifi.clients.list());
-			expect(err).toBeInstanceOf(Error);
+			expect(err).toMatchObject({ name: "TransportError", code: "TRANSPORT_REQUEST_FAILED" });
+			expect(err.message).toContain("failed: TypeError (ECONNREFUSED)");
 			expectClean(err);
 			expectClean(await unifi.capabilities());
+		});
+	});
+
+	test("a code with a slash, as TLS alerts have, is named; a code that is free text is not", async () => {
+		const run = async (code) => {
+			const fetch = afterProbe(legacyFetch(), () => {
+				throw Object.assign(new TypeError(`fetch failed ${SECRET}`), { cause: Object.assign(new Error(`alert ${SECRET}`), { code }) });
+			});
+			return withUnifi({ fetch, credentials: LEGACY_CREDS }, async (unifi) => outcome(unifi.clients.list()));
+		};
+		const tls = "ERR_SSL_SSL/TLS_ALERT_HANDSHAKE_FAILURE";
+		const named = await run(tls);
+		expect(named.message).toContain(`failed: TypeError (${tls})`);
+		expectClean(named);
+		for (const code of [`password is ${SECRET}`, SECRET, "A".repeat(65), "ERR SSL"]) {
+			const err = await run(code);
+			expect(err.message).toMatch(/failed: TypeError$/);
+			expectClean(err);
+		}
+	});
+
+	test("a code two links down the cause chain is named", async () => {
+		const fetch = afterProbe(legacyFetch(), (init) => {
+			throw Object.assign(new Error(`wrapped ${SECRET}`), { cause: leak(init) });
+		});
+		await withUnifi({ fetch, credentials: LEGACY_CREDS }, async (unifi) => {
+			const err = await outcome(unifi.clients.list());
+			expect(err.message).toContain("failed: Error (ECONNREFUSED)");
+			expectClean(err);
 		});
 	});
 
@@ -278,6 +327,22 @@ describe("a failure of the fetch is named, never quoted", () => {
 		expect(getter).toMatchObject({ name: "ConfigError" });
 		expectClean(getter);
 	});
+
+	test("an API key with a character above 255 is refused, and the message holds neither the key nor the character", async () => {
+		const err = await outcome(createUnifi({ baseUrl: CONTROLLER, fetch: () => null, credentials: { apiKey: `${SECRET}\u2026` } }));
+		expect(err).toMatchObject({ name: "ConfigError", code: "CONFIG_API_KEY_INVALID" });
+		expectClean(err);
+		expect(printed(err)).not.toContain("\u2026");
+	});
+
+	test("an API key with a control character is refused, and the message holds neither the key nor the character", async () => {
+		for (const bad of ["\u0007", "\u0000", "\u007f"]) {
+			const err = await outcome(createUnifi({ baseUrl: CONTROLLER, fetch: () => null, credentials: { apiKey: `${SECRET}${bad}tail` } }));
+			expect(err).toMatchObject({ name: "ConfigError", code: "CONFIG_API_KEY_INVALID" });
+			expectClean(err);
+			expect(printed(err)).not.toContain(bad);
+		}
+	});
 });
 
 describe("a body that breaks off is a TransportError with fixed text", () => {
@@ -301,6 +366,77 @@ describe("a body that breaks off is a TransportError with fixed text", () => {
 			expect(err).toMatchObject({ name: "TransportError", code: "TRANSPORT_BODY_READ_FAILED" });
 			expect(err.message).toContain("TypeError (HPE_INVALID_CHUNK_SIZE)");
 			expect(err.cause).toBeUndefined();
+			expectClean(err);
+		});
+	});
+
+	test("legacy: a write whose answer breaks off names the request and the status", async () => {
+		const base = legacyFetch();
+		const fetch = guard(base, (url, init) => ((init.method ?? "GET") === "PUT" ? brokenResponse() : undefined));
+		await withUnifi({ fetch, credentials: LEGACY_CREDS }, async (unifi) => {
+			const err = await outcome(setIp(unifi));
+			expect(err.message).toMatch(/^PUT \/\S* answered 200, reading the answer failed: TypeError \(HPE_INVALID_CHUNK_SIZE\)$/);
+		});
+	});
+
+	test("official: a write whose answer breaks off names the request and the status", async () => {
+		const base = mockFetch(officialRoutes());
+		const fetch = guard(base, (url, init) => ((init.method ?? "GET") === "POST" ? brokenResponse() : undefined));
+		await withUnifi({ fetch, credentials: { apiKey: KEY } }, async (unifi) => {
+			const err = await outcome(unifi.networks.create({ name: "Example" }));
+			expect(err.message).toMatch(/^POST \/\S* answered 200, reading the answer failed: TypeError \(HPE_INVALID_CHUNK_SIZE\)$/);
+		});
+	});
+
+	test("a read whose answer breaks off is a TransportError with fixed text, with no raw cause", async () => {
+		const fetch = afterProbe(legacyFetch(), () => brokenResponse());
+		await withUnifi({ fetch, credentials: LEGACY_CREDS }, async (unifi) => {
+			const err = await outcome(unifi.clients.list());
+			expect(err).toMatchObject({ name: "TransportError", code: "TRANSPORT_BODY_READ_FAILED" });
+			expect(err.cause).toBeUndefined();
+			expectClean(err);
+			expectClean(await unifi.capabilities());
+		});
+	});
+
+	test("the RADIUS user list whose body breaks off: plan and apply show nothing of it", async () => {
+		const listPath = /\/(radius\/users|rest\/(radiususer|account))$/;
+		const base = mockFetch([{ method: "GET", path: listPath, body: { meta: { rc: "ok" }, data: [] } }, ...legacyRoutes({})]);
+		let cut = false;
+		const fetch = guard(base, (url, init) =>
+			cut && (init.method ?? "GET") === "GET" && listPath.test(new URL(url).pathname) ? brokenResponse() : undefined
+		);
+		await withUnifi({ fetch, credentials: LEGACY_CREDS }, async (unifi) => {
+			const users = [{ name: "user-t", password: "example-pass-t" }];
+			const plan = await unifi.radius.users.sync.plan(users);
+			cut = true;
+			for (const err of [await outcome(unifi.radius.users.sync.plan(users)), await outcome(unifi.radius.users.sync.apply(plan, users))]) {
+				expect(err).toMatchObject({ name: "TransportError", code: "TRANSPORT_BODY_READ_FAILED" });
+				expect(err.cause).toBeUndefined();
+				expectClean(err);
+			}
+		});
+	});
+
+	test("an answer whose body read times out: the class is named, the text is not", async () => {
+		const failure = new DOMException(`The operation timed out ${SECRET}`, "TimeoutError");
+		const base = legacyFetch();
+		const fetch = guard(base, (url, init) => ((init.method ?? "GET") === "PUT" ? failingBody(failure) : undefined));
+		await withUnifi({ fetch, credentials: LEGACY_CREDS }, async (unifi) => {
+			const err = await outcome(setIp(unifi));
+			expect(err).toMatchObject({ name: "TransportError", code: "TRANSPORT_BODY_READ_FAILED" });
+			expect(err.message).toContain("reading the answer failed: TimeoutError");
+			expectClean(err);
+		});
+	});
+
+	test("an error from another package that has a library error's name does not pass as it is", async () => {
+		const foreign = Object.assign(new Error(`body was {"x_password":"${SECRET}"}`), { name: "ValidationError", code: "E_BODY" });
+		const base = legacyFetch();
+		const fetch = guard(base, (url, init) => ((init.method ?? "GET") === "PUT" ? failingBody(foreign) : undefined));
+		await withUnifi({ fetch, credentials: LEGACY_CREDS }, async (unifi) => {
+			const err = await outcome(setIp(unifi));
+			expect(err).toMatchObject({ name: "TransportError", code: "TRANSPORT_BODY_READ_FAILED" });
 			expectClean(err);
 		});
 	});
@@ -387,6 +523,41 @@ describe("an answer is described by its kind and its length, not quoted", () => 
 			const err = await outcome(unifi.networks.create({ name: "Example" }));
 			expect(err).toMatchObject({ code: "TRANSPORT_BODY_UNPARSEABLE" });
 			expect(err.message).toContain(`text, ${text.length} characters`);
+			expectClean(err);
+		});
+	});
+
+	test("legacy: an answer that is not JSON names the method, the path and the status", async () => {
+		const page = `<html><body>${SECRET}</body></html>`;
+		const base = legacyFetch();
+		const fetch = guard(base, (url, init) => ((init.method ?? "GET") === "PUT" ? new Response(page, { status: 502 }) : undefined));
+		await withUnifi({ fetch, credentials: LEGACY_CREDS }, async (unifi) => {
+			const err = await outcome(setIp(unifi));
+			const found = chainOf(err).find((item) => item.code === "TRANSPORT_BODY_UNPARSEABLE");
+			expect(found.message).toMatch(/^PUT \/\S* answered 502, response body is not JSON: a web page, \d+ characters \(not shown\)$/);
+			expect(found.message).toContain(`${page.length} characters`);
+			expectClean(err);
+		});
+	});
+
+	test("official: a 2xx answer that is not JSON names the method, the path and the status", async () => {
+		const text = `not json ${SECRET}`;
+		const base = mockFetch(officialRoutes());
+		const fetch = guard(base, (url, init) => ((init.method ?? "GET") === "POST" ? new Response(text, { status: 201 }) : undefined));
+		await withUnifi({ fetch, credentials: { apiKey: KEY } }, async (unifi) => {
+			const err = await outcome(unifi.networks.create({ name: "Example" }));
+			expect(err.message).toMatch(/^POST \/\S* answered 201, response body is not JSON: text, \d+ characters \(not shown\)$/);
+		});
+	});
+
+	test("legacy error: a JSON body of another shape is described, not reduced to the status", async () => {
+		const body = JSON.stringify({ x_password: SECRET, other: 1 });
+		const base = legacyFetch();
+		const fetch = guard(base, (url, init) => ((init.method ?? "GET") === "PUT" ? new Response(body, { status: 400 }) : undefined));
+		await withUnifi({ fetch, credentials: LEGACY_CREDS }, async (unifi) => {
+			const err = await outcome(setIp(unifi));
+			expect(err).toMatchObject({ code: "API_ERROR", status: 400 });
+			expect(err.message).toContain(`answered 400: JSON of another shape, ${body.length} characters (not shown)`);
 			expectClean(err);
 		});
 	});
