@@ -253,7 +253,7 @@ describe("configuration", () => {
 
 	test("an address of 100000 characters is read in time", async () => {
 		const fetch = () => new Response("", { status: 500 });
-		const limit = 10000;
+		const limit = 5000;
 		for (const query of [
 			"a&".repeat(50000),
 			`token=${"x".repeat(100000)}`,

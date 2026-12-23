@@ -14,7 +14,7 @@
  */
 
 import { ConfigError } from "./errors.mjs";
-import { maskAddress } from "./mask-address.mjs";
+import { decodedHoldsAt, maskAddress } from "./mask-address.mjs";
 import { readSpkiPinsOption } from "./tls/pins.mjs";
 
 /**
@@ -160,7 +160,7 @@ const AT_SIGN = /@|\uFF20|\uFE6B|%(?:25)*(?:40|EF%(?:25)*(?:BC%(?:25)*A0|B9%(?:2
  */
 function describeAddress(raw) {
 	// The URL parser drops tabs and line breaks, so they are dropped here too before looking.
-	if (AT_SIGN.test(raw.replace(/[\t\r\n]/g, ""))) return "the address is not shown";
+	if (AT_SIGN.test(raw.replace(/[\t\r\n]/g, "")) || decodedHoldsAt(raw)) return "the address is not shown";
 	return JSON.stringify(maskAddress(raw));
 }
 

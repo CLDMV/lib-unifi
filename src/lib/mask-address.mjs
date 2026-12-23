@@ -103,7 +103,8 @@ function isSecretName(decoded) {
  * @param {string} decoded
  * @returns {boolean}
  */
-function holdsSecretVariable(decoded) {
+function holdsSecretVariable(text) {
+	const decoded = text.normalize("NFKC");
 	let start = 0;
 	for (let i = 0; i <= decoded.length; i++) {
 		if (i < decoded.length && !SEPARATORS.includes(decoded[i])) continue;
@@ -138,16 +139,24 @@ function maskPart(part) {
 	return part.length >= NAMELESS_LIMIT ? MASK : part;
 }
 
-/** Where the first encoded `?` or `#` stands in a text, or -1. */
+/** Where the first encoded `?` or `#` stands in a text (in any mix of encodings), or -1. */
 function encodedStart(text) {
 	for (let i = 0; i < text.length; i++) {
-		if (text[i] !== "%") continue;
-		let at = i + 1;
-		while (text.startsWith("25", at)) at += 2;
-		const code = text.slice(at, at + 2).toUpperCase();
-		if (code === "3F" || code === "23") return i;
+		if (text[i] !== "%" || !/^[0-9a-f]{2}$/i.test(text.slice(i + 1, i + 3))) continue;
+		const decoded = decodeAll(text.slice(i, i + 24), false);
+		if (decoded !== null && (decoded[0] === "?" || decoded[0] === "#")) return i;
 	}
 	return -1;
+}
+
+/**
+ * True when the text holds an at sign once it is decoded as far as it goes (any mix of encodings, full-width forms included).
+ * @param {string} raw
+ * @returns {boolean}
+ */
+export function decodedHoldsAt(raw) {
+	const decoded = decodeAll(blanksOut(String(raw)), false);
+	return decoded === null || decoded.normalize("NFKC").includes("@");
 }
 
 /**

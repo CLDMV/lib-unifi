@@ -876,6 +876,20 @@ describe("a refused address shows its query and fragment, with the values of sec
 		await expectShown("http://10.0.0.5", "CONFIG_BASE_URL_SCHEME", "http://10.0.0.5");
 	});
 
+	test("an encoded ? or # in a mix of encodings is found in the path, and a full-width = is read as an =", async () => {
+		await expectShown(`${BASE}/%25%33Ftoken=${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/%25%33Ftoken=[redacted]`);
+		await expectShown(`${BASE}/%25%32%33token%3D${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/[redacted]`);
+		await expectShown(`${BASE}/?token\uFF1D${S}&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?[redacted]&ok=1`);
+		await expectShown(`${BASE}/?a=token\uFF1D${S}&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?a=[redacted]&ok=1`);
+		await expectShown(`${BASE}/?a=token%EF%BC%9D${S}`, "CONFIG_BASE_URL_QUERY", `${BASE}/?a=[redacted]`);
+	});
+
+	test("an at sign whose digits are escaped again still hides the whole address", async () => {
+		const err = await outcome(createUnifi({ baseUrl: `${BASE}/?a=1&who=p%25%34%30q`, fetch }));
+		expect(err).toMatchObject({ code: "CONFIG_BASE_URL_QUERY" });
+		expect(err.message).toContain(": the address is not shown");
+	});
+
 	test("a part with no name of 19 characters is shown, in the query and in the fragment", async () => {
 		const part = "abcdefghijklmnopqrs";
 		expect(part).toHaveLength(19);
