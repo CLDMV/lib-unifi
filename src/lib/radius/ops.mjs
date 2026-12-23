@@ -54,9 +54,11 @@ function pinOf(op, family) {
 /**
  * Reads the site's RADIUS users.
  * @param {{ family?: string|null, withRow?: boolean, strict?: boolean }} [options] `family` pins the read to one collection; `withRow` answers the
- *   walk's result; `strict` refuses an answer that is not a list (the sync's reads: `radius.users.list` itself does not pass it)
+ *   walk's result; `strict` refuses an answer that is not a list, or whose rows are not all users with a name (the sync's reads:
+ *   `radius.users.list` itself does not pass it)
  * @returns {Promise<any[]|{ data: any[], row: { id: string, reason: string }, family: string }>} the rows
- * @throws {TransportError} TRANSPORT_BODY_UNPARSEABLE when `strict` is set and the 2xx body is not a list
+ * @throws {TransportError} TRANSPORT_BODY_UNPARSEABLE when `strict` is set and the 2xx body is not a list, or is a list in which any row is not
+ *   an object with a `name` string (the row is not quoted)
  */
 export async function listUsers(options = {}) {
 	await requireLegacy("radius.users");
@@ -71,6 +73,14 @@ export async function listUsers(options = {}) {
 	// would plan every user as a create, or write against nothing, from an answer that said nothing about the users.
 	if (options.strict === true && !isList(result.body)) {
 		throw new TransportError("TRANSPORT_BODY_UNPARSEABLE", "the RADIUS user list answered with something that is not a list");
+	}
+	// A row that is not an object, or has no `name` string, can't be matched to a wanted user: the sync would plan that user as a create, or read a
+	// live row as `gone`. A row with a name and no `_id`, and a row with an invalid or empty name, are still the sync's own `skip` entries.
+	if (
+		options.strict === true &&
+		!result.data.every((row) => row !== null && typeof row === "object" && !Array.isArray(row) && typeof row.name === "string")
+	) {
+		throw new TransportError("TRANSPORT_BODY_UNPARSEABLE", "the RADIUS user list holds a row that is not a user");
 	}
 	if (!options.withRow) return result.data;
 	return { data: result.data, row: result.row, family: ROWS.find((row) => row.id === result.row.id).family };

@@ -51,7 +51,7 @@ import { buildSyncPlan, readDesired, readSyncOptions } from "../../../../lib/rad
  * @returns {Promise<{ version: 1, endpointVersion: string|null, family: string, prune: boolean, passwordsKnown: boolean, entries: object[], summary: object }>}
  * @throws {ValidationError} VALIDATION_SYNC_INPUT or VALIDATION_SYNC_OPTIONS
  * @throws {CapabilityError} when the legacy path is unavailable
- * @throws {TransportError} TRANSPORT_BODY_UNPARSEABLE when the user list answers with something that is not a list (nothing is planned)
+ * @throws {TransportError} TRANSPORT_BODY_UNPARSEABLE when the user list answers with something that is not a list, or with a list in which a row is not an object with a `name` string (nothing is planned)
  */
 export default async function plan(users, options = {}) {
 	const read = readSyncOptions(options);

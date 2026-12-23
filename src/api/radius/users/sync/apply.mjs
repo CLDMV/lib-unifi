@@ -68,7 +68,7 @@ import {
  *   `ok` is true only when every written entry applied
  * @throws {ValidationError} VALIDATION_PLAN_INVALID, VALIDATION_PLAN_OPTIONS or VALIDATION_SYNC_INPUT
  * @throws {CapabilityError} when the legacy path is unavailable
- * @throws {TransportError} TRANSPORT_BODY_UNPARSEABLE when the user list read (the same read for a dry run) answers with something that is not a list; nothing was written
+ * @throws {TransportError} TRANSPORT_BODY_UNPARSEABLE when the user list read (the same read for a dry run) answers with something that is not a list, or with a list in which a row is not an object with a `name` string; nothing was written
  */
 export default async function apply(plan, users, options = {}) {
 	const { dryRun, batchSize, continueOnError } = readSyncApplyOptions(options);
