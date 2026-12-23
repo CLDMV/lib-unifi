@@ -51,6 +51,8 @@ const SECRET_EXACT = ["sid", "pw", "code", "ticket", "assertion", "pin"];
 const NAMELESS_LIMIT = 20;
 /** How many times a text is percent-decoded before it counts as never settling. */
 const DECODE_ROUNDS = 10;
+/** A path longer than this is not searched for a hidden `?` or `#` position by position. */
+const LONG_HEAD = 2000;
 /** What replaces a masked value. */
 const MASK = "[redacted]";
 
@@ -104,6 +106,9 @@ function decodeAll(text, strict) {
 	return null;
 }
 
+/** NFKC, with the not-equal sign that an = followed by a combining slash composes into read as the = it holds. */
+const fold = (text) => text.normalize("NFKC").replace(/\u2260/g, "=");
+
 /** The form a name is compared in: folded to NFKC, lower case, letters and digits only. */
 function comparable(decoded) {
 	const folded = decoded.normalize("NFKC");
@@ -124,7 +129,7 @@ function isSecretName(decoded) {
  * @returns {boolean}
  */
 function holdsSecretVariable(text) {
-	const decoded = text.normalize("NFKC");
+	const decoded = fold(text);
 	let start = 0;
 	for (let i = 0; i <= decoded.length; i++) {
 		if (i < decoded.length && !SEPARATORS.includes(decoded[i])) continue;
@@ -151,6 +156,8 @@ function maskPart(part) {
 		if (value === "") return part;
 		const decodedName = decodeAll(name, true);
 		if (decodedName === null || isSecretName(decodedName)) return `${name}=${MASK}`;
+		// A separator or an = inside the name means the name is not what it looks like: the part goes.
+		if (/[=&;?#]/.test(fold(decodedName))) return `${name}=${MASK}`;
 		const decodedValue = decodeAll(value, false);
 		if (decodedValue === null || holdsSecretVariable(decodedValue)) return `${name}=${MASK}`;
 		return part;
@@ -166,6 +173,8 @@ function encodedStart(text) {
 	// One look at the whole text first: most have nothing to find, and the search below costs more per character.
 	const whole = decodeAll(text, false);
 	if (whole !== null && !/[?#]/.test(whole.normalize("NFKC"))) return -1;
+	// A long text is not searched character by character: it is cut at the first character that is not plain.
+	if (text.length > LONG_HEAD) return Math.max(0, text.search(/[^A-Za-z0-9\-._~/:]/));
 	for (let i = 0; i < text.length; i++) {
 		const first = text[i].normalize("NFKC");
 		if (first.includes("?") || first.includes("#")) return i;

@@ -269,7 +269,7 @@ describe("configuration", () => {
 			expect(err).toMatchObject({ name: "ConfigError" });
 			expect(performance.now() - started).toBeLessThan(limit);
 			const pathStarted = performance.now();
-			const pathErr = await outcome(createUnifi({ baseUrl: `${CONTROLLER}/p${query}`, fetch }));
+			const pathErr = await outcome(createUnifi({ baseUrl: `${CONTROLLER}/p${query}%3F`, fetch }));
 			expect(pathErr).toMatchObject({ name: "ConfigError" });
 			expect(performance.now() - pathStarted).toBeLessThan(limit);
 		}

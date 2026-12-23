@@ -900,6 +900,26 @@ describe("a refused address shows its query and fragment, with the values of sec
 		await expectShown(`${BASE}/?a=1%3Dtoken%3D${S}`, "CONFIG_BASE_URL_QUERY", `${BASE}/?a=[redacted]`);
 	});
 
+	test("a separator or an = hidden inside a name part masks the value, also for the exact names", async () => {
+		for (const name of ["x%26sid", "x%3Fcode", "x%23pin", "x%3Bpw", "x%2526sid", "x\uFF06sid", "x%3Dsid", "x%26ticket", "x%26assertion"]) {
+			await expectShown(`${BASE}/?${name}=sk8x&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?${name}=[redacted]&ok=1`);
+		}
+		await expectShown(`${BASE}/#x%26sid=sk8x`, "CONFIG_BASE_URL_FRAGMENT", `${BASE}/#x%26sid=[redacted]`);
+	});
+
+	test("an = that is followed by a combining slash is still an =", async () => {
+		await expectShown(`${BASE}/?token%3D%CC%B8sk8x`, "CONFIG_BASE_URL_QUERY", `${BASE}/?[redacted]`);
+		await expectShown(`${BASE}/?token\uFF1D\u0338sk8x`, "CONFIG_BASE_URL_QUERY", `${BASE}/?[redacted]`);
+		await expectShown(`${BASE}/?a=x%26token%3D%CC%B8sk8x`, "CONFIG_BASE_URL_QUERY", `${BASE}/?a=[redacted]`);
+	});
+
+	test("a long path that hides a ? is masked from its first character that is not plain", async () => {
+		const err = await outcome(createUnifi({ baseUrl: `${BASE}/${"a".repeat(3000)}%3Ftoken=${S}`, fetch }));
+		expect(err).toMatchObject({ code: "CONFIG_BASE_URL_PATH" });
+		expectClean(err);
+		expect(err.message).toContain("[redacted]");
+	});
+
 	test("an at sign whose digits are escaped again still hides the whole address", async () => {
 		const err = await outcome(createUnifi({ baseUrl: `${BASE}/?a=1&who=p%25%34%30q`, fetch }));
 		expect(err).toMatchObject({ code: "CONFIG_BASE_URL_QUERY" });
