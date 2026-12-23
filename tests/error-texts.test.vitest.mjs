@@ -756,6 +756,9 @@ describe("a refused address shows its query and fragment, with the values of sec
 		"jwt",
 		"bearer",
 		"otp",
+		"unifises",
+		"csrf",
+		"kennwort",
 		"sid",
 		"apikey",
 		"api_key",
@@ -1128,6 +1131,218 @@ describe("random addresses: a secret value never shows, a harmless one does", ()
 			/token|key|secret|pass|auth|session|sig|cred|cookie|jwt|bearer|otp|pwd|^sid$/.test(name) ? `${sep}${name}=[redacted]` : all
 		);
 	}
+});
+
+describe("after a masked part, the parts without a name are masked too, and a path and a page address are read by segment", () => {
+	const fetch = () => new Response("", { status: 500 });
+	const BASE = "https://10.0.0.5";
+
+	async function expectShown(baseUrl, code, shownText) {
+		const err = await outcome(createUnifi({ baseUrl, fetch }));
+		expect(err).toMatchObject({ name: "ConfigError", code });
+		expect(err.message).toContain(`: ${JSON.stringify(shownText)}`);
+		expectClean(err);
+	}
+
+	test("a password with an unencoded #, &, ? or ; is masked to its end, in the query and in the fragment", async () => {
+		await expectShown(
+			`${BASE}/?user=admin&password=Sum#mer1`,
+			"CONFIG_BASE_URL_QUERY",
+			`${BASE}/?user=admin&password=[redacted]#[redacted]`
+		);
+		await expectShown(`${BASE}/?password=Sum&mer1&lang=en`, "CONFIG_BASE_URL_QUERY", `${BASE}/?password=[redacted]&[redacted]&lang=en`);
+		await expectShown(`${BASE}/?password=a?b;c`, "CONFIG_BASE_URL_QUERY", `${BASE}/?password=[redacted]?[redacted];[redacted]`);
+		await expectShown(
+			`${BASE}/#user=admin&password=Sum#mer1`,
+			"CONFIG_BASE_URL_FRAGMENT",
+			`${BASE}/#user=admin&password=[redacted]#[redacted]`
+		);
+		await expectShown(
+			`${BASE}/#password=Sum&mer1;x2&lang=en`,
+			"CONFIG_BASE_URL_FRAGMENT",
+			`${BASE}/#password=[redacted]&[redacted];[redacted]&lang=en`
+		);
+	});
+
+	test("a part without a name that does not follow a masked part stays, and so does one after an empty value", async () => {
+		await expectShown(`${BASE}/?a=1&debug`, "CONFIG_BASE_URL_QUERY", `${BASE}/?a=1&debug`);
+		await expectShown(`${BASE}/#/login`, "CONFIG_BASE_URL_FRAGMENT", `${BASE}/#/login`);
+		await expectShown(`${BASE}/?token=&debug`, "CONFIG_BASE_URL_QUERY", `${BASE}/?token=&debug`);
+		await expectShown(`${BASE}/?token=abc#dashboard`, "CONFIG_BASE_URL_QUERY", `${BASE}/?token=[redacted]#[redacted]`);
+	});
+
+	test("a secret in a path segment is masked, a harmless one and a plain path stay", async () => {
+		await expectShown(`${BASE}/token=abc1`, "CONFIG_BASE_URL_PATH", `${BASE}/token=[redacted]`);
+		await expectShown(`${BASE}/apikey=abc1/x`, "CONFIG_BASE_URL_PATH", `${BASE}/apikey=[redacted]/x`);
+		await expectShown(`${BASE}/site=default/x`, "CONFIG_BASE_URL_PATH", `${BASE}/site=default/x`);
+		await expectShown(`${BASE}/some/path`, "CONFIG_BASE_URL_PATH", `${BASE}/some/path`);
+	});
+
+	test("a part that starts with a slash is counted per segment: shown under 20, masked from 20", async () => {
+		const nineteen = "a".repeat(19);
+		const twenty = "a".repeat(20);
+		await expectShown(`${BASE}/#/manage/default/dashboard`, "CONFIG_BASE_URL_FRAGMENT", `${BASE}/#/manage/default/dashboard`);
+		await expectShown(`${BASE}/#/manage/${nineteen}/x`, "CONFIG_BASE_URL_FRAGMENT", `${BASE}/#/manage/${nineteen}/x`);
+		await expectShown(`${BASE}/#/manage/${twenty}/x`, "CONFIG_BASE_URL_FRAGMENT", `${BASE}/#/manage/[redacted]/x`);
+		await expectShown(`${BASE}/?/${nineteen}`, "CONFIG_BASE_URL_QUERY", `${BASE}/?/${nineteen}`);
+		await expectShown(`${BASE}/?/${twenty}`, "CONFIG_BASE_URL_QUERY", `${BASE}/?/[redacted]`);
+		// a part without a leading slash still counts as a whole, however many slashes it holds
+		await expectShown(`${BASE}/#manage/default/dashboard`, "CONFIG_BASE_URL_FRAGMENT", `${BASE}/#[redacted]`);
+	});
+
+	test("a name behind a page address is masked, also behind a fragment that is shown per segment", async () => {
+		await expectShown(`${BASE}/#/x?token=abc1`, "CONFIG_BASE_URL_FRAGMENT", `${BASE}/#/x?token=[redacted]`);
+		await expectShown(
+			`${BASE}/#/manage/default/dashboard?token=abc1&x=1`,
+			"CONFIG_BASE_URL_FRAGMENT",
+			`${BASE}/#/manage/default/dashboard?token=[redacted]&x=1`
+		);
+	});
+});
+
+describe("secrets the caller handed over are masked by value, before the address is split", () => {
+	const fetch = () => new Response("", { status: 500 });
+	const BASE = "https://10.0.0.5";
+	const PASSWORD = "Abc#12345";
+	const credentials = (password = PASSWORD, apiKey = "made-up-key-77aa11") => ({ apiKey, legacy: { username: "digby", password } });
+
+	async function refused(config, code) {
+		const err = await outcome(createUnifi({ fetch, ...config }));
+		expect(err).toMatchObject({ name: "ConfigError", code });
+		return err;
+	}
+
+	test("a password as a short part without a name, as a path segment, and holding &x=y", async () => {
+		let err = await refused({ baseUrl: `${BASE}/?${PASSWORD}`, credentials: credentials() }, "CONFIG_BASE_URL_QUERY");
+		expect(err.message).toContain(`: "${BASE}/?[redacted]"`);
+		expect(printed(err)).not.toContain("12345");
+		err = await refused({ baseUrl: `${BASE}/Pw12345x/seg`, credentials: credentials("Pw12345x") }, "CONFIG_BASE_URL_PATH");
+		expect(err.message).toContain(`: "${BASE}/[redacted]/seg"`);
+		err = await refused({ baseUrl: `${BASE}/?lang=en&Pw&x=y77`, credentials: credentials("Pw&x=y77") }, "CONFIG_BASE_URL_QUERY");
+		expect(err.message).toContain(`: "${BASE}/?lang=en&[redacted]"`);
+		expect(printed(err)).not.toContain("y77");
+	});
+
+	test("a password percent-encoded, in either case of the hex digits", async () => {
+		const password = "Ab/c#12 45";
+		const upper = encodeURIComponent(password);
+		const lower = upper.replace(/%[0-9A-F]{2}/g, (hex) => hex.toLowerCase());
+		for (const encoded of [upper, lower]) {
+			const err = await refused(
+				{ baseUrl: `${BASE}/?note=${encoded}&lang=en`, credentials: credentials(password) },
+				"CONFIG_BASE_URL_QUERY"
+			);
+			expect(err.message).toContain(`: "${BASE}/?note=[redacted]&lang=en"`);
+			expect(printed(err)).not.toContain("c%2312");
+			expect(printed(err)).not.toContain("c#12");
+		}
+	});
+
+	test("the API key under a harmless name, and in officialBase", async () => {
+		const apiKey = "made-up-key-77aa11";
+		let err = await refused(
+			{ baseUrl: `${BASE}/?note=${apiKey}&lang=en`, credentials: credentials(PASSWORD, apiKey) },
+			"CONFIG_BASE_URL_QUERY"
+		);
+		expect(err.message).toContain(`: "${BASE}/?note=[redacted]&lang=en"`);
+		err = await refused({ baseUrl: BASE, officialBase: `/v1?x=${PASSWORD}`, credentials: credentials() }, "CONFIG_OFFICIAL_BASE_INVALID");
+		expect(err.message).toContain(`: "/v1?x=[redacted]"`);
+		expect(printed(err)).not.toContain("12345");
+	});
+
+	test("a value under four characters is not looked for, and an address without the secret stays the same", async () => {
+		let err = await refused({ baseUrl: `${BASE}/?note=abc&lang=en`, credentials: credentials("abc") }, "CONFIG_BASE_URL_QUERY");
+		expect(err.message).toContain(`: "${BASE}/?note=abc&lang=en"`);
+		err = await refused({ baseUrl: `${BASE}/?a=1&debug`, credentials: credentials() }, "CONFIG_BASE_URL_QUERY");
+		expect(err.message).toContain(`: "${BASE}/?a=1&debug"`);
+	});
+
+	test("an at sign still hides the whole address, and that is looked at first", async () => {
+		const err = await refused({ baseUrl: `${BASE}/?${PASSWORD}&who=p%40q`, credentials: credentials() }, "CONFIG_BASE_URL_QUERY");
+		expect(err.message).toContain(": the address is not shown");
+	});
+});
+
+/** A password built from pieces that can be told apart, joined by the characters an address splits at. */
+function passwordFrom(rand, id) {
+	const joins = ["#", "&", "?", ";", "!", "x"];
+	const pieces = 2 + Math.floor(rand() * 3);
+	let password = `mark${id}p0`;
+	for (let i = 1; i < pieces; i++) password += `${joins[Math.floor(rand() * joins.length)]}mark${id}p${i}`;
+	return password;
+}
+
+describe("random addresses with a password that holds separators", () => {
+	test("no piece of the password shows, by name or by value, and a harmless variable after it still does", async () => {
+		const probe = mulberry32(777001);
+		const draws = new Set();
+		for (let i = 0; i < 20000; i++) draws.add(probe());
+		expect(draws.size).toBeGreaterThan(19990);
+
+		const rand = mulberry32(90210);
+		const pick = (list) => list[Math.floor(rand() * list.length)];
+		const seen = new Set();
+		let oldNameLeaks = 0;
+		let plainOnlyLeaks = 0;
+		let byName = 0;
+		let byValue = 0;
+		for (let i = 0; i < 3000; i++) {
+			const password = passwordFrom(rand, i);
+			const pieces = password.split(/[#&?;!x]/).filter((piece) => piece.startsWith("mark"));
+			const start = pick(["?", "#"]);
+			if (rand() < 0.5) {
+				// by name: an unencoded password under a secret name, a harmless named variable after it
+				const url = `https://10.0.0.5/${start}user=admin&password=${password}&lang=en${i}`;
+				seen.add(url);
+				byName++;
+				let err;
+				try {
+					normalizeBaseUrl(url);
+				} catch (caught) {
+					err = caught;
+				}
+				expect(err).toBeInstanceOf(Error);
+				for (const piece of pieces) expect(printed(err)).not.toContain(piece);
+				expect(err.message).toContain(`lang=en${i}`);
+				// the masker that stops at the first separator, as the code did before: it must leak
+				const shown = url.replace(/(password=)([^?#&;]*)/, "$1[redacted]");
+				if (pieces.some((piece) => shown.includes(piece))) oldNameLeaks++;
+			} else {
+				// by value: a known password as a part, a path segment or a value, plain or encoded
+				const form = pick(["plain", "upper", "lower"]);
+				const upper = encodeURIComponent(password);
+				const written = form === "plain" ? password : form === "upper" ? upper : upper.replace(/%[0-9A-F]{2}/g, (hex) => hex.toLowerCase());
+				const where = pick(["part", "value", "segment"]);
+				const url =
+					where === "part"
+						? `https://10.0.0.5/${start}${written}`
+						: where === "value"
+							? `https://10.0.0.5/${start}note=${written}&lang=en${i}`
+							: `https://10.0.0.5/${written}/seg${i}`;
+				seen.add(url);
+				byValue++;
+				let err;
+				try {
+					normalizeBaseUrl(url, [password]);
+				} catch (caught) {
+					err = caught;
+				}
+				expect(err).toBeInstanceOf(Error);
+				expect(err.code).toMatch(/^CONFIG_BASE_URL_/);
+				for (const piece of pieces) expect(printed(err)).not.toContain(piece);
+				if (where === "value") expect(err.message).toContain(`lang=en${i}`);
+				// the masker that looks for the plain value only: it must leak on the encoded forms
+				const shown = url.split(password).join("[redacted]");
+				if (form !== "plain" && /[#&?;]/.test(password) && pieces.some((piece) => shown.includes(piece))) plainOnlyLeaks++;
+			}
+		}
+		console.log(
+			`password cases: ${seen.size} different (${byName} by name, ${byValue} by value), the old masker leaked in ${oldNameLeaks}, the plain-value masker in ${plainOnlyLeaks}`
+		);
+		expect(seen.size).toBeGreaterThan(2900);
+		expect(oldNameLeaks).toBeGreaterThan(100);
+		expect(plainOnlyLeaks).toBeGreaterThan(100);
+	});
 });
 
 describe("the pinned fetch", () => {

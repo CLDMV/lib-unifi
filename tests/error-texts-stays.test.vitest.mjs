@@ -275,6 +275,50 @@ describe("configuration", () => {
 		}
 	});
 
+	test("a refused configuration never calls the credentials function or a getter, and never throws because of one", async () => {
+		const fetch = () => new Response("", { status: 500 });
+		const calls = [];
+		const credentialsFunction = () => {
+			calls.push("function");
+			return { apiKey: "made-up-key-77aa11" };
+		};
+		const withGetters = {
+			get apiKey() {
+				calls.push("apiKey");
+				return "made-up-key-77aa11";
+			},
+			get legacy() {
+				calls.push("legacy");
+				return { password: "Abc#12345" };
+			}
+		};
+		const legacyGetter = {
+			apiKey: 5,
+			legacy: {
+				get password() {
+					calls.push("password");
+					return "Abc#12345";
+				}
+			}
+		};
+		const options = { fetch, baseUrl: `${CONTROLLER}/?a=1` };
+		for (const credentials of [credentialsFunction, withGetters, legacyGetter, null, "text", 5, { apiKey: {}, legacy: null }]) {
+			const err = await outcome(createUnifi({ ...options, credentials }));
+			expect(err).toMatchObject({ name: "ConfigError", code: "CONFIG_BASE_URL_QUERY" });
+		}
+		const accessor = { fetch, baseUrl: `${CONTROLLER}/?a=1` };
+		Object.defineProperty(accessor, "credentials", {
+			enumerable: true,
+			get() {
+				calls.push("credentials");
+				return { apiKey: "made-up-key-77aa11" };
+			}
+		});
+		const err = await outcome(createUnifi(accessor));
+		expect(err).toMatchObject({ name: "ConfigError", code: "CONFIG_BASE_URL_QUERY" });
+		expect(calls).toEqual([]);
+	});
+
 	test("a failure code that is free text is not shown", async () => {
 		const base = mockFetch([recordRoute, ...legacyRoutes()]);
 		for (const code of ["password is made-up-secret", "made-up-secret", "A".repeat(65), "Q"]) {
