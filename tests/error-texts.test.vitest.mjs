@@ -847,6 +847,8 @@ describe("a refused address shows its query and fragment, with the values of sec
 			`${BASE}/?token=[redacted]&token=[redacted]&ok=1&token=[redacted]`
 		);
 		await expectShown(`${BASE}/?token=&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?token=&ok=1`);
+		await expectShown(`${BASE}/?token%3D${S}=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?[redacted]`);
+		await expectShown(`${BASE}/%3Ftoken%3D${S}=1`, "CONFIG_BASE_URL_PATH", `${BASE}/[redacted]`);
 	});
 
 	test("& ; ? and # all separate variables", async () => {
@@ -902,15 +904,15 @@ describe("a refused address shows its query and fragment, with the values of sec
 
 	test("a separator or an = hidden inside a name part masks the value, also for the exact names", async () => {
 		for (const name of ["x%26sid", "x%3Fcode", "x%23pin", "x%3Bpw", "x%2526sid", "x\uFF06sid", "x%3Dsid", "x%26ticket", "x%26assertion"]) {
-			await expectShown(`${BASE}/?${name}=sk8x&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?${name}=[redacted]&ok=1`);
+			await expectShown(`${BASE}/?${name}=sk8x&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?[redacted]&ok=1`);
 		}
-		await expectShown(`${BASE}/#x%26sid=sk8x`, "CONFIG_BASE_URL_FRAGMENT", `${BASE}/#x%26sid=[redacted]`);
+		await expectShown(`${BASE}/#x%26sid=sk8x`, "CONFIG_BASE_URL_FRAGMENT", `${BASE}/#[redacted]`);
 	});
 
 	test("a name that hides a separator is masked even when the part ends in its =", async () => {
-		await expectShown(`${BASE}/?token%3D${S}=`, "CONFIG_BASE_URL_QUERY", `${BASE}/?token%3D${S}=[redacted]`);
-		await expectShown(`${BASE}/?a%26token%3D${S}=&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?a%26token%3D${S}=[redacted]&ok=1`);
-		await expectShown(`${BASE}/#token\uFF1D${S}=`, "CONFIG_BASE_URL_FRAGMENT", `${BASE}/#token\uFF1D${S}=[redacted]`);
+		await expectShown(`${BASE}/?token%3D${S}=`, "CONFIG_BASE_URL_QUERY", `${BASE}/?[redacted]`);
+		await expectShown(`${BASE}/?a%26token%3D${S}=&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?[redacted]&ok=1`);
+		await expectShown(`${BASE}/#token\uFF1D${S}=`, "CONFIG_BASE_URL_FRAGMENT", `${BASE}/#[redacted]`);
 		await expectShown(`${BASE}/?token=&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?token=&ok=1`);
 	});
 

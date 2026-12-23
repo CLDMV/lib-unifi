@@ -154,8 +154,9 @@ function maskPart(part) {
 		const name = part.slice(0, equals);
 		const value = part.slice(equals + 1);
 		const decodedName = decodeAll(name, true);
-		// A name that cannot be decoded, or that holds a separator or an =, is not what it looks like: the part goes, even when its value is empty.
-		if (decodedName === null || /[=&;?#]/.test(fold(decodedName))) return `${name}=${MASK}`;
+		if (decodedName === null) return `${name}=${MASK}`;
+		// A separator or an = inside the name means the name is not what it looks like and may carry the secret: the whole part goes.
+		if (/[=&;?#]/.test(fold(decodedName))) return MASK;
 		if (value === "") return part;
 		if (isSecretName(decodedName)) return `${name}=${MASK}`;
 		const decodedValue = decodeAll(value, false);
