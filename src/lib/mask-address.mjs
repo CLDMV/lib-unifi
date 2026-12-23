@@ -17,8 +17,11 @@
  * @fileoverview What a refused address may show of itself. The address is shown as it came, with the value of every variable whose
  * name says it is secret replaced by `[redacted]`. Variables are split at `&`, `;`, `?` and `#`, and a variable's name is compared
  * after percent-decoding, NFKC, lower case, and dropping everything that is not a letter or a digit. A name that cannot be decoded
- * has its value masked, and so has a harmless variable whose value holds a secret one. A part with no name at all is shown up to 19
- * characters and masked from 20. Every step is a plain loop over the text, so a long value costs time in proportion to its length.
+ * has its value masked, and so has a harmless variable whose value holds a secret one. A part with no `=` is shown up to 19
+ * characters and masked from 20 (a part that starts with `/` is counted per segment), and after a masked part the parts without a
+ * name are masked too, up to the next part that has one, because an unencoded secret can hold a separator. A variable in a path
+ * segment (`/token=x`) is judged like any other. A secret the caller handed over is replaced by its value first, as it stands or
+ * percent-encoded. Every step is a plain loop over the text, so a long value costs time in proportion to its length.
  */
 
 /** The characters that start a new part of the query or the fragment. */
@@ -39,7 +42,10 @@ const SECRET_NAMES = [
 	"bearer",
 	"otp",
 	"hmac",
-	"psk"
+	"psk",
+	"unifises",
+	"csrf",
+	"kennwort"
 ];
 /**
  * A name that is exactly one of these says its value is secret: sid and pw are short enough to sit inside harmless names; code
@@ -53,8 +59,11 @@ const NAMELESS_LIMIT = 20;
 const DECODE_ROUNDS = 10;
 /** A path longer than this is not searched for a hidden `?` or `#` position by position. */
 const LONG_HEAD = 2000;
+/** A known secret shorter than this is not looked for by value (the rule the RADIUS password check uses for substrings). */
+const KNOWN_MIN = 4;
 /** What replaces a masked value. */
 const MASK = "[redacted]";
+const UTF8 = new TextDecoder("utf-8", { ignoreBOM: true });
 
 /** The text with tabs and line breaks dropped, as the URL parser reads it. */
 const blanksOut = (text) => text.replace(/[\t\r\n]/g, "");
@@ -68,21 +77,7 @@ const blanksOut = (text) => text.replace(/[\t\r\n]/g, "");
 function decodeOnce(text, strict) {
 	if (!text.includes("%")) return text;
 	if (strict) return decodeURIComponent(text);
-	const bytes = [];
-	const encoder = new TextEncoder();
-	for (let i = 0; i < text.length; i++) {
-		const hex = text[i] === "%" ? text.slice(i + 1, i + 3) : "";
-		if (hex.length === 2 && /^[0-9a-fA-F]{2}$/.test(hex)) {
-			bytes.push(parseInt(hex, 16));
-			i += 2;
-		} else {
-			// A character that is not part of an escape: its own bytes (a surrogate pair is one code point).
-			const point = text.codePointAt(i);
-			if (point > 0xffff) i++;
-			bytes.push(...encoder.encode(String.fromCodePoint(point)));
-		}
-	}
-	return new TextDecoder("utf-8").decode(Uint8Array.from(bytes));
+	return text.replace(/(?:%[0-9a-f]{2})+/gi, (run) => UTF8.decode(Uint8Array.from(run.slice(1).split("%"), (hex) => parseInt(hex, 16))));
 }
 
 /**
@@ -166,7 +161,34 @@ function maskPart(part) {
 	const decoded = decodeAll(part, false);
 	// A part with an encoded `=` or separator in it can still be a secret variable: when in doubt the whole part goes.
 	if (decoded === null || holdsSecretVariable(decoded)) return MASK;
+	// A part that starts with a slash is a page address: each segment between the slashes is counted on its own.
+	if (part.startsWith("/"))
+		return part
+			.split("/")
+			.map((segment) => (segment.length >= NAMELESS_LIMIT ? MASK : segment))
+			.join("/");
 	return part.length >= NAMELESS_LIMIT ? MASK : part;
+}
+
+/**
+ * Replaces every known secret in a text by the mask, as it stands and percent-encoded (either case of the hex digits).
+ * @param {string} text
+ * @param {string[]} known
+ * @returns {string}
+ */
+function maskKnown(text, known) {
+	const variants = new Set();
+	for (const value of known) {
+		const plain = blanksOut(value);
+		if (plain.length < KNOWN_MIN) continue;
+		const encoded = encodeURIComponent(plain);
+		variants.add(plain);
+		variants.add(encoded);
+		variants.add(encoded.replace(/%[0-9A-F]{2}/g, (hex) => hex.toLowerCase()));
+	}
+	let out = text;
+	for (const variant of [...variants].sort((a, b) => b.length - a.length)) out = out.split(variant).join(MASK);
+	return out;
 }
 
 /** Where the first `?` or `#` stands in a text in any other form (encoded in any mix, full-width), or -1. */
@@ -199,12 +221,13 @@ export function decodedHoldsAt(raw) {
 
 /**
  * The address as it came, with the values of variables that have a secret name replaced. The part before the first separator is the
- * origin and the path; an encoded `?` or `#` in it starts a part of its own.
+ * origin and the path; an encoded `?` or `#` in it starts a part of its own, and a variable in a path segment is judged like any other.
  * @param {string} raw
+ * @param {string[]} [known] secrets the caller handed over: replaced by value before anything is split
  * @returns {string}
  */
-export function maskAddress(raw) {
-	const text = blanksOut(String(raw));
+export function maskAddress(raw, known = []) {
+	const text = maskKnown(blanksOut(String(raw)), known);
 	const pieces = [];
 	let start = 0;
 	let separator = "";
@@ -216,12 +239,25 @@ export function maskAddress(raw) {
 	}
 	let head = pieces[0][1];
 	let out = "";
+	let cut = false;
 	const hidden = encodedStart(head);
 	if (hidden !== -1) {
-		out = maskPart(head.slice(hidden));
+		const tail = head.slice(hidden);
+		out = maskPart(tail);
+		cut = out !== tail;
 		head = head.slice(0, hidden);
 	}
+	head = head
+		.split("/")
+		.map((segment) => (segment.includes("=") ? maskPart(segment) : segment))
+		.join("/");
 	out = head + out;
-	for (let i = 1; i < pieces.length; i++) out += pieces[i][0] + maskPart(pieces[i][1]);
+	for (let i = 1; i < pieces.length; i++) {
+		const [sign, part] = pieces[i];
+		// After a masked part a part without a name is masked too: a secret written unencoded can hold a separator.
+		const shown = cut && part !== "" && !part.includes("=") ? MASK : maskPart(part);
+		if (part !== "") cut = shown !== part;
+		out += sign + shown;
+	}
 	return out;
 }

@@ -52,12 +52,12 @@ const OFFICIAL_BASE_PATH_SHAPE = /^\/(?!\/)[A-Za-z0-9._~%!$&'()*+,;=:/-]*$|^\/$/
  * @returns {string} a path with no trailing slash
  * @throws {ConfigError} CONFIG_OFFICIAL_BASE_INVALID
  */
-function normalizeOfficialBase(value) {
+function normalizeOfficialBase(value, known = []) {
 	if (value === undefined || value === null) return OFFICIAL_BASE_PATH;
 	const text = typeof value === "string" ? value.trim() : null;
 	if (text === "") return OFFICIAL_BASE_PATH;
 	if (text === null || !OFFICIAL_BASE_PATH_SHAPE.test(text)) {
-		const shown = typeof value === "string" ? describeAddress(value) : `a ${typeof value}`;
+		const shown = typeof value === "string" ? describeAddress(value, known) : `a ${typeof value}`;
 		throw new ConfigError(
 			"CONFIG_OFFICIAL_BASE_INVALID",
 			`officialBase must be a path that starts with a single "/" and holds no @, ?, #, backslash or whitespace: ${shown}`
@@ -99,7 +99,7 @@ export function normalizeTimeout(name, value, fallback) {
  * @throws {ConfigError} CONFIG_BASE_URL_REQUIRED, CONFIG_BASE_URL_INVALID, CONFIG_BASE_URL_USERINFO, CONFIG_BASE_URL_QUERY,
  *   CONFIG_BASE_URL_FRAGMENT, CONFIG_BASE_URL_SCHEME, CONFIG_BASE_URL_PATH
  */
-export function normalizeBaseUrl(rawBaseUrl) {
+export function normalizeBaseUrl(rawBaseUrl, known = []) {
 	assertBaseUrlGiven(rawBaseUrl);
 	let baseUrl = rawBaseUrl.trim();
 	if (!/^https?:\/\//i.test(baseUrl)) {
@@ -116,7 +116,7 @@ export function normalizeBaseUrl(rawBaseUrl) {
 	}
 	// Every echo below goes through describeAddress: a value that holds an at sign in any form is not shown at all, and in any other
 	// the values of variables with a secret name are masked.
-	const shown = () => describeAddress(rawBaseUrl);
+	const shown = () => describeAddress(rawBaseUrl, known);
 	// S-A2: a baseUrl that carries anything but an origin is refused. Userinfo
 	// would put a credential-looking value in every URL the library builds and
 	// leak it to logs; a query or a fragment has nothing to attach to; plain
@@ -148,20 +148,17 @@ export function normalizeBaseUrl(rawBaseUrl) {
 	return parsed;
 }
 
-/** An at sign in any form: plain, full-width or small, and each of them percent-encoded (also encoded again). */
-const AT_SIGN = /@|\uFF20|\uFE6B|%(?:25)*(?:40|EF%(?:25)*(?:BC%(?:25)*A0|B9%(?:25)*AB))/i;
-
 /**
  * What every address refusal says about the address: only that it is not shown when the raw value holds an at sign in any form (a
  * login can be in it), and otherwise the address as it came, in quotes, with the values of variables that have a secret name masked.
  * The one rule for the scheme, path, query and fragment messages and for `officialBase`.
  * @param {string} raw
+ * @param {string[]} known secrets the caller handed over, masked by value
  * @returns {string}
  */
-function describeAddress(raw) {
-	// The URL parser drops tabs and line breaks, so they are dropped here too before looking.
-	if (AT_SIGN.test(raw.replace(/[\t\r\n]/g, "")) || decodedHoldsAt(raw)) return "the address is not shown";
-	return JSON.stringify(maskAddress(raw));
+function describeAddress(raw, known) {
+	if (decodedHoldsAt(raw)) return "the address is not shown";
+	return JSON.stringify(maskAddress(raw, known));
 }
 
 /** Throws CONFIG_BASE_URL_REQUIRED unless `value` is a non-blank string. */
@@ -222,9 +219,10 @@ export function resolveConfig(raw = {}) {
 			"createUnifi requires a `fetch` (the library never opens sockets for a caller's fetch), or `tls.spkiPins` so it can build a pinned one"
 		);
 	}
-	const parsed = normalizeBaseUrl(raw.baseUrl);
+	const known = knownSecrets(raw);
+	const parsed = normalizeBaseUrl(raw.baseUrl, known);
 	const origin = parsed.origin;
-	const officialBase = normalizeOfficialBase(raw.officialBase);
+	const officialBase = normalizeOfficialBase(raw.officialBase, known);
 	const enrich = raw.enrich;
 	if (enrich !== undefined && typeof enrich !== "boolean") {
 		throw new ConfigError("CONFIG_ENRICH_INVALID", "`enrich` must be true or false");
@@ -253,6 +251,29 @@ export function resolveConfig(raw = {}) {
 		},
 		spkiPins
 	};
+}
+
+/**
+ * The secrets a refused address must not show, read from the configuration without running any of the caller's code: own data
+ * properties only, so a getter, a function (the credentials may be one) or an odd value counts as nothing known, and nothing throws.
+ * A session or a token does not exist yet at this point; only `credentials.apiKey` and `credentials.legacy.password` do.
+ * @param {unknown} raw
+ * @returns {string[]}
+ */
+function knownSecrets(raw) {
+	const own = (object, key) => {
+		if (object === null || typeof object !== "object") return undefined;
+		try {
+			const descriptor = Object.getOwnPropertyDescriptor(object, key);
+			return descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
+		} catch {
+			// A proxy whose trap throws: nothing is known.
+			return undefined;
+		}
+	};
+	const credentials = own(raw, "credentials");
+	const found = [own(credentials, "apiKey"), own(own(credentials, "legacy"), "password")];
+	return found.filter((value) => typeof value === "string").flatMap((value) => (value.trim() === value ? [value] : [value, value.trim()]));
 }
 
 /**
