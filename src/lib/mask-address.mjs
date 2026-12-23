@@ -1,0 +1,180 @@
+/**
+ *
+ *	@Project: @cldmv/lib-unifi
+ *	@Filename: src/lib/mask-address.mjs
+ *	@Date: 2026-12-23T14:30:00-08:00 (1798065000)
+ *	@Author: Shinrai <CLDMV>
+ *	@Email: <git+npm@cldmv.net>
+ *	-----
+ *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
+ *	@Last modified time: 2026-12-23T14:30:00-08:00 (1798065000)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview What a refused address may show of itself. The address is shown as it came, with the value of every variable whose
+ * name says it is secret replaced by `[redacted]`. Variables are split at `&`, `;`, `?` and `#`, and a variable's name is compared
+ * after percent-decoding, NFKC, lower case, and dropping everything that is not a letter or a digit. A name that cannot be decoded
+ * has its value masked, and so has a harmless variable whose value holds a secret one. A part with no name at all is shown up to 19
+ * characters and masked from 20. Every step is a plain loop over the text, so a long value costs time in proportion to its length.
+ */
+
+/** The characters that start a new part of the query or the fragment. */
+const SEPARATORS = "?#&;";
+/** A name that holds one of these (after the comparison form is made) says its value is secret. */
+const SECRET_NAMES = ["key", "token", "secret", "pass", "pwd", "auth", "session", "sig", "cred", "cookie", "jwt", "bearer", "otp"];
+/** A name that is exactly one of these says its value is secret. */
+const SECRET_EXACT = ["sid"];
+/** A part with no name is masked from this many characters on. */
+const NAMELESS_LIMIT = 20;
+/** How many times a text is percent-decoded before it counts as never settling. */
+const DECODE_ROUNDS = 10;
+/** What replaces a masked value. */
+const MASK = "[redacted]";
+
+/** The text with tabs and line breaks dropped, as the URL parser reads it. */
+const blanksOut = (text) => text.replace(/[\t\r\n]/g, "");
+
+/**
+ * Percent-decodes a text once. Strict: a sequence that is not valid UTF-8 throws. Lenient: it stays as it is.
+ * @param {string} text
+ * @param {boolean} strict
+ * @returns {string}
+ */
+function decodeOnce(text, strict) {
+	if (!text.includes("%")) return text;
+	if (strict) return decodeURIComponent(text);
+	const bytes = [];
+	const encoder = new TextEncoder();
+	for (let i = 0; i < text.length; i++) {
+		const hex = text[i] === "%" ? text.slice(i + 1, i + 3) : "";
+		if (hex.length === 2 && /^[0-9a-fA-F]{2}$/.test(hex)) {
+			bytes.push(parseInt(hex, 16));
+			i += 2;
+		} else {
+			// A character that is not part of an escape: its own bytes (a surrogate pair is one code point).
+			const point = text.codePointAt(i);
+			if (point > 0xffff) i++;
+			bytes.push(...encoder.encode(String.fromCodePoint(point)));
+		}
+	}
+	return new TextDecoder("utf-8").decode(Uint8Array.from(bytes));
+}
+
+/**
+ * Percent-decodes a text until nothing changes.
+ * @param {string} text
+ * @param {boolean} strict a name is decoded strictly: an escape that is not valid gives `null`
+ * @returns {string|null} `null` when the text cannot be decoded, or is still changing after the bound
+ */
+function decodeAll(text, strict) {
+	let current = text;
+	for (let round = 0; round < DECODE_ROUNDS; round++) {
+		let next;
+		try {
+			next = decodeOnce(current, strict);
+		} catch {
+			return null;
+		}
+		if (next === current) return current;
+		current = next;
+	}
+	return null;
+}
+
+/** The form a name is compared in: folded to NFKC, lower case, letters and digits only. */
+function comparable(decoded) {
+	const folded = decoded.normalize("NFKC");
+	const lower = folded.toLowerCase();
+	return lower.replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+/** True when a decoded name says its value is secret. */
+function isSecretName(decoded) {
+	const name = comparable(decoded);
+	return SECRET_EXACT.includes(name) || SECRET_NAMES.some((word) => name.includes(word));
+}
+
+/**
+ * True when a decoded text holds a variable with a secret name: it is split at the separators, and every piece that has an `=` is
+ * judged by what stands before it.
+ * @param {string} decoded
+ * @returns {boolean}
+ */
+function holdsSecretVariable(decoded) {
+	let start = 0;
+	for (let i = 0; i <= decoded.length; i++) {
+		if (i < decoded.length && !SEPARATORS.includes(decoded[i])) continue;
+		const piece = decoded.slice(start, i);
+		const equals = piece.indexOf("=");
+		if (equals !== -1 && isSecretName(piece.slice(0, equals))) return true;
+		start = i + 1;
+	}
+	return false;
+}
+
+/**
+ * Masks one part of the query or the fragment (the text between two separators).
+ * @param {string} part
+ * @returns {string}
+ */
+function maskPart(part) {
+	const equals = part.indexOf("=");
+	if (equals !== -1) {
+		const name = part.slice(0, equals);
+		const value = part.slice(equals + 1);
+		if (value === "") return part;
+		const decodedName = decodeAll(name, true);
+		if (decodedName === null || isSecretName(decodedName)) return `${name}=${MASK}`;
+		const decodedValue = decodeAll(value, false);
+		if (decodedValue === null || holdsSecretVariable(decodedValue)) return `${name}=${MASK}`;
+		return part;
+	}
+	const decoded = decodeAll(part, false);
+	// A part with an encoded `=` or separator in it can still be a secret variable: when in doubt the whole part goes.
+	if (decoded === null || holdsSecretVariable(decoded)) return MASK;
+	return part.length >= NAMELESS_LIMIT ? MASK : part;
+}
+
+/** Where the first encoded `?` or `#` stands in a text, or -1. */
+function encodedStart(text) {
+	for (let i = 0; i < text.length; i++) {
+		if (text[i] !== "%") continue;
+		let at = i + 1;
+		while (text.startsWith("25", at)) at += 2;
+		const code = text.slice(at, at + 2).toUpperCase();
+		if (code === "3F" || code === "23") return i;
+	}
+	return -1;
+}
+
+/**
+ * The address as it came, with the values of variables that have a secret name replaced. The part before the first separator is the
+ * origin and the path; an encoded `?` or `#` in it starts a part of its own.
+ * @param {string} raw
+ * @returns {string}
+ */
+export function maskAddress(raw) {
+	const text = blanksOut(String(raw));
+	const pieces = [];
+	let start = 0;
+	let separator = "";
+	for (let i = 0; i <= text.length; i++) {
+		if (i < text.length && !SEPARATORS.includes(text[i])) continue;
+		pieces.push([separator, text.slice(start, i)]);
+		separator = text[i] ?? "";
+		start = i + 1;
+	}
+	let head = pieces[0][1];
+	let out = "";
+	const hidden = encodedStart(head);
+	if (hidden !== -1) {
+		out = maskPart(head.slice(hidden));
+		head = head.slice(0, hidden);
+	}
+	out = head + out;
+	for (let i = 1; i < pieces.length; i++) out += pieces[i][0] + maskPart(pieces[i][1]);
+	return out;
+}
