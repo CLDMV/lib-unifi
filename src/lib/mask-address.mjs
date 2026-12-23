@@ -58,7 +58,7 @@ const MASK = "[redacted]";
 const blanksOut = (text) => text.replace(/[\t\r\n]/g, "");
 
 /**
- * Percent-decodes a text once. Strict: a sequence that is not valid UTF-8 throws. Lenient: it stays as it is.
+ * Percent-decodes a text once. Strict: a sequence that is not valid UTF-8 throws. Lenient: a valid escape is decoded and one that is not valid UTF-8 comes out as the replacement character.
  * @param {string} text
  * @param {boolean} strict
  * @returns {string}
@@ -163,13 +163,16 @@ function maskPart(part) {
 
 /** Where the first `?` or `#` stands in a text in any other form (encoded in any mix, full-width), or -1. */
 function encodedStart(text) {
+	// One look at the whole text first: most have nothing to find, and the search below costs more per character.
+	const whole = decodeAll(text, false);
+	if (whole !== null && !/[?#]/.test(whole.normalize("NFKC"))) return -1;
 	for (let i = 0; i < text.length; i++) {
 		const first = text[i].normalize("NFKC");
-		if (first.startsWith("?") || first.startsWith("#")) return i;
+		if (first.includes("?") || first.includes("#")) return i;
 		if (text[i] !== "%" || !/^[0-9a-f]{2}$/i.test(text.slice(i + 1, i + 3))) continue;
-		const decoded = decodeAll(text.slice(i, i + 24), false);
+		const decoded = decodeAll(text.slice(i, i + 72), false);
 		const folded = decoded === null ? "" : decoded.normalize("NFKC");
-		if (folded[0] === "?" || folded[0] === "#") return i;
+		if (/^!?[?#]/.test(folded)) return i;
 	}
 	return -1;
 }
