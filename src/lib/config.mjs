@@ -14,7 +14,6 @@
  */
 
 import { ConfigError } from "./errors.mjs";
-import { redactUserinfo } from "./redact.mjs";
 import { readSpkiPinsOption } from "./tls/pins.mjs";
 
 /**
@@ -113,11 +112,9 @@ export function normalizeBaseUrl(rawBaseUrl) {
 	} catch {
 		throw new ConfigError("CONFIG_BASE_URL_INVALID", "baseUrl is not a usable URL (the value is not echoed: it may carry credentials)");
 	}
-	// Every echo below goes through the redaction (CLDMV/lib-unifi#18): userinfo
-	// is refused above all else, but a value that hides it somewhere the parser
-	// does not read as userinfo (a backslash form, an `@` in a query) must not
-	// carry it into a message either.
-	const shown = JSON.stringify(redactUserinfo(rawBaseUrl));
+	// Every echo below goes through describeAddress: a value that holds an at sign in any form is not shown at all, so a login the
+	// parser does not read as userinfo never reaches a message.
+	const shown = (text) => describeAddress(rawBaseUrl, text);
 	// S-A2: a baseUrl that carries anything but an origin is refused. Userinfo
 	// would put a credential-looking value in every URL the library builds and
 	// leak it to logs; a query or a fragment has nothing to attach to; plain
@@ -131,39 +128,45 @@ export function normalizeBaseUrl(rawBaseUrl) {
 	if (parsed.search !== "") {
 		throw new ConfigError(
 			"CONFIG_BASE_URL_QUERY",
-			`baseUrl must be the console origin only — a query is not supported and is not shown (${describeAddress(rawBaseUrl, parsed)})`
+			`baseUrl must be the console origin only — a query is not supported and is not shown (${shown(`origin: ${parsed.origin}`)})`
 		);
 	}
 	if (parsed.hash !== "") {
 		throw new ConfigError(
 			"CONFIG_BASE_URL_FRAGMENT",
-			`baseUrl must be the console origin only — a fragment is not supported and is not shown (${describeAddress(rawBaseUrl, parsed)})`
+			`baseUrl must be the console origin only — a fragment is not supported and is not shown (${shown(`origin: ${parsed.origin}`)})`
 		);
 	}
 	if (parsed.protocol !== "https:") {
 		throw new ConfigError(
 			"CONFIG_BASE_URL_SCHEME",
-			`baseUrl must be https — the API key and the login body must not cross plain http: ${shown}`
+			`baseUrl must be https — the API key and the login body must not cross plain http: ${shown(JSON.stringify(rawBaseUrl))}`
 		);
 	}
 	// The origin only: the API prefixes are the library's own, so a baseUrl
 	// carrying a path has nothing to attach them to (review S-A) — an empty
 	// segment ("https://h//") is a path too (r6 nit).
 	if (parsed.pathname !== "" && parsed.pathname !== "/") {
-		throw new ConfigError("CONFIG_BASE_URL_PATH", `baseUrl must name the console origin only — a path is not supported: ${shown}`);
+		throw new ConfigError(
+			"CONFIG_BASE_URL_PATH",
+			`baseUrl must name the console origin only — a path is not supported: ${shown(JSON.stringify(rawBaseUrl))}`
+		);
 	}
 	return parsed;
 }
 
+/** An at sign in any form: plain, percent-encoded (also encoded again), full-width or small. */
+const AT_SIGN = /@|\uFF20|\uFE6B|%(?:25)*40/i;
+
 /**
- * What a query or fragment refusal says about the address: its origin when the raw value holds no `@` (no login can be in it), and
- * otherwise only that it is not shown.
+ * What every address refusal says about the address: `text` when the raw value holds no at sign in any form (no login can be in it),
+ * and otherwise only that the address is not shown. The one rule for the scheme, path, query and fragment messages.
  * @param {string} rawBaseUrl
- * @param {URL} parsed
+ * @param {string} text what to show when it is safe to show
  * @returns {string}
  */
-function describeAddress(rawBaseUrl, parsed) {
-	return /@|%40/i.test(rawBaseUrl) ? "the address is not shown" : `origin: ${parsed.origin}`;
+function describeAddress(rawBaseUrl, text) {
+	return AT_SIGN.test(rawBaseUrl) ? "the address is not shown" : text;
 }
 
 /** Throws CONFIG_BASE_URL_REQUIRED unless `value` is a non-blank string. */

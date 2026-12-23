@@ -14,10 +14,10 @@
  */
 
 /**
- * @fileoverview The two ways an error message may talk about something that came from outside the library. A failure from the
+ * @fileoverview The ways an error message may talk about something that came from outside the library. A failure from the
  * fetch is named by its class and its code, never by its message. An answer body that is not the console's own error object is
  * described by its kind and its length, never quoted (the console's own error sentence is still passed on). Every message that
- * needs one of them uses these functions.
+ * needs one of them uses these three functions (`describeFailure`, `describeRequest`, `describeBody`).
  */
 
 /** A failure name is echoed only when it is plain letters. */
