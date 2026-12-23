@@ -24,9 +24,13 @@
 /** The characters that start a new part of the query or the fragment. */
 const SEPARATORS = "?#&;";
 /** A name that holds one of these (after the comparison form is made) says its value is secret. */
-const SECRET_NAMES = ["key", "token", "secret", "pass", "pwd", "auth", "session", "sig", "cred", "cookie", "jwt", "bearer", "otp"];
-/** A name that is exactly one of these says its value is secret. */
-const SECRET_EXACT = ["sid"];
+const SECRET_NAMES = ["key", "token", "secret", "pass", "pwd", "auth", "sess", "sig", "cred", "cookie", "jwt", "bearer", "otp"];
+/**
+ * A name that is exactly one of these says its value is secret: sid and pw are short enough to sit inside harmless names; code
+ * (an authorization code), ticket (a single sign-on ticket), assertion (a signed login statement) and pin carry a secret in a URL.
+ * Left out: nonce, state and hash, which are made to be public or are not secret.
+ */
+const SECRET_EXACT = ["sid", "pw", "code", "ticket", "assertion", "pin"];
 /** A part with no name is masked from this many characters on. */
 const NAMELESS_LIMIT = 20;
 /** How many times a text is percent-decoded before it counts as never settling. */
@@ -124,7 +128,8 @@ function holdsSecretVariable(text) {
  */
 function maskPart(part) {
 	const equals = part.indexOf("=");
-	if (equals !== -1) {
+	// An empty name is no name: the part follows the rule for a part without one.
+	if (equals > 0) {
 		const name = part.slice(0, equals);
 		const value = part.slice(equals + 1);
 		if (value === "") return part;

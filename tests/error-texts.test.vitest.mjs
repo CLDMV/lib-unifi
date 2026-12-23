@@ -899,6 +899,30 @@ describe("a refused address shows its query and fragment, with the values of sec
 		expect(err.message).toContain(": the address is not shown");
 	});
 
+	test("an empty name is no name: the part follows the rule for a part without one", async () => {
+		const short = "sk_live_made_up_1";
+		const long = "sk_live_made_up_value_long";
+		expect(short.length).toBeLessThan(20);
+		expect(long.length).toBeGreaterThanOrEqual(20);
+		await expectShown(`${BASE}/?=${short}`, "CONFIG_BASE_URL_QUERY", `${BASE}/?=${short}`);
+		await expectShown(`${BASE}/?=${long}`, "CONFIG_BASE_URL_QUERY", `${BASE}/?[redacted]`);
+		await expectShown(`${BASE}/?a=1&=${long}`, "CONFIG_BASE_URL_QUERY", `${BASE}/?a=1&[redacted]`);
+		await expectShown(`${BASE}/#=${short}`, "CONFIG_BASE_URL_FRAGMENT", `${BASE}/#=${short}`);
+		await expectShown(`${BASE}/#=${long}`, "CONFIG_BASE_URL_FRAGMENT", `${BASE}/#[redacted]`);
+		await expectShown(`${BASE}/?%3D${long}`, "CONFIG_BASE_URL_QUERY", `${BASE}/?[redacted]`);
+		await expectShown(`${BASE}/?%3D${short}`, "CONFIG_BASE_URL_QUERY", `${BASE}/?%3D${short}`);
+		await expectShown(`${BASE}/?=a=token=${S}`, "CONFIG_BASE_URL_QUERY", `${BASE}/?[redacted]`);
+	});
+
+	test("the exact names sid, pw, code, ticket, assertion and pin are secret only when they are the whole name", async () => {
+		for (const name of ["sid", "pw", "code", "ticket", "assertion", "pin", "PW", "Code"]) {
+			await expectShown(`${BASE}/?${name}=${S}&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?${name}=[redacted]&ok=1`);
+		}
+		for (const name of ["pwned", "codec", "pinned", "state", "nonce", "hash"]) {
+			await expectShown(`${BASE}/?${name}=plain-value&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?${name}=plain-value&ok=1`);
+		}
+	});
+
 	test("a part with no name of 19 characters is shown, in the query and in the fragment", async () => {
 		const part = "abcdefghijklmnopqrs";
 		expect(part).toHaveLength(19);
