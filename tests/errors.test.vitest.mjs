@@ -79,7 +79,7 @@ describe("official transport errors", () => {
 			code: "401",
 			message: "Unauthorized"
 		});
-		expect(parseOfficialError("<html>502</html>")).toEqual({ code: null, message: "<html>502</html>" });
+		expect(parseOfficialError("<html>502</html>")).toEqual({ code: null, message: "a web page, 16 characters (not shown)" });
 	});
 
 	test("officialUrl joins the configured base", async () => {
