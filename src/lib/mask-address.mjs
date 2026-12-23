@@ -109,8 +109,9 @@ function holdsSecretVariable(text) {
 	for (let i = 0; i <= decoded.length; i++) {
 		if (i < decoded.length && !SEPARATORS.includes(decoded[i])) continue;
 		const piece = decoded.slice(start, i);
-		const equals = piece.indexOf("=");
-		if (equals !== -1 && isSecretName(piece.slice(0, equals))) return true;
+		// Every text that stands before an = counts as a name: `a=token=x` holds a variable called token.
+		const names = piece.split("=").slice(0, -1);
+		if (names.some((name) => isSecretName(name))) return true;
 		start = i + 1;
 	}
 	return false;
@@ -139,12 +140,15 @@ function maskPart(part) {
 	return part.length >= NAMELESS_LIMIT ? MASK : part;
 }
 
-/** Where the first encoded `?` or `#` stands in a text (in any mix of encodings), or -1. */
+/** Where the first `?` or `#` stands in a text in any other form (encoded in any mix, full-width), or -1. */
 function encodedStart(text) {
 	for (let i = 0; i < text.length; i++) {
+		const first = text[i].normalize("NFKC");
+		if (first === "?" || first === "#") return i;
 		if (text[i] !== "%" || !/^[0-9a-f]{2}$/i.test(text.slice(i + 1, i + 3))) continue;
 		const decoded = decodeAll(text.slice(i, i + 24), false);
-		if (decoded !== null && (decoded[0] === "?" || decoded[0] === "#")) return i;
+		const folded = decoded === null ? "" : decoded.normalize("NFKC");
+		if (folded[0] === "?" || folded[0] === "#") return i;
 	}
 	return -1;
 }
