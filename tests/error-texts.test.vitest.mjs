@@ -756,6 +756,8 @@ describe("a refused address shows its query and fragment, with the values of sec
 		"jwt",
 		"bearer",
 		"otp",
+		"hmac",
+		"psk",
 		"unifises",
 		"csrf",
 		"kennwort",
