@@ -664,7 +664,7 @@ describe("a configuration value that is refused is not echoed", () => {
 	});
 
 	/** The at sign in every form an address may carry it. */
-	const AT_FORMS = ["@", "%40", "%2540", "%252540", "\uFF20"];
+	const AT_FORMS = ["@", "%40", "%2540", "%252540", "\uFF20", "\uFE6B", "%EF%BC%A0", "%EF%B9%AB", "%4\t0"];
 	const expectNoLogin = (err) => {
 		for (const part of ["opname", "1234", "pwtail"]) expect(printed(err)).not.toContain(part);
 	};

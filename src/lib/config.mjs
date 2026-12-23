@@ -155,8 +155,8 @@ export function normalizeBaseUrl(rawBaseUrl) {
 	return parsed;
 }
 
-/** An at sign in any form: plain, percent-encoded (also encoded again), full-width or small. */
-const AT_SIGN = /@|\uFF20|\uFE6B|%(?:25)*40/i;
+/** An at sign in any form: plain, full-width or small, and each of them percent-encoded (also encoded again). */
+const AT_SIGN = /@|\uFF20|\uFE6B|%(?:25)*(?:40|EF%(?:25)*(?:BC%(?:25)*A0|B9%(?:25)*AB))/i;
 
 /**
  * What every address refusal says about the address: `text` when the raw value holds no at sign in any form (no login can be in it),
@@ -166,7 +166,8 @@ const AT_SIGN = /@|\uFF20|\uFE6B|%(?:25)*40/i;
  * @returns {string}
  */
 function describeAddress(rawBaseUrl, text) {
-	return AT_SIGN.test(rawBaseUrl) ? "the address is not shown" : text;
+	// The URL parser drops tabs and line breaks, so they are dropped here too before looking.
+	return AT_SIGN.test(rawBaseUrl.replace(/[\t\r\n]/g, "")) ? "the address is not shown" : text;
 }
 
 /** Throws CONFIG_BASE_URL_REQUIRED unless `value` is a non-blank string. */
