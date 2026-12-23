@@ -17,6 +17,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import tls from "node:tls";
 import { inspect } from "node:util";
 import { createUnifi, createPinnedFetch, identifyController } from "@cldmv/lib-unifi";
+import { normalizeConfig } from "../src/lib/config.mjs";
 import { TlsPinError } from "../src/lib/errors.mjs";
 import { officialList } from "../src/lib/transport/official.mjs";
 import { idLanes, rowCache, walkLog } from "../src/lib/session.mjs";
@@ -314,8 +315,9 @@ describe("configuration", () => {
 				return { apiKey: "made-up-key-77aa11" };
 			}
 		});
-		const err = await outcome(createUnifi(accessor));
-		expect(err).toMatchObject({ name: "ConfigError", code: "CONFIG_BASE_URL_QUERY" });
+		// The credentials as a getter property: asked of the validation itself, because createUnifi looks at the property once
+		// after a refusal (to mark a promise that rejects as handled).
+		expect(() => normalizeConfig(accessor)).toThrow(expect.objectContaining({ name: "ConfigError", code: "CONFIG_BASE_URL_QUERY" }));
 		expect(calls).toEqual([]);
 	});
 

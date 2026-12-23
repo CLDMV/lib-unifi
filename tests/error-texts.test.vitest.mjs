@@ -1171,6 +1171,10 @@ describe("after a masked part, the parts without a name are masked too, and a pa
 		await expectShown(`${BASE}/?token=abc#dashboard`, "CONFIG_BASE_URL_QUERY", `${BASE}/?token=[redacted]#[redacted]`);
 	});
 
+	test("a password in a path segment with an unencoded # is masked to its end", async () => {
+		await expectShown(`${BASE}/password=Sum#mer1`, "CONFIG_BASE_URL_FRAGMENT", `${BASE}/password=[redacted]#[redacted]`);
+	});
+
 	test("a secret in a path segment is masked, a harmless one and a plain path stay", async () => {
 		await expectShown(`${BASE}/token=abc1`, "CONFIG_BASE_URL_PATH", `${BASE}/token=[redacted]`);
 		await expectShown(`${BASE}/apikey=abc1/x`, "CONFIG_BASE_URL_PATH", `${BASE}/apikey=[redacted]/x`);
@@ -1255,6 +1259,27 @@ describe("secrets the caller handed over are masked by value, before the address
 		expect(err.message).toContain(`: "${BASE}/?note=abc&lang=en"`);
 		err = await refused({ baseUrl: `${BASE}/?a=1&debug`, credentials: credentials() }, "CONFIG_BASE_URL_QUERY");
 		expect(err.message).toContain(`: "${BASE}/?a=1&debug"`);
+	});
+
+	test("a known secret that is itself a word like token does not take the protection off another value", async () => {
+		for (const [query, password, shown] of [
+			["password=OtherPw1", "password", "[redacted]=[redacted]"],
+			["access_token=abc123", "token", "access_[redacted]=[redacted]"],
+			["next=%2Fx%3Ftoken%3Dabc123", "token", "next=[redacted]"]
+		]) {
+			const err = await refused({ baseUrl: `${BASE}/?${query}`, credentials: credentials(password) }, "CONFIG_BASE_URL_QUERY");
+			expect(err.message).toContain(`: "${BASE}/?${shown}"`);
+		}
+	});
+
+	test("a password the configuration holds only the first half of is masked to its end", async () => {
+		const err = await refused({ baseUrl: `${BASE}/?password=Summer#2024`, credentials: credentials("Summer") }, "CONFIG_BASE_URL_QUERY");
+		expect(err.message).toContain(`: "${BASE}/?password=[redacted]#[redacted]"`);
+	});
+
+	test("a password with half a surrogate pair still gives the ConfigError", async () => {
+		const err = await refused({ baseUrl: `${BASE}/?a=1&token=abc1`, credentials: credentials("ab\ud800cd") }, "CONFIG_BASE_URL_QUERY");
+		expect(err.message).toContain(`: "${BASE}/?a=1&token=[redacted]"`);
 	});
 
 	test("an at sign still hides the whole address, and that is looked at first", async () => {

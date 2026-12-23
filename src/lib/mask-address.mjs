@@ -26,7 +26,10 @@
 
 /** The characters that start a new part of the query or the fragment. */
 const SEPARATORS = "?#&;";
-/** A name that holds one of these (after the comparison form is made) says its value is secret. */
+/**
+ * A name that holds one of these (after the comparison form is made) says its value is secret. "redacted" is the mask itself: a known
+ * secret can be a word like "token", and replacing it by value takes the name away.
+ */
 const SECRET_NAMES = [
 	"key",
 	"token",
@@ -45,6 +48,7 @@ const SECRET_NAMES = [
 	"psk",
 	"unifises",
 	"csrf",
+	"redacted",
 	"kennwort"
 ];
 /**
@@ -181,7 +185,7 @@ function maskKnown(text, known) {
 	for (const value of known) {
 		const plain = blanksOut(value);
 		if (plain.length < KNOWN_MIN) continue;
-		const encoded = encodeURIComponent(plain);
+		const encoded = encodeURIComponent(plain.toWellFormed());
 		variants.add(plain);
 		variants.add(encoded);
 		variants.add(encoded.replace(/%[0-9A-F]{2}/g, (hex) => hex.toLowerCase()));
@@ -239,12 +243,10 @@ export function maskAddress(raw, known = []) {
 	}
 	let head = pieces[0][1];
 	let out = "";
-	let cut = false;
 	const hidden = encodedStart(head);
 	if (hidden !== -1) {
 		const tail = head.slice(hidden);
 		out = maskPart(tail);
-		cut = out !== tail;
 		head = head.slice(0, hidden);
 	}
 	head = head
@@ -252,11 +254,12 @@ export function maskAddress(raw, known = []) {
 		.map((segment) => (segment.includes("=") ? maskPart(segment) : segment))
 		.join("/");
 	out = head + out;
+	let cut = out.endsWith(MASK);
 	for (let i = 1; i < pieces.length; i++) {
 		const [sign, part] = pieces[i];
 		// After a masked part a part without a name is masked too: a secret written unencoded can hold a separator.
 		const shown = cut && part !== "" && !part.includes("=") ? MASK : maskPart(part);
-		if (part !== "") cut = shown !== part;
+		if (part !== "") cut = shown.includes(MASK);
 		out += sign + shown;
 	}
 	return out;
