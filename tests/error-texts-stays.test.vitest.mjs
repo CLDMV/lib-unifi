@@ -251,6 +251,26 @@ describe("configuration", () => {
 		}
 	});
 
+	test("an address of 100000 characters is read in time", async () => {
+		const fetch = () => new Response("", { status: 500 });
+		const limit = 10000;
+		for (const query of [
+			"a&".repeat(50000),
+			`token=${"x".repeat(100000)}`,
+			`a=${"%25".repeat(33000)}`,
+			"%2525".repeat(20000),
+			"a".repeat(100000),
+			`a=${"token=".repeat(16000)}`,
+			`${"%".repeat(100000)}`,
+			`a=${"%E0%A4".repeat(20000)}`
+		]) {
+			const started = performance.now();
+			const err = await outcome(createUnifi({ baseUrl: `${CONTROLLER}/?${query}`, fetch }));
+			expect(err).toMatchObject({ name: "ConfigError" });
+			expect(performance.now() - started).toBeLessThan(limit);
+		}
+	});
+
 	test("a failure code that is free text is not shown", async () => {
 		const base = mockFetch([recordRoute, ...legacyRoutes()]);
 		for (const code of ["password is made-up-secret", "made-up-secret", "A".repeat(65), "Q"]) {

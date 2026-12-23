@@ -920,25 +920,6 @@ describe("a refused address shows its query and fragment, with the values of sec
 		const number = await outcome(createUnifi({ baseUrl: CONTROLLER, fetch, officialBase: 5 }));
 		expect(number.message).toMatch(/: a number$/);
 	});
-
-	test("an address of 100000 characters is read in time", async () => {
-		const limit = 10000;
-		for (const query of [
-			"a&".repeat(50000),
-			`token=${"x".repeat(100000)}`,
-			`a=${"%25".repeat(33000)}`,
-			"%2525".repeat(20000),
-			"a".repeat(100000),
-			`a=${"token=".repeat(16000)}`,
-			`${"%".repeat(100000)}`,
-			`a=${"%E0%A4".repeat(20000)}`
-		]) {
-			const started = performance.now();
-			const err = await outcome(createUnifi({ baseUrl: `${BASE}/?${query}`, fetch }));
-			expect(err).toMatchObject({ name: "ConfigError" });
-			expect(performance.now() - started).toBeLessThan(limit);
-		}
-	});
 });
 
 /** The random generator the rows below use: 32-bit state, one step per draw. */
