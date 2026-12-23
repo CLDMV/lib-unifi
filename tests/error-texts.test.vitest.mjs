@@ -663,6 +663,52 @@ describe("a configuration value that is refused is not echoed", () => {
 		expectClean(err);
 	});
 
+	/** The at sign in every form an address may carry it. */
+	const AT_FORMS = ["@", "%40", "%2540", "%252540", "\uFF20"];
+	const expectNoLogin = (err) => {
+		for (const part of ["opname", "1234", "pwtail"]) expect(printed(err)).not.toContain(part);
+	};
+
+	test("a scheme refusal shows no part of an address that holds an at sign, in any form", async () => {
+		for (const at of AT_FORMS) {
+			for (const baseUrl of [`http://opname:1234/pwtail${at}console.example.com`, `http://console.example.com/x${at}opname:1234pwtail`]) {
+				const err = await outcome(createUnifi({ baseUrl, fetch }));
+				expect(err).toMatchObject({ name: "ConfigError", code: "CONFIG_BASE_URL_SCHEME" });
+				expectNoLogin(err);
+			}
+		}
+	});
+
+	test("a path refusal shows no part of an address that holds an at sign, in any form", async () => {
+		for (const at of AT_FORMS) {
+			for (const baseUrl of [`https://opname:1234/pwtail${at}console.example.com`, `https://console.example.com/x${at}opname:1234pwtail`]) {
+				const err = await outcome(createUnifi({ baseUrl, fetch }));
+				expect(err).toMatchObject({ name: "ConfigError", code: "CONFIG_BASE_URL_PATH" });
+				expectNoLogin(err);
+			}
+		}
+	});
+
+	test("a query refusal shows no part of an address that holds an at sign, in any form", async () => {
+		for (const at of AT_FORMS) {
+			for (const baseUrl of [`https://opname:1234?pwtail${at}console.example.com`, `https://console.example.com?x${at}opname:1234pwtail`]) {
+				const err = await outcome(createUnifi({ baseUrl, fetch }));
+				expect(err).toMatchObject({ name: "ConfigError", code: "CONFIG_BASE_URL_QUERY" });
+				expectNoLogin(err);
+			}
+		}
+	});
+
+	test("a fragment refusal shows no part of an address that holds an at sign, in any form", async () => {
+		for (const at of AT_FORMS) {
+			for (const baseUrl of [`https://opname:1234#pwtail${at}console.example.com`, `https://console.example.com#x${at}opname:1234pwtail`]) {
+				const err = await outcome(createUnifi({ baseUrl, fetch }));
+				expect(err).toMatchObject({ name: "ConfigError", code: "CONFIG_BASE_URL_FRAGMENT" });
+				expectNoLogin(err);
+			}
+		}
+	});
+
 	test("officialBase that carries a query: the rule is named, the value is not", async () => {
 		const err = await outcome(createUnifi({ baseUrl: CONTROLLER, fetch, officialBase: `/integration/v1?key=${SECRET}` }));
 		expect(err).toMatchObject({ name: "ConfigError", code: "CONFIG_OFFICIAL_BASE_INVALID" });
