@@ -144,7 +144,7 @@ function maskPart(part) {
 function encodedStart(text) {
 	for (let i = 0; i < text.length; i++) {
 		const first = text[i].normalize("NFKC");
-		if (first === "?" || first === "#") return i;
+		if (first.startsWith("?") || first.startsWith("#")) return i;
 		if (text[i] !== "%" || !/^[0-9a-f]{2}$/i.test(text.slice(i + 1, i + 3))) continue;
 		const decoded = decodeAll(text.slice(i, i + 24), false);
 		const folded = decoded === null ? "" : decoded.normalize("NFKC");

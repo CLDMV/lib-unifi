@@ -887,6 +887,7 @@ describe("a refused address shows its query and fragment, with the values of sec
 	test("a full-width ? or # in the path starts a part, and an = inside an encoded name part is looked at", async () => {
 		await expectShown(`${BASE}/p%EF%BC%9Ftoken=${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/p%EF%BC%9Ftoken=[redacted]`);
 		await expectShown(`${BASE}/p\uFF1Ftoken=${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/p\uFF1Ftoken=[redacted]`);
+		await expectShown(`${BASE}/p\u2047token=${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/p\u2047token=[redacted]`);
 		await expectShown(`${BASE}/p\uFF03token=${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/p\uFF03token=[redacted]`);
 		await expectShown(`${BASE}/?a%3Dtoken%3D${S}`, "CONFIG_BASE_URL_QUERY", `${BASE}/?[redacted]`);
 		await expectShown(`${BASE}/?a=1%3Dtoken%3D${S}`, "CONFIG_BASE_URL_QUERY", `${BASE}/?a=[redacted]`);
