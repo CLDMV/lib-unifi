@@ -879,7 +879,7 @@ describe("a refused address shows its query and fragment, with the values of sec
 	});
 
 	test("an encoded ? or # in a mix of encodings is found in the path, and a full-width = is read as an =", async () => {
-		await expectShown(`${BASE}/%25%33Ftoken=${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/%25%33Ftoken=[redacted]`);
+		await expectShown(`${BASE}/%25%33Ftoken=${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/[redacted]`);
 		await expectShown(`${BASE}/%25%32%33token%3D${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/[redacted]`);
 		await expectShown(`${BASE}/?token\uFF1D${S}&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?[redacted]&ok=1`);
 		await expectShown(`${BASE}/?a=token\uFF1D${S}&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?a=[redacted]&ok=1`);
@@ -887,17 +887,13 @@ describe("a refused address shows its query and fragment, with the values of sec
 	});
 
 	test("a full-width ? or # in the path starts a part, and an = inside an encoded name part is looked at", async () => {
-		await expectShown(`${BASE}/p%EF%BC%9Ftoken=${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/p%EF%BC%9Ftoken=[redacted]`);
-		await expectShown(`${BASE}/p\uFF1Ftoken=${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/p\uFF1Ftoken=[redacted]`);
-		await expectShown(`${BASE}/p\u2047token=${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/p\u2047token=[redacted]`);
-		await expectShown(`${BASE}/p\u2049token=${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/p\u2049token=[redacted]`);
-		await expectShown(`${BASE}/%E2%81%89token=${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/%E2%81%89token=[redacted]`);
-		await expectShown(
-			`${BASE}/%252525EF%252525BC%2525259Ftoken=${S}`,
-			"CONFIG_BASE_URL_PATH",
-			`${BASE}/%252525EF%252525BC%2525259Ftoken=[redacted]`
-		);
-		await expectShown(`${BASE}/p\uFF03token=${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/p\uFF03token=[redacted]`);
+		await expectShown(`${BASE}/p%EF%BC%9Ftoken=${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/p[redacted]`);
+		await expectShown(`${BASE}/p\uFF1Ftoken=${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/p[redacted]`);
+		await expectShown(`${BASE}/p\u2047token=${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/p[redacted]`);
+		await expectShown(`${BASE}/p\u2049token=${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/p[redacted]`);
+		await expectShown(`${BASE}/%E2%81%89token=${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/[redacted]`);
+		await expectShown(`${BASE}/%252525EF%252525BC%2525259Ftoken=${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/[redacted]`);
+		await expectShown(`${BASE}/p\uFF03token=${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/p[redacted]`);
 		await expectShown(`${BASE}/?a%3Dtoken%3D${S}`, "CONFIG_BASE_URL_QUERY", `${BASE}/?[redacted]`);
 		await expectShown(`${BASE}/?a=1%3Dtoken%3D${S}`, "CONFIG_BASE_URL_QUERY", `${BASE}/?a=[redacted]`);
 	});
