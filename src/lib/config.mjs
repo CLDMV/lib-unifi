@@ -57,10 +57,9 @@ function normalizeOfficialBase(value) {
 	const text = typeof value === "string" ? value.trim() : null;
 	if (text === "") return OFFICIAL_BASE_PATH;
 	if (text === null || !OFFICIAL_BASE_PATH_SHAPE.test(text)) {
-		const shown = typeof value === "string" ? JSON.stringify(redactUserinfo(value)) : `a ${typeof value}`;
 		throw new ConfigError(
 			"CONFIG_OFFICIAL_BASE_INVALID",
-			`officialBase must be a path that starts with a single "/" and holds no @, ?, #, backslash or whitespace: ${shown}`
+			`officialBase must be a path that starts with a single "/" and holds no @, ?, #, backslash or whitespace (the value is not shown)`
 		);
 	}
 	return text.replace(/\/+$/, "");
@@ -130,10 +129,16 @@ export function normalizeBaseUrl(rawBaseUrl) {
 		);
 	}
 	if (parsed.search !== "") {
-		throw new ConfigError("CONFIG_BASE_URL_QUERY", `baseUrl must be the console origin only — a query is not supported: ${shown}`);
+		throw new ConfigError(
+			"CONFIG_BASE_URL_QUERY",
+			`baseUrl must be the console origin only — a query is not supported and is not shown (origin: ${parsed.origin})`
+		);
 	}
 	if (parsed.hash !== "") {
-		throw new ConfigError("CONFIG_BASE_URL_FRAGMENT", `baseUrl must be the console origin only — a fragment is not supported: ${shown}`);
+		throw new ConfigError(
+			"CONFIG_BASE_URL_FRAGMENT",
+			`baseUrl must be the console origin only — a fragment is not supported and is not shown (origin: ${parsed.origin})`
+		);
 	}
 	if (parsed.protocol !== "https:") {
 		throw new ConfigError(
@@ -259,11 +264,18 @@ export function normalizeConfig(raw = {}) {
  *
  * @param {{ credentials?: { apiKey?: string, legacy?: { username?: string, password?: string } } }} raw
  * @returns {{ apiKey: string|null, legacy: { username: string|null, password: string|null } }}
+ * @throws {ConfigError} CONFIG_API_KEY_INVALID: the key holds a line break (the message never holds the key)
  */
 export function normalizeCredentials(raw = {}) {
 	const legacy = raw?.credentials?.legacy ?? {};
+	const apiKey =
+		typeof raw?.credentials?.apiKey === "string" && raw.credentials.apiKey.trim() !== "" ? raw.credentials.apiKey.trim() : null;
+	// A key with a line break inside is refused: it can never be sent as a header value, and the error Node raises for it quotes it.
+	if (apiKey !== null && /[\r\n]/.test(apiKey)) {
+		throw new ConfigError("CONFIG_API_KEY_INVALID", "credentials.apiKey holds a line break (the value is not echoed)");
+	}
 	return {
-		apiKey: typeof raw?.credentials?.apiKey === "string" && raw.credentials.apiKey.trim() !== "" ? raw.credentials.apiKey.trim() : null,
+		apiKey,
 		legacy: {
 			username: typeof legacy.username === "string" && legacy.username.trim() !== "" ? legacy.username.trim() : null,
 			password: typeof legacy.password === "string" ? legacy.password : null

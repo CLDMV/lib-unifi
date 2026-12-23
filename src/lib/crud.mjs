@@ -221,14 +221,17 @@ export async function officialPages(leafName, options = {}) {
 		if (body.data.length === 0 && offset < total) {
 			throw new TransportError("TRANSPORT_PAGE_INCOMPLETE", `empty page at offset ${offset} of ${total} while paging ${leafName}`);
 		}
-		for (const item of body.data) {
+		for (const [position, item] of body.data.entries()) {
 			if (idOf) {
 				const id = idOf(item);
 				if (id === undefined || id === null || id === "") {
 					throw new TransportError("TRANSPORT_PAGE_INCOMPLETE", `page at offset ${offset} of ${leafName} contains an item without an id`);
 				}
 				if (seen.has(id)) {
-					throw new TransportError("TRANSPORT_PAGE_REPEAT", `page at offset ${offset} of ${leafName} repeats id ${id}`);
+					throw new TransportError(
+						"TRANSPORT_PAGE_REPEAT",
+						`page at offset ${offset} of ${leafName} repeats an id (item ${position + 1} of the page)`
+					);
 				}
 				seen.add(id);
 			}

@@ -13,12 +13,13 @@
  *
  */
 
-import { ApiError, AuthError, CapabilityError, TransportError, ValidationError, findTlsPinError } from "./errors.mjs";
+import { ApiError, AuthError, CapabilityError, TransportError, ValidationError, findTlsPinError, isUnifiError } from "./errors.mjs";
 import { CONTROL_PATH, appState, isLoginRedirect, isProxyNotFoundAnywhere } from "./drivers/unifi-os/console.mjs";
 import { LEGACY_PREFIX, PROTECT_PREFIX, UNIFI_OS_PREFIX } from "./config.mjs";
 import { joinSiteUrl, resolveUrl } from "./url.mjs";
 import { fillTemplate } from "./endpoints.mjs";
 import { v2CodesOf } from "./classify.mjs";
+import { describeBody, describeFailure } from "./safe-text.mjs";
 import { ROWS } from "./rows/table.mjs";
 import { deriveLegacyPlans, deriveOfficialPlans, OFFICIAL_QUERY_SLOTS } from "./rows/plans.mjs";
 
@@ -337,6 +338,26 @@ async function readBodyText(res, limit, { truncate = false } = {}) {
 }
 
 /**
+ * Reads an answer body for a request the library sent. A failure while the body is read (the connection breaks off, the request's
+ * timeout fires) is a `TransportError` with fixed text, the failure's class and its code, and no `cause`: Node's own error holds the
+ * raw bytes it was parsing. A pin error and the library's own errors pass as they are.
+ * @param {Response} res
+ * @returns {Promise<string>}
+ * @throws {TransportError} TRANSPORT_BODY_READ_FAILED, TRANSPORT_BODY_TOO_LARGE
+ */
+async function readAnswer(res) {
+	try {
+		return await readBodyText(res, MAX_BODY_BYTES);
+	} catch (err) {
+		const pinFailure = findTlsPinError(err);
+		if (pinFailure) throw pinFailure;
+		// By name and code, not by class: the error may come from another module copy.
+		if (isUnifiError(err)) throw err;
+		throw new TransportError("TRANSPORT_BODY_READ_FAILED", `reading the answer failed: ${describeFailure(err)}`);
+	}
+}
+
+/**
  * Builds the per-instance legacy auth closure.
  *
  * @param {{
@@ -484,7 +505,7 @@ export function createLegacyAuth(auth) {
 			);
 		} catch (err) {
 			osPinError = findTlsPinError(err);
-			osError = new AuthError("AUTH_LOGIN_FAILED", `UniFi OS login to ${osLoginUrl} failed: ${err?.message ?? err}`);
+			osError = new AuthError("AUTH_LOGIN_FAILED", `UniFi OS login to ${osLoginUrl} failed: ${describeFailure(err)}`);
 		}
 
 		// r7 M-1, the step-1 await boundary: the shutdown landed while the UniFi
@@ -540,7 +561,10 @@ export function createLegacyAuth(auth) {
 			const pinFailure = osPinError ?? findTlsPinError(err);
 			if (pinFailure) throw pinFailure;
 			throw new AuthError("AUTH_LOGIN_FAILED", `login failed after ${Date.now() - startedAt}ms total (UniFi OS + legacy attempts)`, {
-				attempts: [osError?.message, err?.message].filter(Boolean)
+				attempts: [
+					osError?.message,
+					err instanceof AuthError ? err.message : `legacy login to ${legacyLoginUrl} failed: ${describeFailure(err)}`
+				].filter(Boolean)
 			});
 		}
 	}
@@ -590,12 +614,12 @@ export function createLegacyAuth(auth) {
 
 	/** Parses a response body as JSON, tolerating an empty body. */
 	async function parseBody(res) {
-		const text = await readBodyText(res, MAX_BODY_BYTES);
+		const text = await readAnswer(res);
 		if (text.trim() === "") return null;
 		try {
 			return JSON.parse(text);
 		} catch {
-			throw new TransportError("TRANSPORT_BODY_UNPARSEABLE", `response body is not JSON: ${String(text).slice(0, 120)}`);
+			throw new TransportError("TRANSPORT_BODY_UNPARSEABLE", `response body is not JSON: ${describeBody(text)}`);
 		}
 	}
 
@@ -636,7 +660,7 @@ export function createLegacyAuth(auth) {
 			// A pin mismatch is not a transport failure: it is thrown as it is, never retried or wrapped.
 			const pinFailure = findTlsPinError(err);
 			if (pinFailure) throw pinFailure;
-			throw new TransportError("TRANSPORT_REQUEST_FAILED", `${plan.method} ${requestUrl} failed: ${err?.message ?? err}`);
+			throw new TransportError("TRANSPORT_REQUEST_FAILED", `${plan.method} ${requestUrl} failed: ${describeFailure(err)}`);
 		}
 
 		// r7 M-1, the fetch boundary: nothing further — least of all a
@@ -660,7 +684,9 @@ export function createLegacyAuth(auth) {
 
 		const body = await parseBody(res);
 		if (!res.ok) {
-			const message = body?.meta?.msg ?? body?.message ?? `${res.status} ${res.statusText ?? ""}`.trim();
+			// The status line's reason phrase is the server's free text and is never used: the status number is in the message already.
+			const sentence = body?.meta?.msg ?? body?.message;
+			const message = sentence === undefined || sentence === null ? `${res.status}` : sentence;
 			// A /v2/api/ error body carries the controller's code in `code` (`api.err.NoPermission`) and a numeric `errorCode`.
 			const v2 = requestUrl.includes("/v2/api/") ? v2CodesOf(body) : { controllerCode: null, v2ErrorCode: null };
 			const shaped = typeof body?.code === "string" && v2.controllerCode === body.code ? body.code : null;
@@ -1134,7 +1160,7 @@ export function createOfficialTransport(transport) {
 		} catch (err) {
 			const pinFailure = findTlsPinError(err);
 			if (pinFailure) throw pinFailure;
-			throw new TransportError("TRANSPORT_REQUEST_FAILED", `${method} ${url} failed: ${err?.message ?? err}`);
+			throw new TransportError("TRANSPORT_REQUEST_FAILED", `${method} ${url} failed: ${describeFailure(err)}`);
 		}
 
 		// r8 M-1, the fetch boundary: an official answer that arrives after the
@@ -1144,7 +1170,7 @@ export function createOfficialTransport(transport) {
 			dropBody(res);
 			throw shutdownRefusal({ dispatchedRoute: routeId });
 		}
-		const text = await readBodyText(res, MAX_BODY_BYTES);
+		const text = await readAnswer(res);
 		if (!res.ok) {
 			const parsed = parseOfficialError(text);
 			throw tagRoute(
@@ -1156,7 +1182,7 @@ export function createOfficialTransport(transport) {
 		try {
 			return JSON.parse(text);
 		} catch {
-			throw new TransportError("TRANSPORT_BODY_UNPARSEABLE", `response body is not JSON: ${text.slice(0, 120)}`);
+			throw new TransportError("TRANSPORT_BODY_UNPARSEABLE", `response body is not JSON: ${describeBody(text)}`);
 		}
 	}
 
@@ -1320,7 +1346,8 @@ export function parseOfficialError(raw) {
 			}
 		}
 	} catch {
-		/* not JSON — fall through to the raw body */
+		/* not JSON — fall through to the description of the body */
 	}
-	return { code: null, message: String(raw).slice(0, 200) };
+	// Neither shape: the answer is described, never quoted.
+	return { code: null, message: describeBody(raw) };
 }
