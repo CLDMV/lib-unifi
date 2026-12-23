@@ -153,11 +153,11 @@ function maskPart(part) {
 	if (equals > 0) {
 		const name = part.slice(0, equals);
 		const value = part.slice(equals + 1);
-		if (value === "") return part;
 		const decodedName = decodeAll(name, true);
-		if (decodedName === null || isSecretName(decodedName)) return `${name}=${MASK}`;
-		// A separator or an = inside the name means the name is not what it looks like: the part goes.
-		if (/[=&;?#]/.test(fold(decodedName))) return `${name}=${MASK}`;
+		// A name that cannot be decoded, or that holds a separator or an =, is not what it looks like: the part goes, even when its value is empty.
+		if (decodedName === null || /[=&;?#]/.test(fold(decodedName))) return `${name}=${MASK}`;
+		if (value === "") return part;
+		if (isSecretName(decodedName)) return `${name}=${MASK}`;
 		const decodedValue = decodeAll(value, false);
 		if (decodedValue === null || holdsSecretVariable(decodedValue)) return `${name}=${MASK}`;
 		return part;

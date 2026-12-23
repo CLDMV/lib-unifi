@@ -907,6 +907,13 @@ describe("a refused address shows its query and fragment, with the values of sec
 		await expectShown(`${BASE}/#x%26sid=sk8x`, "CONFIG_BASE_URL_FRAGMENT", `${BASE}/#x%26sid=[redacted]`);
 	});
 
+	test("a name that hides a separator is masked even when the part ends in its =", async () => {
+		await expectShown(`${BASE}/?token%3D${S}=`, "CONFIG_BASE_URL_QUERY", `${BASE}/?token%3D${S}=[redacted]`);
+		await expectShown(`${BASE}/?a%26token%3D${S}=&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?a%26token%3D${S}=[redacted]&ok=1`);
+		await expectShown(`${BASE}/#token\uFF1D${S}=`, "CONFIG_BASE_URL_FRAGMENT", `${BASE}/#token\uFF1D${S}=[redacted]`);
+		await expectShown(`${BASE}/?token=&ok=1`, "CONFIG_BASE_URL_QUERY", `${BASE}/?token=&ok=1`);
+	});
+
 	test("an = that is followed by a combining slash is still an =", async () => {
 		await expectShown(`${BASE}/?token%3D%CC%B8sk8x`, "CONFIG_BASE_URL_QUERY", `${BASE}/?[redacted]`);
 		await expectShown(`${BASE}/?token\uFF1D\u0338sk8x`, "CONFIG_BASE_URL_QUERY", `${BASE}/?[redacted]`);
@@ -1044,7 +1051,7 @@ describe("random addresses: a secret value never shows, a harmless one does", ()
 		if (rand() < 0.2) chars = chars.map((ch) => (/[a-z]/i.test(ch) ? String.fromCodePoint(ch.charCodeAt(0) + 0xfee0) : ch));
 		const rounds = pick([0, 0, 1, 1, 2]);
 		for (let round = 0; round < rounds; round++) {
-			chars = chars.map((ch) => (/[A-Za-z]/.test(ch) && rand() < 0.5 ? `%${ch.charCodeAt(0).toString(16).toUpperCase()}` : ch));
+			chars = chars.map((ch) => (/^[A-Za-z]$/.test(ch) && rand() < 0.5 ? `%${ch.charCodeAt(0).toString(16).toUpperCase()}` : ch));
 			if (round > 0) chars = chars.map((ch) => ch.replace(/%(?=[0-9A-F]{2})/g, "%25"));
 		}
 		return chars.join("");
