@@ -131,13 +131,13 @@ export function normalizeBaseUrl(rawBaseUrl) {
 	if (parsed.search !== "") {
 		throw new ConfigError(
 			"CONFIG_BASE_URL_QUERY",
-			`baseUrl must be the console origin only — a query is not supported and is not shown (origin: ${parsed.origin})`
+			`baseUrl must be the console origin only — a query is not supported and is not shown (${describeAddress(rawBaseUrl, parsed)})`
 		);
 	}
 	if (parsed.hash !== "") {
 		throw new ConfigError(
 			"CONFIG_BASE_URL_FRAGMENT",
-			`baseUrl must be the console origin only — a fragment is not supported and is not shown (origin: ${parsed.origin})`
+			`baseUrl must be the console origin only — a fragment is not supported and is not shown (${describeAddress(rawBaseUrl, parsed)})`
 		);
 	}
 	if (parsed.protocol !== "https:") {
@@ -153,6 +153,17 @@ export function normalizeBaseUrl(rawBaseUrl) {
 		throw new ConfigError("CONFIG_BASE_URL_PATH", `baseUrl must name the console origin only — a path is not supported: ${shown}`);
 	}
 	return parsed;
+}
+
+/**
+ * What a query or fragment refusal says about the address: its origin when the raw value holds no `@` (no login can be in it), and
+ * otherwise only that it is not shown.
+ * @param {string} rawBaseUrl
+ * @param {URL} parsed
+ * @returns {string}
+ */
+function describeAddress(rawBaseUrl, parsed) {
+	return /@|%40/i.test(rawBaseUrl) ? "the address is not shown" : `origin: ${parsed.origin}`;
 }
 
 /** Throws CONFIG_BASE_URL_REQUIRED unless `value` is a non-blank string. */
@@ -264,15 +275,18 @@ export function normalizeConfig(raw = {}) {
  *
  * @param {{ credentials?: { apiKey?: string, legacy?: { username?: string, password?: string } } }} raw
  * @returns {{ apiKey: string|null, legacy: { username: string|null, password: string|null } }}
- * @throws {ConfigError} CONFIG_API_KEY_INVALID: the key holds a line break (the message never holds the key)
+ * @throws {ConfigError} CONFIG_API_KEY_INVALID: the key holds a character a header value cannot carry (the message never holds the key)
  */
 export function normalizeCredentials(raw = {}) {
 	const legacy = raw?.credentials?.legacy ?? {};
 	const apiKey =
 		typeof raw?.credentials?.apiKey === "string" && raw.credentials.apiKey.trim() !== "" ? raw.credentials.apiKey.trim() : null;
-	// A key with a line break inside is refused: it can never be sent as a header value, and the error Node raises for it quotes it.
-	if (apiKey !== null && /[\r\n]/.test(apiKey)) {
-		throw new ConfigError("CONFIG_API_KEY_INVALID", "credentials.apiKey holds a line break (the value is not echoed)");
+	// A key is a header value: tab, printable ASCII and the characters up to U+00FF. Anything else is refused, and never echoed.
+	if (apiKey !== null && /[^\t\x20-\x7e\x80-\xff]/.test(apiKey)) {
+		throw new ConfigError(
+			"CONFIG_API_KEY_INVALID",
+			"credentials.apiKey holds a character a header value cannot carry (the value is not echoed)"
+		);
 	}
 	return {
 		apiKey,

@@ -48,8 +48,8 @@ const DECODERS = {
 };
 
 /**
- * The cause to pass on. Node's error for an answer that is not valid HTTP carries the raw bytes it was parsing (`rawPacket`), so such
- * an error is replaced by a new one with the same `code` and fixed text; every other cause is passed on as it is.
+ * The cause to pass on. A cause that holds the bytes received (`rawPacket`) is replaced by a new error with the same `code` and fixed
+ * text; every other cause is passed on as it is.
  */
 function causeFor(cause) {
 	if (cause === null || typeof cause !== "object" || !("rawPacket" in cause)) return cause;
@@ -207,7 +207,7 @@ function prepare(input, init) {
 	try {
 		url = new URL(input);
 	} catch {
-		// Node's own error holds the whole address (userinfo and query included), so it is not passed on.
+		// The address is not passed on.
 		throw new TypeError("Failed to parse URL");
 	}
 	// As real fetch does: a URL with userinfo is refused (it would otherwise send Basic auth). The value is not echoed.
@@ -235,7 +235,7 @@ function prepare(input, init) {
 	if (body !== undefined && body !== null && (method === "GET" || method === "HEAD")) {
 		throw new TypeError("Request with GET/HEAD method cannot have body");
 	}
-	// `Headers` validates names and values and joins duplicates. Its own error quotes the value it refuses, so it is replaced.
+	// `Headers` validates names and values and joins duplicates. A refusal says so without showing the name or the value.
 	let headers;
 	try {
 		headers = Object.fromEntries(new Headers(init.headers).entries());

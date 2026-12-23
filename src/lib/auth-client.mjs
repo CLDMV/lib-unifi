@@ -13,13 +13,13 @@
  *
  */
 
-import { ApiError, AuthError, CapabilityError, TransportError, ValidationError, findTlsPinError, isUnifiError } from "./errors.mjs";
+import { ApiError, AuthError, CapabilityError, TransportError, ValidationError, findTlsPinError } from "./errors.mjs";
 import { CONTROL_PATH, appState, isLoginRedirect, isProxyNotFoundAnywhere } from "./drivers/unifi-os/console.mjs";
 import { LEGACY_PREFIX, PROTECT_PREFIX, UNIFI_OS_PREFIX } from "./config.mjs";
 import { joinSiteUrl, resolveUrl } from "./url.mjs";
 import { fillTemplate } from "./endpoints.mjs";
 import { v2CodesOf } from "./classify.mjs";
-import { describeBody, describeFailure } from "./safe-text.mjs";
+import { describeBody, describeFailure, describeRequest } from "./safe-text.mjs";
 import { ROWS } from "./rows/table.mjs";
 import { deriveLegacyPlans, deriveOfficialPlans, OFFICIAL_QUERY_SLOTS } from "./rows/plans.mjs";
 
@@ -339,21 +339,25 @@ async function readBodyText(res, limit, { truncate = false } = {}) {
 
 /**
  * Reads an answer body for a request the library sent. A failure while the body is read (the connection breaks off, the request's
- * timeout fires) is a `TransportError` with fixed text, the failure's class and its code, and no `cause`: Node's own error holds the
- * raw bytes it was parsing. A pin error and the library's own errors pass as they are.
+ * timeout fires) is a `TransportError` with fixed text: the request, the status and the failure's class and code. It has no `cause`.
+ * A pin error and the library's own too-large error pass as they are.
  * @param {Response} res
+ * @param {string} method
+ * @param {string} url
  * @returns {Promise<string>}
  * @throws {TransportError} TRANSPORT_BODY_READ_FAILED, TRANSPORT_BODY_TOO_LARGE
  */
-async function readAnswer(res) {
+async function readAnswer(res, method, url) {
 	try {
 		return await readBodyText(res, MAX_BODY_BYTES);
 	} catch (err) {
 		const pinFailure = findTlsPinError(err);
 		if (pinFailure) throw pinFailure;
-		// By name and code, not by class: the error may come from another module copy.
-		if (isUnifiError(err)) throw err;
-		throw new TransportError("TRANSPORT_BODY_READ_FAILED", `reading the answer failed: ${describeFailure(err)}`);
+		if (err instanceof TransportError && err.code === "TRANSPORT_BODY_TOO_LARGE") throw err;
+		throw new TransportError(
+			"TRANSPORT_BODY_READ_FAILED",
+			`${describeRequest(method, url, res.status)}, reading the answer failed: ${describeFailure(err)}`
+		);
 	}
 }
 
@@ -612,14 +616,17 @@ export function createLegacyAuth(auth) {
 		return resolveUrl(siteDataFor(site), plan.endpoint, { id });
 	}
 
-	/** Parses a response body as JSON, tolerating an empty body. */
-	async function parseBody(res) {
-		const text = await readAnswer(res);
-		if (text.trim() === "") return null;
+	/** Parses a response body as JSON, tolerating an empty body. Gives the parsed body and the text it came from. */
+	async function parseBody(res, method, url) {
+		const text = await readAnswer(res, method, url);
+		if (text.trim() === "") return { body: null, text };
 		try {
-			return JSON.parse(text);
+			return { body: JSON.parse(text), text };
 		} catch {
-			throw new TransportError("TRANSPORT_BODY_UNPARSEABLE", `response body is not JSON: ${describeBody(text)}`);
+			throw new TransportError(
+				"TRANSPORT_BODY_UNPARSEABLE",
+				`${describeRequest(method, url, res.status)}, response body is not JSON: ${describeBody(text)}`
+			);
 		}
 	}
 
@@ -682,11 +689,11 @@ export function createLegacyAuth(auth) {
 			return send(site, plan, args, false);
 		}
 
-		const body = await parseBody(res);
+		const { body, text } = await parseBody(res, plan.method, requestUrl);
 		if (!res.ok) {
 			// The status line's reason phrase is the server's free text and is never used: the status number is in the message already.
 			const sentence = body?.meta?.msg ?? body?.message;
-			const message = sentence === undefined || sentence === null ? `${res.status}` : sentence;
+			const message = sentence === undefined || sentence === null ? describeBody(text) : sentence;
 			// A /v2/api/ error body carries the controller's code in `code` (`api.err.NoPermission`) and a numeric `errorCode`.
 			const v2 = requestUrl.includes("/v2/api/") ? v2CodesOf(body) : { controllerCode: null, v2ErrorCode: null };
 			const shaped = typeof body?.code === "string" && v2.controllerCode === body.code ? body.code : null;
@@ -1170,7 +1177,7 @@ export function createOfficialTransport(transport) {
 			dropBody(res);
 			throw shutdownRefusal({ dispatchedRoute: routeId });
 		}
-		const text = await readAnswer(res);
+		const text = await readAnswer(res, method, url);
 		if (!res.ok) {
 			const parsed = parseOfficialError(text);
 			throw tagRoute(
@@ -1182,7 +1189,10 @@ export function createOfficialTransport(transport) {
 		try {
 			return JSON.parse(text);
 		} catch {
-			throw new TransportError("TRANSPORT_BODY_UNPARSEABLE", `response body is not JSON: ${describeBody(text)}`);
+			throw new TransportError(
+				"TRANSPORT_BODY_UNPARSEABLE",
+				`${describeRequest(method, url, res.status)}, response body is not JSON: ${describeBody(text)}`
+			);
 		}
 	}
 
