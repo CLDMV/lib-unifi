@@ -24,7 +24,23 @@
 /** The characters that start a new part of the query or the fragment. */
 const SEPARATORS = "?#&;";
 /** A name that holds one of these (after the comparison form is made) says its value is secret. */
-const SECRET_NAMES = ["key", "token", "secret", "pass", "pwd", "auth", "sess", "sig", "cred", "cookie", "jwt", "bearer", "otp"];
+const SECRET_NAMES = [
+	"key",
+	"token",
+	"secret",
+	"pass",
+	"pwd",
+	"auth",
+	"sess",
+	"sig",
+	"cred",
+	"cookie",
+	"jwt",
+	"bearer",
+	"otp",
+	"hmac",
+	"psk"
+];
 /**
  * A name that is exactly one of these says its value is secret: sid and pw are short enough to sit inside harmless names; code
  * (an authorization code), ticket (a single sign-on ticket), assertion (a signed login statement) and pin carry a secret in a URL.
@@ -104,7 +120,7 @@ function isSecretName(decoded) {
 /**
  * True when a decoded text holds a variable with a secret name: it is split at the separators, and every piece that has an `=` is
  * judged by what stands before it.
- * @param {string} decoded
+ * @param {string} text
  * @returns {boolean}
  */
 function holdsSecretVariable(text) {

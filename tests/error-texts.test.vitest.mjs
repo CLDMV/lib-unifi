@@ -900,7 +900,7 @@ describe("a refused address shows its query and fragment, with the values of sec
 	});
 
 	test("an empty name is no name: the part follows the rule for a part without one", async () => {
-		const short = "sk_live_made_up_1";
+		const short = "sk_live_made_1";
 		const long = "sk_live_made_up_value_long";
 		expect(short.length).toBeLessThan(20);
 		expect(long.length).toBeGreaterThanOrEqual(20);
