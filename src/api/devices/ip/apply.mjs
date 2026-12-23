@@ -20,6 +20,7 @@ import { writeDeviceConfig } from "../../../lib/device-config.mjs";
 import { canonicalIpv4, isIpv4, repairedIpv4 } from "../../../lib/ipv4.mjs";
 import { normalizeMac } from "../../../lib/normalize/client.mjs";
 import { walkClientRowsForWrite, walkLegacyRows } from "../../../lib/crud.mjs";
+import { isList } from "../../../lib/transport/request.mjs";
 import { hasLegacySession } from "../../../lib/legacy-session.mjs";
 import { fixedIpUnavailable, resolveWriteTarget, writeFixedIp } from "../../../lib/fixed-ip.mjs";
 import { describeError, readApplyOptions, reservationIndex, validatePlan } from "../../../lib/devices/ip-plan.mjs";
@@ -141,7 +142,6 @@ export default async function apply(plan, options = {}) {
 	// A 2xx answer is a list only when the body is an array or an envelope whose `data` is an array. The walk unwraps a `null` body to `[]`,
 	// so the body as it came (`keepBody`) is what is checked, on every read: a string, a number, `{}`, a missing or non-array `data` and a
 	// `null` body all refuse before anything is written (nothing here can say what is reserved), and after a write they are a read failure.
-	const isList = (body) => Array.isArray(body) || (body !== null && typeof body === "object" && Array.isArray(body.data));
 	const readRecords = async () => {
 		let read;
 		try {

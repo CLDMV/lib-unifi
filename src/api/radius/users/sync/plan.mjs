@@ -51,6 +51,7 @@ import { buildSyncPlan, readDesired, readSyncOptions } from "../../../../lib/rad
  * @returns {Promise<{ version: 1, endpointVersion: string|null, family: string, prune: boolean, passwordsKnown: boolean, entries: object[], summary: object }>}
  * @throws {ValidationError} VALIDATION_SYNC_INPUT or VALIDATION_SYNC_OPTIONS
  * @throws {CapabilityError} when the legacy path is unavailable
+ * @throws {TransportError} TRANSPORT_BODY_UNPARSEABLE when the user list answers with something that is not a list (nothing is planned)
  */
 export default async function plan(users, options = {}) {
 	const read = readSyncOptions(options);
@@ -62,7 +63,7 @@ export default async function plan(users, options = {}) {
 		);
 	}
 	// The read goes through the shared walk and names the collection that answered: the plan is only good for that collection.
-	const { data: rows, family } = await listUsers({ withRow: true });
+	const { data: rows, family } = await listUsers({ withRow: true, strict: true });
 	const caps = await self.capabilities();
 	return buildSyncPlan({
 		desired,

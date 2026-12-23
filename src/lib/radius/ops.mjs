@@ -15,7 +15,8 @@
 
 import { legacyOnly, requireLegacy, walkRead, walkWrite } from "../crud.mjs";
 import { ROWS } from "../rows/table.mjs";
-import { ValidationError } from "../errors.mjs";
+import { TransportError, ValidationError } from "../errors.mjs";
+import { isList } from "../transport/request.mjs";
 import { radiusRows } from "../normalize/radius.mjs";
 
 /**
@@ -52,8 +53,10 @@ function pinOf(op, family) {
 
 /**
  * Reads the site's RADIUS users.
- * @param {{ family?: string|null, withRow?: boolean }} [options] `family` pins the read to one collection; `withRow` answers the walk's result
+ * @param {{ family?: string|null, withRow?: boolean, strict?: boolean }} [options] `family` pins the read to one collection; `withRow` answers the
+ *   walk's result; `strict` refuses an answer that is not a list (the sync's reads: `radius.users.list` itself does not pass it)
  * @returns {Promise<any[]|{ data: any[], row: { id: string, reason: string }, family: string }>} the rows
+ * @throws {TransportError} TRANSPORT_BODY_UNPARSEABLE when `strict` is set and the 2xx body is not a list
  */
 export async function listUsers(options = {}) {
 	await requireLegacy("radius.users");
@@ -61,8 +64,14 @@ export async function listUsers(options = {}) {
 		confine: CONFINE,
 		paged: false,
 		unavailable,
-		pin: pinOf("radius.users.list", options.family)
+		pin: pinOf("radius.users.list", options.family),
+		keepBody: options.strict === true
 	});
+	// The body as it came is checked: the unwrapped rows read a `null` body as an empty list and pass a string or `{}` on as it is, and the sync
+	// would plan every user as a create, or write against nothing, from an answer that said nothing about the users.
+	if (options.strict === true && !isList(result.body)) {
+		throw new TransportError("TRANSPORT_BODY_UNPARSEABLE", "the RADIUS user list answered with something that is not a list");
+	}
 	if (!options.withRow) return result.data;
 	return { data: result.data, row: result.row, family: ROWS.find((row) => row.id === result.row.id).family };
 }

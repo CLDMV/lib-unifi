@@ -33,3 +33,14 @@ export function envelopeData(body) {
 	if (body && typeof body === "object" && Array.isArray(body.data)) return body.data;
 	return body === null || body === undefined ? [] : body;
 }
+
+/**
+ * Whether a parsed 2xx body, as the transport returned it, is a list: an array, or an envelope whose `data` is an array. `null`, a string, a
+ * number, `{}` and an envelope with a missing or non-array `data` are not. `envelopeData` turns some of those into `[]` or passes them on, so
+ * a caller that must tell a real empty list from no list checks the body as it came with this.
+ * @param {any} body the parsed response body
+ * @returns {boolean}
+ */
+export function isList(body) {
+	return Array.isArray(body) || (body !== null && typeof body === "object" && Array.isArray(body.data));
+}
