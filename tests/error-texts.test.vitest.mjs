@@ -899,6 +899,9 @@ describe("a refused address shows its query and fragment, with the values of sec
 		await expectShown(`${BASE}/%E2%81%89token=${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/[redacted]`);
 		await expectShown(`${BASE}/%252525EF%252525BC%2525259Ftoken=${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/[redacted]`);
 		await expectShown(`${BASE}/p\uFF03token=${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/p[redacted]`);
+		// With the = encoded too, only the search for the hidden start finds the variable.
+		await expectShown(`${BASE}/%E2%81%89token%3D${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/[redacted]`);
+		await expectShown(`${BASE}/%252525EF%252525BC%2525259Ftoken%3D${S}`, "CONFIG_BASE_URL_PATH", `${BASE}/[redacted]`);
 		await expectShown(`${BASE}/?a%3Dtoken%3D${S}`, "CONFIG_BASE_URL_QUERY", `${BASE}/?[redacted]`);
 		await expectShown(`${BASE}/?a=1%3Dtoken%3D${S}`, "CONFIG_BASE_URL_QUERY", `${BASE}/?a=[redacted]`);
 	});
@@ -928,6 +931,8 @@ describe("a refused address shows its query and fragment, with the values of sec
 		expect(err).toMatchObject({ code: "CONFIG_BASE_URL_PATH" });
 		expectClean(err);
 		expect(err.message).toContain("[redacted]");
+		const early = `${BASE}/${"a".repeat(3000)}`;
+		await expectShown(`${early}!x%3Ftoken%3D${S}`, "CONFIG_BASE_URL_PATH", `${early}[redacted]`);
 	});
 
 	test("an at sign whose digits are escaped again still hides the whole address", async () => {
