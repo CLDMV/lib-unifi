@@ -1,0 +1,136 @@
+/**
+ *
+ *	@Project: @cldmv/lib-unifi
+ *	@Filename: tests/login-failure-texts.test.vitest.mjs
+ *	@Date: 2026-12-23T00:00:00-08:00 (1798012800)
+ *	@Author: Shinrai <CLDMV>
+ *	@Email: <git+npm@cldmv.net>
+ *	-----
+ *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
+ *	@Last modified time: 2026-12-23T00:00:00-08:00 (1798012800)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview An answer that is not JSON and a login that fails name the request, the class and the code, and quote nothing that came from
+ * outside: not in the message, `attempts`, `toString()`, the stack, `util.inspect` or JSON. One row per place that builds such a text.
+ * Made-up secrets and documentation addresses only.
+ */
+
+import { inspect } from "node:util";
+import { beforeEach, describe, expect, test } from "vitest";
+import { createUnifi } from "@cldmv/lib-unifi";
+import { createLegacyAuth } from "../src/lib/auth-client.mjs";
+import { idLanes, rowCache, walkLog } from "../src/lib/session.mjs";
+import { officialRoutes, legacyRoutes, mockFetch, CONTROLLER } from "./helpers/routes.mjs";
+
+const SECRET = "made-up-secret-2b9c44";
+const PAGE = `<html><body>${SECRET}</body></html>`;
+const MAC = "00:00:5e:00:53:31";
+
+beforeEach(() => {
+	rowCache.clear();
+	walkLog.clear();
+	idLanes.clear();
+});
+
+/** The secret is in no printed form of the error. */
+function expectClean(err) {
+	expect(err.message).not.toContain(SECRET);
+	expect(JSON.stringify(err.attempts ?? [])).not.toContain(SECRET);
+	expect(String(err)).not.toContain(SECRET);
+	expect(err.toString()).not.toContain(SECRET);
+	expect(err.stack).not.toContain(SECRET);
+	expect(inspect(err, { showHidden: true, depth: null })).not.toContain(SECRET);
+	expect(JSON.stringify(err)).not.toContain(SECRET);
+}
+
+/** A fetch failure that quotes the secret, with a system code below it. */
+const failure = () =>
+	Object.assign(new TypeError(`request failed, token ${SECRET}`), {
+		cause: Object.assign(new Error(`connect failed ${SECRET}`), { code: "ECONNREFUSED" })
+	});
+
+/** The error a promise rejects with; a promise that resolves fails the row. */
+const rejection = (promise) =>
+	promise.then(
+		() => {
+			throw new Error("expected a rejection");
+		},
+		(err) => err
+	);
+
+/**
+ * Logs in against a console whose two login paths answer as given.
+ * @param {() => Response} consoleAnswer the UniFi OS login's answer (or throws)
+ * @param {() => Response} standaloneAnswer the standalone login's answer (or throws)
+ * @returns {Promise<Error>} the login's error
+ */
+function failedLogin(consoleAnswer, standaloneAnswer) {
+	const fetch = async (url) => (new URL(url).pathname === "/api/auth/login" ? consoleAnswer() : standaloneAnswer());
+	const auth = createLegacyAuth({
+		fetch,
+		credentials: { username: "digby", password: "doc-password" },
+		baseUrl: CONTROLLER,
+		site: "default",
+		timeoutMs: 1000,
+		loginTimeoutMs: 1000,
+		userAgent: "ua"
+	});
+	return rejection(auth.call("session.login"));
+}
+
+const refused = () => new Response("", { status: 401 });
+const throwing = () => {
+	throw failure();
+};
+
+describe("an answer that is not JSON", () => {
+	test("on a legacy request: the request and the status, none of the answer", async () => {
+		const record = { _id: "u9a2b3c4d5e64f7a8b9c0d1e2f3a4b5c", mac: MAC, name: "doc-client" };
+		const base = mockFetch([{ path: /\/rest\/user$/, body: { meta: { rc: "ok" }, data: [record] } }, ...legacyRoutes()]);
+		const fetch = (url, init = {}) =>
+			(init.method ?? "GET") === "PUT" ? Promise.resolve(new Response(PAGE, { status: 502 })) : base(url, init);
+		const unifi = await createUnifi({
+			baseUrl: CONTROLLER,
+			fetch,
+			credentials: { legacy: { username: "digby", password: "doc-password" } }
+		});
+		let found = await rejection(unifi.clients.fixed.ip.set(MAC, "198.51.100.71"));
+		while (found && found.code !== "TRANSPORT_BODY_UNPARSEABLE") found = found.cause;
+		expect(found?.message).toMatch(/^PUT \/\S* answered 502, response body is not JSON: a web page, \d+ characters \(not shown\)$/);
+		expectClean(found);
+		await unifi.slothlet.shutdown();
+	});
+
+	test("on an official request: the request and the status, none of the answer", async () => {
+		const base = mockFetch(officialRoutes());
+		const fetch = (url, init = {}) =>
+			(init.method ?? "GET") === "POST" ? Promise.resolve(new Response(PAGE, { status: 201 })) : base(url, init);
+		const unifi = await createUnifi({ baseUrl: CONTROLLER, fetch, credentials: { apiKey: "made-up-key-0002" } });
+		const err = await rejection(unifi.networks.create({ name: "Example" }));
+		expect(err.message).toMatch(/^POST \/\S* answered 201, response body is not JSON: a web page, \d+ characters \(not shown\)$/);
+		expectClean(err);
+		await unifi.slothlet.shutdown();
+	});
+});
+
+describe("a login that fails on both paths", () => {
+	test("the second login's failure is named by its class and code", async () => {
+		const err = await failedLogin(refused, throwing);
+		expect(err).toMatchObject({ name: "AuthError", code: "AUTH_LOGIN_FAILED" });
+		expect(err.attempts).toHaveLength(2);
+		expect(err.attempts[1]).toMatch(/^legacy login to \S+:8443\/api\/login failed: TypeError \(ECONNREFUSED\)$/);
+		expectClean(err);
+	});
+
+	test("the console login's failure is named by its class and code", async () => {
+		const err = await failedLogin(throwing, refused);
+		expect(err).toMatchObject({ name: "AuthError", code: "AUTH_LOGIN_FAILED" });
+		expect(err.attempts).toHaveLength(2);
+		expect(err.attempts[0]).toMatch(/^UniFi OS login to \S+\/api\/auth\/login failed: TypeError \(ECONNREFUSED\)$/);
+		expectClean(err);
+	});
+});

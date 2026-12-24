@@ -32,6 +32,7 @@
 
 import { AuthError, findTlsPinError } from "../../errors.mjs";
 import { cookieHeader, dropBody, setCookies } from "../../http.mjs";
+import { describeFailure } from "../../safe-text.mjs";
 
 /** The prefix a UniFi OS console serves its Network application under (the Network app is proxied). */
 export const UNIFI_OS_PREFIX = "/proxy/network/";
@@ -102,7 +103,7 @@ export async function loginAttempt({ fetch, baseUrl, username, password, loginTi
 		};
 	} catch (err) {
 		return {
-			error: new AuthError("AUTH_LOGIN_FAILED", `UniFi OS login to ${loginUrl} failed: ${err?.message ?? err}`),
+			error: new AuthError("AUTH_LOGIN_FAILED", `UniFi OS login to ${loginUrl} failed: ${describeFailure(err)}`),
 			pinError: findTlsPinError(err)
 		};
 	}

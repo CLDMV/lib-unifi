@@ -168,7 +168,7 @@ describe("the console login attempt (the UniFi OS driver's)", () => {
 			userAgent: "ua"
 		});
 		expect(out.session).toBeUndefined();
-		expect(out.error.message).toBe("UniFi OS login to https://console.example.com/api/auth/login failed: socket down");
+		expect(out.error.message).toBe("UniFi OS login to https://console.example.com/api/auth/login failed: Error");
 		expect(out.pinError).toBe(null);
 	});
 });
