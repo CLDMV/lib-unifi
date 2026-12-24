@@ -27,9 +27,6 @@ export { detectController } from "./lib/detect.mjs";
 // The credential-free check that an address is a UniFi controller: it too runs BEFORE `createUnifi`
 // (whose first request sends the API key or the login), so it is a named export of the entry.
 export { identifyController } from "./lib/identify.mjs";
-// What runs at one address, without a login (lib-unifi#59): the kind, and, on a console, the state of
-// each application. A named export of the entry too — it never sends a credential.
-export { discoverController } from "./lib/discover.mjs";
 // The SPKI-pinned fetch and the trust-on-first-use reader for self-signed controllers (CLDMV/lib-unifi#29): named exports of the entry too.
 export { createPinnedFetch } from "./lib/tls/pinned-fetch.mjs";
 export { readSpkiPin } from "./lib/tls/read-pin.mjs";
@@ -71,15 +68,13 @@ export { readSpkiPin } from "./lib/tls/read-pin.mjs";
  * Callers that embed the library (the Digby drivers) call the factory from
  * their own leaves.
  *
- * `detectController`, `identifyController` and `discoverController` are the other exports. `detectController`
+ * `detectController` and `identifyController` are the other exports. `detectController`
  * is an opt-in guess at the controller's address (the default gateway, or the `.1` of
  * the first non-internal IPv4 interface) for a caller that has no `baseUrl`.
  * `createUnifi` never calls it; an explicit `baseUrl` always wins. `identifyController`
  * sends no credential and reports whether an address looks like a UniFi OS console, a standalone
  * Network application, not UniFi, or unknown, so a guess can be confirmed before
- * `createUnifi` is given any credential. `discoverController` asks the few requests that can be
- * judged without a login and reports the kind, the applications of a console, the certificate when the
- * library read it itself, and the evidence of every request.
+ * `createUnifi` is given any credential.
  *
  * Composition is asynchronous (slothlet's module load is), so the factory is
  * async: `const unifi = await createUnifi({ ... })`.

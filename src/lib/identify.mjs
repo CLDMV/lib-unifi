@@ -97,7 +97,7 @@ const MAX_BODY_BYTES = 65536;
  * hang the probe nor replace a finished answer.
  * @param {{ cancel?: () => unknown, resume?: () => unknown } | null | undefined} target a stream, a reader or a Node stream
  */
-export function release(target) {
+function release(target) {
 	Promise.resolve()
 		.then(() => {
 			// A Node stream body (node-fetch v2, for one) has no cancel(): it is drained, so the underlying response can finish.
@@ -118,7 +118,7 @@ export function release(target) {
  * @param {AbortSignal} signal
  * @returns {{ promise: Promise<never>, dispose: () => void }}
  */
-export function deadlineFor(signal) {
+function deadlineFor(signal) {
 	let onAbort;
 	const promise = new Promise((_resolve, reject) => {
 		if (signal.aborted) return reject(signal.reason);
@@ -147,7 +147,7 @@ export function deadlineFor(signal) {
  * @param {Promise<never>} deadline rejects when the request's timeout fires
  * @returns {Promise<string>}
  */
-export async function readBounded(response, deadline) {
+async function readBounded(response, deadline) {
 	const body = response.body;
 	if (body && typeof body.getReader === "function") {
 		const reader = body.getReader();
@@ -214,7 +214,7 @@ export async function readBounded(response, deadline) {
  * @param {number} timeoutMs
  * @returns {Promise<{ status: number, response: Response, deadline: { promise: Promise<never>, dispose: () => void } } | { error: string }>}
  */
-export async function send(fetchFn, origin, path, timeoutMs) {
+async function send(fetchFn, origin, path, timeoutMs) {
 	const signal = AbortSignal.timeout(timeoutMs);
 	const deadline = deadlineFor(signal);
 	let pending;
@@ -261,7 +261,7 @@ export async function send(fetchFn, origin, path, timeoutMs) {
  * @param {{ status: number, response: Response, deadline: { promise: Promise<never>, dispose: () => void } }} sent
  * @returns {Promise<{ text: string } | { error: string }>}
  */
-export async function readText(sent) {
+async function readText(sent) {
 	try {
 		return { text: await readBounded(sent.response, sent.deadline.promise) };
 	} catch (err) {
@@ -272,13 +272,13 @@ export async function readText(sent) {
 }
 
 /**
- * True when a redirect's Location points at /manage on the same origin. (The Location is handed over
- * separately so a caller that already read the header need not hold the response.)
- * @param {string|undefined|null} location the answer's Location header, when it has one
- * @param {string} origin the origin the request was sent to, which a relative Location resolves against
+ * True when a redirect response's Location points at /manage on the same origin.
+ * @param {Response} response
+ * @param {string} origin
  * @returns {boolean}
  */
-export function redirectsToManage(location, origin) {
+function redirectsToManage(response, origin) {
+	const location = response.headers?.get?.("location");
 	if (typeof location !== "string" || location === "") return false;
 	try {
 		const target = new URL(location, origin);
@@ -403,7 +403,7 @@ async function identify({ fetchFn, origin, timeoutMs }) {
 		release(first.response.body);
 		first.deadline.dispose();
 		const redirected = rootStatus >= 300 && rootStatus <= 399;
-		rootIsManageRedirect = redirected && redirectsToManage(first.response.headers?.get?.("location"), origin);
+		rootIsManageRedirect = redirected && redirectsToManage(first.response, origin);
 		evidence.push({
 			signal: redirected ? "root-redirect-manage" : "root-ok",
 			path: rootPath,

@@ -17,7 +17,7 @@
  * @fileoverview The shared UniFi OS answer rules (lib-unifi#59): pure functions over one HTTP answer — so everything that decides from a
  * console's answers decides the same way. `identifyController` (src/lib/identify.mjs) decides `unifi-os`
  * from the start page and `/api/system`; the probe's `detect.host` (src/lib/auth-client.mjs) decides `udm`/`nvr` from the application
- * answers; `discoverController` (#59) reuses the same rules for its applications. Everything known here was seen on real devices without a
+ * answers. Everything known here was seen on real devices without a
  * login (lib-unifi#59, seen on a UniFi OS 6.0 console): the root start page carries `UNIFI_OS_MANIFEST` or
  * `<title>UniFi OS</title>`; `/api/system` answers JSON with a text `hardware.shortname`; an application the console answers `found` gives
  * `/proxy/<app>/api` with 401 and a JSON `error` object, and one it answers `not-found` gives the start page, the same as a made-up
@@ -118,7 +118,7 @@ const MANAGE_BASE = /<base\s+href=["']\/manage\/["']/i;
 /**
  * True when a body is the standalone Network application's own page: it names `/manage/` as its base, the mark the root of a
  * standalone controller carries while it starts. The mark is a judgement about the body only; the status is the caller's to check
- * (both callers read it on a 200 root).
+ * (the caller reads it on a 200 root).
  * @param {string} text the body, read through the caller's size limit
  * @returns {boolean}
  */
@@ -273,12 +273,11 @@ export function isProxyNotFoundAnywhere(status, text) {
  *
  * Rules 2 and 3 need the control to have answered with the start page; rule 1 needs no control. When the control answered anything else,
  * this console behaves in a way that has not been seen, and only the rules that need no control apply. `found` and `not-found` carry no
- * reason; every `unknown` names one. The reasons `not-asked` and `path-unverified` never come from here: the caller sets them, for the
- * applications it never asked and for those whose path is unverified (#59).
+ * reason; every `unknown` names one.
  * @param {Answer} answer the application's own answer
  * @param {Answer} control the control request's answer
  * @param {boolean} anotherFound whether another application of the same round is `found` by rule 2
- * @returns {{ state: "found"|"not-found"|"unknown", reason: "login-required"|"no-answer"|"server-error"|"not-asked"|"path-unverified"|"unrecognised"|null }}
+ * @returns {{ state: "found"|"not-found"|"unknown", reason: "login-required"|"no-answer"|"server-error"|"unrecognised"|null }}
  */
 export function appState(answer, control, anotherFound) {
 	if (answer.failed) return { state: "unknown", reason: "no-answer" };
