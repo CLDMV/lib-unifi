@@ -543,19 +543,11 @@ describe("the base URL is an origin, nothing more (lib-unifi#69 N1)", () => {
 		["a path", "https://192.0.2.1/manage"],
 		["a query", `${BASE}/?x=1`],
 		["a fragment", `${BASE}/#x`]
-	])("%s in BASE_URL is refused before anything is sent", async (_name, baseUrl) => {
+	])("%s in BASE_URL is dropped: the request goes to the frozen path on the origin", async (_name, baseUrl) => {
 		const { fetch, calls } = mockFetch();
-		await expect(
-			recorder.recordProtectOnly({
-				fetch,
-				baseUrl,
-				site: SITE,
-				credentials: { ...CREDENTIALS },
-				outDir: join(scratch, "out"),
-				log: () => {}
-			})
-		).rejects.toThrow(/^BASE_URL is not a valid http\(s\) URL/);
-		expect(calls).toHaveLength(0);
+		const ask = recorder.protectSender({ fetch, baseUrl, site: SITE, credentials: { ...CREDENTIALS } });
+		await ask("network-api", { variant: "no-login" });
+		expect(calls[0].url).toBe(`${BASE}/proxy/network/api`);
 	});
 
 	test("a trailing slash is accepted and the request goes to the origin", async () => {

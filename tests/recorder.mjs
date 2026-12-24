@@ -43,6 +43,8 @@
  *   npm run record -- --site <site>     # a site other than "default"
  *
  * The env file holds BASE_URL, UNIFI_USERNAME, PASSWORD, UNIFI_SPKI_PIN and (for the official reads) API_KEY, one `NAME=value` per line.
+ * BASE_URL is an IP address or a name, with a port if needed, or http(s)://host[:port]; `consoleAddress` builds the address from it,
+ * and a terminal is shown it before any login is sent.
  * BASE_URL and SITE may also arrive as --base-url / --site arguments; the credentials come from the environment ONLY,
  * never argv, where they would show in `ps` (review N-B). They are used in memory only.
  *
@@ -305,20 +307,44 @@ function indexMeta({ sysinfo = null, official = null, sites = null, status = nul
 }
 
 /**
- * The origin a run talks to: a valid http(s) URL that is nothing but an origin — a path, a query or a fragment is refused, so the
- * frozen paths are the only paths a request can carry (lib-unifi#69 N1) — or the fixed refusal (never the value echoed).
+ * The address a run talks to, built from what was entered (both modes, and the pin read): `<scheme>://<host>[:port]` and nothing else.
+ * A path, a query, a fragment and a login in the value are dropped: never used, never printed. Without a scheme it is https, and the
+ * host must then be an IP address, `localhost` or a name with a dot — a single bare word (a password pasted by mistake, say) is
+ * refused before anything is looked up. The refusal is a fixed message: the value is never echoed.
+ * @param {unknown} value what was entered
+ * @returns {string} the origin
+ * @throws {Error} when the value holds no usable host, or a scheme other than http or https
  */
-function originOf(baseUrl) {
-	const parsed = (() => {
+export function consoleAddress(value) {
+	const parse = (candidate) => {
 		try {
-			return new URL(String(baseUrl));
+			return new URL(candidate);
 		} catch {
 			return null;
 		}
-	})();
-	if (!parsed || !/^https?:$/.test(parsed.protocol) || parsed.pathname !== "/" || parsed.search !== "" || parsed.hash !== "")
+	};
+	const text = String(value ?? "")
+		.replace(/[\t\n\r]/g, "")
+		.trim();
+	const typed = /^[a-z][a-z0-9+.-]*:[\\/]{2}/i.test(text);
+	const url = parse(typed ? text : `https://${text}`);
+	// The host as it was typed, read under a scheme that leaves it alone: `12345` under https is an IPv4 address.
+	const host = typed ? "" : (parse(`x://${text.replaceAll("\\", "/")}`)?.hostname ?? "");
+	const isHost = typed || host.startsWith("[") || /^localhost\.?$/i.test(host) || /[^.]\.[^.]/.test(host);
+	// A host called `http` or `https` is a scheme typed twice.
+	if (!url || !isHost || !/^https?:$/.test(url.protocol) || /^https?$/.test(url.hostname) || url.port === "0")
 		throw fixedError("BASE_URL is not a valid http(s) URL (expected https://host[:port])");
-	return parsed.origin;
+	return url.origin;
+}
+
+/**
+ * Shows the address a login is about to go to, on a terminal only: a redirected or piped run writes nothing, so the address never
+ * lands in a file.
+ * @param {string} address from `consoleAddress`
+ * @param {{ isTTY?: boolean, write: (text: string) => unknown }} terminal
+ */
+function showAddress(address, terminal) {
+	if (terminal.isTTY) terminal.write(`recorder: the console address is ${address}\n`);
 }
 
 /**
@@ -361,22 +387,33 @@ function sessionCookieOf(response) {
  * Runs the recorder: logs in, sends the fixed list of reads, scrubs and writes each answer.
  * @param {object} options
  * @param {typeof fetch} options.fetch the fetch to send with (a mock in the tests)
- * @param {string} options.baseUrl the console's origin, e.g. https://192.0.2.1
+ * @param {string} options.baseUrl the console's address, in any form `consoleAddress` takes
  * @param {string} [options.site] the legacy site name (default `default`)
  * @param {{ username: string, password: string, apiKey?: string|null }} options.credentials
  * @param {string} options.outDir where the scrubbed answers are written
  * @param {number} [options.timeoutMs] how long one request (the login and every read) may take before it is given up on (default 30000)
  * @param {(line: string) => void} [options.log] progress lines (never carry a URL, an id or an answer)
+ * @param {{ isTTY?: boolean, write: (text: string) => unknown }} [options.terminal] where the address is shown, if it is a terminal (default stderr)
  * @returns {Promise<{ method: string, lane: "login"|"legacy"|"official", pattern: string, url: string }[]>} every request sent, in order
  * @throws {Error} on bad arguments or a failed login (before any read)
  */
-export async function record({ fetch: send, baseUrl, site = "default", credentials, outDir, timeoutMs = 30000, log = console.log }) {
+export async function record({
+	fetch: send,
+	baseUrl,
+	site = "default",
+	credentials,
+	outDir,
+	timeoutMs = 30000,
+	log = console.log,
+	terminal = process.stderr
+}) {
 	if (typeof send !== "function") throw fixedError("record() needs a fetch");
 	if (!baseUrl || !credentials?.username || !credentials?.password)
 		throw fixedError("record() needs baseUrl and credentials.username/password");
-	const base = originOf(baseUrl);
+	const base = consoleAddress(baseUrl);
 	const siteSegment = segment(site);
 	if (!siteSegment) throw fixedError("record() needs a site that is a plain name");
+	showAddress(base, terminal);
 	const limited = limiter(send, timeoutMs);
 	const scrubber = createScrubber();
 	const requests = [];
@@ -660,7 +697,7 @@ const PROTECT_VARIANTS = new Set(["no-login", "session", "key"]);
  * once per run; no ask is retried. After the login a run sends at most `PROTECT_BUDGET` requests.
  * @param {object} options
  * @param {typeof fetch} options.fetch the fetch to send with (a mock in the tests)
- * @param {string} options.baseUrl the console's origin
+ * @param {string} options.baseUrl the console's address, in any form `consoleAddress` takes
  * @param {string} [options.site] the legacy site name (default `default`)
  * @param {{ username: string, password: string, apiKey?: string|null }} [options.credentials]
  * @param {number} [options.timeoutMs]
@@ -669,7 +706,7 @@ const PROTECT_VARIANTS = new Set(["no-login", "session", "key"]);
  */
 export function protectSender({ fetch: send, baseUrl, site = "default", credentials = {}, timeoutMs = 30000 }) {
 	if (typeof send !== "function") throw fixedError("protectSender() needs a fetch");
-	const base = originOf(baseUrl);
+	const base = consoleAddress(baseUrl);
 	const siteSegment = segment(site);
 	if (!siteSegment) throw fixedError("protectSender() needs a site that is a plain name");
 	const limited = limiter(send, timeoutMs);
@@ -756,12 +793,13 @@ export function protectSender({ fetch: send, baseUrl, site = "default", credenti
  * refused too) — the note then says the Protect bootstrap's field names still need the owner's look.
  * @param {object} options
  * @param {typeof fetch} options.fetch the fetch to send with (a mock in the tests)
- * @param {string} options.baseUrl the console's origin, e.g. https://192.0.2.1
+ * @param {string} options.baseUrl the console's address, in any form `consoleAddress` takes
  * @param {string} [options.site] the legacy site name (default `default`)
  * @param {{ username: string, password: string, apiKey?: string|null }} options.credentials
  * @param {string} options.outDir where index.json is written
  * @param {number} [options.timeoutMs] how long one request may take before it is given up on (default 30000)
  * @param {(line: string) => void} [options.log] progress lines (never carry a URL, an id or an answer)
+ * @param {{ isTTY?: boolean, write: (text: string) => unknown }} [options.terminal] where the address is shown, if it is a terminal (default stderr)
  * @returns {Promise<{ method: string, lane: string, pattern: string, url: string }[]>} every request sent, in order
  * @throws {Error} on bad arguments or a failed login (before any read)
  */
@@ -772,15 +810,17 @@ export async function recordProtectOnly({
 	credentials,
 	outDir,
 	timeoutMs = 30000,
-	log = console.log
+	log = console.log,
+	terminal = process.stderr
 }) {
 	if (typeof send !== "function") throw fixedError("recordProtectOnly() needs a fetch");
 	if (!baseUrl || !credentials?.username || !credentials?.password)
 		throw fixedError("recordProtectOnly() needs baseUrl and credentials.username/password");
-	const base = originOf(baseUrl);
+	const base = consoleAddress(baseUrl);
 	const siteSegment = segment(site);
 	if (!siteSegment) throw fixedError("recordProtectOnly() needs a site that is a plain name");
-	const ask = protectSender({ fetch: send, baseUrl, site, credentials, timeoutMs });
+	const ask = protectSender({ fetch: send, baseUrl: base, site, credentials, timeoutMs });
+	showAddress(base, terminal);
 	const reads = [];
 	const requests = [];
 	// The plan: every read first without a login — the comparison with the session asks is the point — then the login, then every
@@ -1027,7 +1067,10 @@ async function main() {
 	const protect = process.argv.slice(2).includes("--protect");
 	const usage = () => {
 		console.error(
-			"usage: BASE_URL=<url> UNIFI_USERNAME=<u> PASSWORD=<p> [API_KEY=<k>] [UNIFI_SPKI_PIN=<pin>] node tests/recorder.mjs [--site <s>] [--protect]"
+			"usage: BASE_URL=<address> UNIFI_USERNAME=<u> PASSWORD=<p> [API_KEY=<k>] [UNIFI_SPKI_PIN=<pin>] node tests/recorder.mjs [--site <s>] [--protect]"
+		);
+		console.error(
+			"BASE_URL: an IP address or a name with a dot, with a port if needed (https), or http(s)://host[:port]; anything after the host is dropped"
 		);
 		console.error("or put those lines in the recorder env file and run `npm run record`");
 		process.exit(1);
@@ -1040,6 +1083,14 @@ async function main() {
 			process.exit(1);
 		}
 	}
+	// The address is built once, here, for the pin read and the run alike.
+	let address;
+	try {
+		address = consoleAddress(baseUrl);
+	} catch (err) {
+		console.error(describeError(err));
+		process.exit(1);
+	}
 	if (insecure) {
 		if (pinsOf(process.env).length > 0) {
 			console.error("--insecure-skip-pin and UNIFI_SPKI_PIN are both set; remove one");
@@ -1050,7 +1101,7 @@ async function main() {
 		);
 	} else if (pinsOf(process.env).length === 0) {
 		// Before the credentials are even looked at: the answer is the key to pin, and no request goes out.
-		process.exit(await printObservedPin(baseUrl));
+		process.exit(await printObservedPin(address));
 	}
 	if (!username || !password) usage();
 	let send;
@@ -1064,7 +1115,7 @@ async function main() {
 	try {
 		const options = {
 			fetch: send,
-			baseUrl,
+			baseUrl: address,
 			site: arg("site", "SITE") || "default",
 			credentials: { username, password, apiKey },
 			outDir: arg("out-dir", "OUT_DIR") || join(root, "tmp", "fixtures-recorded")
