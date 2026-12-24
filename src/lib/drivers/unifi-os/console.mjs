@@ -129,7 +129,7 @@ export function isManagePage(text) {
 /**
  * True when a parsed `/status` body has the status shape a standalone Network application serves without a login: a `meta` object
  * with `up` (a boolean, as unpoller's `FlexBool` also takes the strings "true"/"false"). This is the "known shape" the standalone
- * arm of the kind decision reads (lib-unifi#59); `identifyController` used the same shape before this file existed.
+ * check reads (`identifyController`).
  * @param {unknown} parsed
  * @returns {boolean}
  */

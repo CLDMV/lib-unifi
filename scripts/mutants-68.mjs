@@ -90,7 +90,7 @@ const MUTANTS = [
 	{
 		name: "#68: the BatchError message quotes the cause again",
 		file: "src/lib/walk.mjs",
-		from: "`${label} stopped at row ${index + 1} of ${batchSize}; created before it: ${named}`",
+		from: "`${label} stopped at row ${index + 1} of ${batchSize}${why}; created before it: ${named}`",
 		to: '`${label} stopped at row ${index + 1} of ${batchSize}; created before it: ${named}: ${next.error?.message ?? ""}`',
 		tests: ["tests/radius-unparseable-answer.test.vitest.mjs"]
 	},

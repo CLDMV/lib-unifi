@@ -47,7 +47,10 @@ import { ROWS } from "./rows/table.mjs";
 import { orderRows } from "./select.mjs";
 import { classify, envelopeError } from "./classify.mjs";
 import { epochToken, rowCache, walkLog } from "./session.mjs";
-import { BatchError, CapabilityError, ValidationError } from "./errors.mjs";
+import { BatchError, CapabilityError, ValidationError, isUnifiError } from "./errors.mjs";
+
+/** The failures whose whole message the library writes (the request, the failure's class and code): a batch's error may quote these. */
+const OWN_TEXT_FAILURES = ["TRANSPORT_REQUEST_FAILED", "TRANSPORT_BODY_READ_FAILED"];
 
 /** Whether a row is a read (anything else is a write whose state can be unknown after a failure). */
 const isRead = (row) => row.kind === "read" || row.kind === "read-command";
@@ -404,9 +407,10 @@ async function runWalk(op, options = {}) {
 						const created = bodies.map((b, i) => ({ index: i, ...(options.batch.summarize?.(b, i) ?? {}) }));
 						const named = created.map((entry) => entry.name ?? `#${entry.index + 1}`).join(", ");
 						const label = options.batch.label ?? "batch";
-						// The console's own text is never quoted here (it can echo passwords): it stays on the cause's non-enumerable `body`
+						// A transport failure is quoted, its text is the library's own. The console's text is never quoted here (it can echo passwords): it stays on the cause's non-enumerable `body`
 						// (the message a RADIUS leaf fixes, the raw text an unparseable answer leaves on `error.body`).
-						const batchError = new BatchError(`${label} stopped at row ${index + 1} of ${batchSize}; created before it: ${named}`, {
+						const why = OWN_TEXT_FAILURES.some((code) => isUnifiError(next.error, code)) ? ` (${next.error.message})` : "";
+						const batchError = new BatchError(`${label} stopped at row ${index + 1} of ${batchSize}${why}; created before it: ${named}`, {
 							created,
 							failedIndex: index,
 							total: batchSize,

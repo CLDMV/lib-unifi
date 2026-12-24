@@ -15,7 +15,8 @@
 
 /**
  * @fileoverview An answer that is not JSON and a login that fails name the request, the class and the code, and quote nothing that came from
- * outside: not in the message, `attempts`, `toString()`, the stack, `util.inspect` or JSON. One row per place that builds such a text.
+ * outside: not in the message, `attempts`, `toString()`, the stack, `util.inspect` or JSON. One row per place that builds such a text,
+ * and one for a batch's own message, which quotes a transport failure.
  * Made-up secrets and documentation addresses only.
  */
 
@@ -132,5 +133,35 @@ describe("a login that fails on both paths", () => {
 		expect(err.attempts).toHaveLength(2);
 		expect(err.attempts[0]).toMatch(/^UniFi OS login to \S+\/api\/auth\/login failed: TypeError \(ECONNREFUSED\)$/);
 		expectClean(err);
+	});
+});
+
+describe("a batch that stops on a failed transport", () => {
+	test("the batch's error names the transport failure by class and code", async () => {
+		const base = mockFetch(legacyRoutes({ login: "legacy", sysinfo: null, sites: false }));
+		let posts = 0;
+		const fetch = async (url, init = {}) => {
+			if ((init.method ?? "GET") === "POST" && !new URL(url).pathname.endsWith("/login")) {
+				posts += 1;
+				if (posts === 2) return new Response(new ReadableStream({ start: (controller) => controller.error(failure()) }));
+			}
+			return base(url, init);
+		};
+		const unifi = await createUnifi({
+			baseUrl: CONTROLLER,
+			fetch,
+			credentials: { legacy: { username: "digby", password: "doc-password" } }
+		});
+		const rows = [
+			{ name: "doc-user-1", x_password: "example-pass-1" },
+			{ name: "doc-user-2", x_password: "example-pass-2" }
+		];
+		const err = await rejection(unifi.radius.users.create(rows));
+		expect(err).toMatchObject({ name: "BatchError", code: "BATCH_PARTIAL", failedIndex: 1 });
+		expect(err.message).toMatch(
+			/stopped at row 2 of 2 \(POST \S+ answered 200, reading the answer failed: TypeError \(ECONNREFUSED\)\); created before it: doc-user-1$/
+		);
+		expectClean(err);
+		await unifi.slothlet.shutdown();
 	});
 });
