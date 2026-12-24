@@ -323,6 +323,8 @@ export function consoleAddress(value) {
 			return null;
 		}
 	};
+	// A name with a dot: text on both sides of it.
+	const dotted = (name) => /[^.]\.[^.]/.test(name);
 	const text = String(value ?? "")
 		.replace(/[\t\n\r]/g, "")
 		.trim();
@@ -330,7 +332,8 @@ export function consoleAddress(value) {
 	const url = parse(typed ? text : `https://${text}`);
 	// The host as it was typed, read under a scheme that leaves it alone: `12345` under https is an IPv4 address.
 	const host = typed ? "" : (parse(`x://${text.replaceAll("\\", "/")}`)?.hostname ?? "");
-	const isHost = typed || host.startsWith("[") || /^localhost\.?$/i.test(host) || /[^.]\.[^.]/.test(host);
+	// Dotted both as typed and as read: an invisible character after the last dot is gone once it is read.
+	const isHost = typed || host.startsWith("[") || /^localhost\.?$/i.test(host) || (dotted(host) && dotted(url?.hostname ?? ""));
 	// A host called `http` or `https` is a scheme typed twice.
 	if (!url || !isHost || !/^https?:$/.test(url.protocol) || /^https?$/.test(url.hostname) || url.port === "0")
 		throw fixedError("BASE_URL is not a valid http(s) URL (expected https://host[:port])");
@@ -338,7 +341,7 @@ export function consoleAddress(value) {
 }
 
 /**
- * Shows the address a login is about to go to, on a terminal only: a redirected or piped run writes nothing, so the address never
+ * Shows the address a run is about to connect to, on a terminal only: a redirected or piped run writes nothing, so the address never
  * lands in a file.
  * @param {string} address from `consoleAddress`
  * @param {{ isTTY?: boolean, write: (text: string) => unknown }} terminal
@@ -1026,10 +1029,13 @@ export function createFetch(env = process.env, { insecure = false } = {}) {
 /**
  * The no-pin run: reads the key the console presents (a handshake only, no HTTP request, no credential) and prints what the
  * maintainer needs to pin it.
- * @param {string} baseUrl
+ * @param {string} baseUrl from `consoleAddress`
+ * @param {{ isTTY?: boolean, write: (text: string) => unknown }} [terminal] where the address is shown, if it is a terminal (default stderr)
  * @returns {Promise<number>} the exit code: 2 once the key is printed, 1 when it could not be read
  */
-async function printObservedPin(baseUrl) {
+export async function printObservedPin(baseUrl, terminal = process.stderr) {
+	// The key to pin is this host's: the maintainer sees which before it is read.
+	showAddress(baseUrl, terminal);
 	let found;
 	try {
 		found = await readSpkiPin({ baseUrl });

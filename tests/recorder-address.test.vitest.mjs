@@ -121,6 +121,7 @@ describe("what may be entered", () => {
 		"unifi",
 		"unifi:8443",
 		"unifi.",
+		"unifi.\u00ad",
 		".unifi",
 		"12345",
 		"2001:db8::5",
@@ -227,6 +228,17 @@ describe("on the command line, with stderr not a terminal", () => {
 		expect(code, output).toBe(2);
 		expect(output).toContain(own.pin);
 		expect(output).not.toContain("127.0.0.1");
+	});
+
+	test("the pin read shows a terminal the address before it connects", async () => {
+		const before = server.stats.connections;
+		const shown = [];
+		const code = await recorder.printObservedPin(server.url, {
+			isTTY: true,
+			write: (text) => shown.push([text, server.stats.connections])
+		});
+		expect(code).toBe(2);
+		expect(shown).toEqual([[`recorder: the console address is ${server.url}\n`, before]]);
 	});
 
 	test("a single word is refused before the pin read, and is not printed", async () => {
