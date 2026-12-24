@@ -104,7 +104,8 @@ describe("what may be entered", () => {
 		["https://10.0.0.5@evil.example", "https://evil.example"],
 		["10.0.0.5@evil.example", "https://evil.example"],
 		["https://unifi.example.com\\@evil.example", "https://unifi.example.com"],
-		["bücher.example.com", "https://xn--bcher-kva.example.com"]
+		["bücher.example.com", "https://xn--bcher-kva.example.com"],
+		["//unifi.example.com", "https://unifi.example.com"]
 	])("%j is read as %s", (value, address) => {
 		expect(recorder.consoleAddress(value)).toBe(address);
 	});
@@ -154,6 +155,18 @@ describe.each(MODES)("%s", (_title, mode) => {
 		expect(sent.length).toBeGreaterThan(1);
 		expect(events[0]).toEqual(["shown", SHOWN]);
 		expect(events.filter(([kind]) => kind === "shown")).toHaveLength(1);
+	});
+
+	test.each([
+		["https://10.0.0.5@evil.example", "https://evil.example"],
+		["https://unifi.example.com\\@evil.example", "https://unifi.example.com"],
+		["https://unifi.exa\tmple.com", "https://unifi.example.com"],
+		["bücher.example.com", "https://xn--bcher-kva.example.com"]
+	])("%j goes where it is shown: %s", async (baseUrl, address) => {
+		const { events, sent } = await run(mode, { baseUrl });
+		expect(events[0]).toEqual(["shown", `recorder: the console address is ${address}\n`]);
+		expect(sent.length).toBeGreaterThan(1);
+		for (const { url } of sent) expect(url.startsWith(`${address}/`), url).toBe(true);
 	});
 
 	test("without a terminal nothing is shown", async () => {
@@ -223,8 +236,8 @@ describe("on the command line, with stderr not a terminal", () => {
 		expect(output).not.toContain("127.0.0.1");
 	});
 
-	test("the pin read takes an address without a scheme too", async () => {
-		const { code, output } = await runCli({ BASE_URL: bare() });
+	test("the pin read takes the built address, not what was entered", async () => {
+		const { code, output } = await runCli({ BASE_URL: `${server.url}/planted-path` });
 		expect(code, output).toBe(2);
 		expect(output).toContain(own.pin);
 		expect(output).not.toContain("127.0.0.1");

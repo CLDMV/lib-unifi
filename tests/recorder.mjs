@@ -331,7 +331,7 @@ export function consoleAddress(value) {
 	const typed = /^[a-z][a-z0-9+.-]*:[\\/]{2}/i.test(text);
 	const url = parse(typed ? text : `https://${text}`);
 	// The host as it was typed, read under a scheme that leaves it alone: `12345` under https is an IPv4 address.
-	const host = typed ? "" : (parse(`x://${text.replaceAll("\\", "/")}`)?.hostname ?? "");
+	const host = typed ? "" : (parse(`x://${text.replaceAll("\\", "/").replace(/^\/+/, "")}`)?.hostname ?? "");
 	// Dotted both as typed and as read: an invisible character after the last dot is gone once it is read.
 	const isHost = typed || host.startsWith("[") || /^localhost\.?$/i.test(host) || (dotted(host) && dotted(url?.hostname ?? ""));
 	// A host called `http` or `https` is a scheme typed twice.
