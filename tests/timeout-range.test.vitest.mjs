@@ -2,12 +2,12 @@
  *
  *	@Project: @cldmv/lib-unifi
  *	@Filename: tests/timeout-range.test.vitest.mjs
- *	@Date: 2026-12-09T16:30:00-08:00 (1796862600)
+ *	@Date: 2026-12-09T14:31:40-08:00 (1796855500)
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-12-09T16:30:00-08:00 (1796862600)
+ *	@Last modified time: 2026-12-19T18:02:51-08:00 (1797732171)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *

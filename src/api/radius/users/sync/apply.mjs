@@ -72,6 +72,7 @@ const cloneAnswer = (body) => (body !== null && typeof body === "object" ? struc
  *   `ok` is true only when every written entry applied
  * @throws {ValidationError} VALIDATION_PLAN_INVALID, VALIDATION_PLAN_OPTIONS or VALIDATION_SYNC_INPUT
  * @throws {CapabilityError} when the legacy path is unavailable
+ * @throws {TransportError} TRANSPORT_BODY_UNPARSEABLE when the user list read (the same read for a dry run) answers with something that is not a list, or with a list in which a row is not an object with a `name` string; nothing was written
  */
 export default async function apply(plan, users, options = {}) {
 	const { dryRun, batchSize, continueOnError } = readSyncApplyOptions(options);
@@ -93,7 +94,7 @@ export default async function apply(plan, users, options = {}) {
 	}
 	// Every call below is pinned to the collection the plan was read from: nothing walks to another one (a plan's ids and diff belong to it).
 	const family = checked.family;
-	const rows = await listUsers({ family });
+	const rows = await listUsers({ family, strict: true });
 	const present = Array.isArray(rows) ? rows.filter((row) => row && typeof row === "object" && !Array.isArray(row)) : [];
 	const byId = new Map(present.filter((row) => typeof row._id === "string").map((row) => [row._id, row]));
 	const holders = new Map();

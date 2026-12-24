@@ -47,7 +47,8 @@ import {
 	isStartPage,
 	isStatusShape
 } from "./drivers/unifi-os/console.mjs";
-import { failureName, readText, redirectsToManage, send } from "./identify.mjs";
+import { readText, redirectsToManage, send } from "./identify.mjs";
+import { failureName } from "./safe-text.mjs";
 
 /** The whole call's time limit: when it runs out, what was learned is returned and the rest is `no-answer`. */
 const WHOLE_CALL_MS = 15000;

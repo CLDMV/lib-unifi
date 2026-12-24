@@ -2,12 +2,12 @@
  *
  *	@Project: @cldmv/lib-unifi
  *	@Filename: tests/protect-bootstrap-path.test.vitest.mjs
- *	@Date: 2026-12-12T11:00:00-08:00 (1797102000)
+ *	@Date: 2026-12-12T08:34:47-08:00 (1797093287)
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-12-12T11:00:00-08:00 (1797102000)
+ *	@Last modified time: 2026-12-19T18:02:47-08:00 (1797732167)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *

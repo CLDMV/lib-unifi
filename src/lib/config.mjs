@@ -14,7 +14,7 @@
  */
 
 import { ConfigError } from "./errors.mjs";
-import { redactUserinfo } from "./redact.mjs";
+import { decodedHoldsAt, maskAddress } from "./mask-address.mjs";
 import { readSpkiPinsOption } from "./tls/pins.mjs";
 
 /**
@@ -50,12 +50,12 @@ const OFFICIAL_BASE_PATH_SHAPE = /^\/(?!\/)[A-Za-z0-9._~%!$&'()*+,;=:/-]*$|^\/$/
  * @returns {string} a path with no trailing slash
  * @throws {ConfigError} CONFIG_OFFICIAL_BASE_INVALID
  */
-function normalizeOfficialBase(value) {
+function normalizeOfficialBase(value, known = []) {
 	if (value === undefined || value === null) return OFFICIAL_BASE_PATH;
 	const text = typeof value === "string" ? value.trim() : null;
 	if (text === "") return OFFICIAL_BASE_PATH;
 	if (text === null || !OFFICIAL_BASE_PATH_SHAPE.test(text)) {
-		const shown = typeof value === "string" ? JSON.stringify(redactUserinfo(value)) : `a ${typeof value}`;
+		const shown = typeof value === "string" ? describeAddress(value, known) : `a ${typeof value}`;
 		throw new ConfigError(
 			"CONFIG_OFFICIAL_BASE_INVALID",
 			`officialBase must be a path that starts with a single "/" and holds no @, ?, #, backslash or whitespace: ${shown}`
@@ -97,7 +97,7 @@ export function normalizeTimeout(name, value, fallback) {
  * @throws {ConfigError} CONFIG_BASE_URL_REQUIRED, CONFIG_BASE_URL_INVALID, CONFIG_BASE_URL_USERINFO, CONFIG_BASE_URL_QUERY,
  *   CONFIG_BASE_URL_FRAGMENT, CONFIG_BASE_URL_SCHEME, CONFIG_BASE_URL_PATH
  */
-export function normalizeBaseUrl(rawBaseUrl) {
+export function normalizeBaseUrl(rawBaseUrl, known = []) {
 	assertBaseUrlGiven(rawBaseUrl);
 	let baseUrl = rawBaseUrl.trim();
 	if (!/^https?:\/\//i.test(baseUrl)) {
@@ -112,11 +112,9 @@ export function normalizeBaseUrl(rawBaseUrl) {
 	} catch {
 		throw new ConfigError("CONFIG_BASE_URL_INVALID", "baseUrl is not a usable URL (the value is not echoed: it may carry credentials)");
 	}
-	// Every echo below goes through the redaction (CLDMV/lib-unifi#18): userinfo
-	// is refused above all else, but a value that hides it somewhere the parser
-	// does not read as userinfo (a backslash form, an `@` in a query) must not
-	// carry it into a message either.
-	const shown = JSON.stringify(redactUserinfo(rawBaseUrl));
+	// Every echo below goes through describeAddress: a value that holds an at sign in any form is not shown at all, and in any other
+	// the values of variables with a secret name are masked.
+	const shown = () => describeAddress(rawBaseUrl, known);
 	// S-A2: a baseUrl that carries anything but an origin is refused. Userinfo
 	// would put a credential-looking value in every URL the library builds and
 	// leak it to logs; a query or a fragment has nothing to attach to; plain
@@ -128,24 +126,37 @@ export function normalizeBaseUrl(rawBaseUrl) {
 		);
 	}
 	if (parsed.search !== "") {
-		throw new ConfigError("CONFIG_BASE_URL_QUERY", `baseUrl must be the console origin only — a query is not supported: ${shown}`);
+		throw new ConfigError("CONFIG_BASE_URL_QUERY", `baseUrl must be the console origin only — a query is not supported: ${shown()}`);
 	}
 	if (parsed.hash !== "") {
-		throw new ConfigError("CONFIG_BASE_URL_FRAGMENT", `baseUrl must be the console origin only — a fragment is not supported: ${shown}`);
+		throw new ConfigError("CONFIG_BASE_URL_FRAGMENT", `baseUrl must be the console origin only — a fragment is not supported: ${shown()}`);
 	}
 	if (parsed.protocol !== "https:") {
 		throw new ConfigError(
 			"CONFIG_BASE_URL_SCHEME",
-			`baseUrl must be https — the API key and the login body must not cross plain http: ${shown}`
+			`baseUrl must be https — the API key and the login body must not cross plain http: ${shown()}`
 		);
 	}
 	// The origin only: the API prefixes are the library's own, so a baseUrl
 	// carrying a path has nothing to attach them to (review S-A) — an empty
 	// segment ("https://h//") is a path too (r6 nit).
 	if (parsed.pathname !== "" && parsed.pathname !== "/") {
-		throw new ConfigError("CONFIG_BASE_URL_PATH", `baseUrl must name the console origin only — a path is not supported: ${shown}`);
+		throw new ConfigError("CONFIG_BASE_URL_PATH", `baseUrl must name the console origin only — a path is not supported: ${shown()}`);
 	}
 	return parsed;
+}
+
+/**
+ * What every address refusal says about the address: only that it is not shown when the raw value holds an at sign in any form (a
+ * login can be in it), and otherwise the address as it came, in quotes, with the values of variables that have a secret name masked.
+ * The one rule for the scheme, path, query and fragment messages and for `officialBase`.
+ * @param {string} raw
+ * @param {string[]} known secrets the caller handed over, masked by value
+ * @returns {string}
+ */
+function describeAddress(raw, known) {
+	if (decodedHoldsAt(raw)) return "the address is not shown";
+	return JSON.stringify(maskAddress(raw, known));
 }
 
 /** Throws CONFIG_BASE_URL_REQUIRED unless `value` is a non-blank string. */
@@ -206,9 +217,10 @@ export function resolveConfig(raw = {}) {
 			"createUnifi requires a `fetch` (the library never opens sockets for a caller's fetch), or `tls.spkiPins` so it can build a pinned one"
 		);
 	}
-	const parsed = normalizeBaseUrl(raw.baseUrl);
+	const known = knownSecrets(raw);
+	const parsed = normalizeBaseUrl(raw.baseUrl, known);
 	const origin = parsed.origin;
-	const officialBase = normalizeOfficialBase(raw.officialBase);
+	const officialBase = normalizeOfficialBase(raw.officialBase, known);
 	const enrich = raw.enrich;
 	if (enrich !== undefined && typeof enrich !== "boolean") {
 		throw new ConfigError("CONFIG_ENRICH_INVALID", "`enrich` must be true or false");
@@ -240,6 +252,29 @@ export function resolveConfig(raw = {}) {
 }
 
 /**
+ * The secrets a refused address must not show, read from the configuration without running any of the caller's code: own data
+ * properties only, so a getter, a function (the credentials may be one) or an odd value counts as nothing known, and nothing throws.
+ * A session or a token does not exist yet at this point; only `credentials.apiKey` and `credentials.legacy.password` do.
+ * @param {unknown} raw
+ * @returns {string[]}
+ */
+function knownSecrets(raw) {
+	const own = (object, key) => {
+		if (object === null || typeof object !== "object") return undefined;
+		try {
+			const descriptor = Object.getOwnPropertyDescriptor(object, key);
+			return descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
+		} catch {
+			// A proxy whose trap throws: nothing is known.
+			return undefined;
+		}
+	};
+	const credentials = own(raw, "credentials");
+	const found = [own(credentials, "apiKey"), own(own(credentials, "legacy"), "password")];
+	return found.filter((value) => typeof value === "string").flatMap((value) => (value.trim() === value ? [value] : [value, value.trim()]));
+}
+
+/**
  * The settings half of `resolveConfig`, for callers that take a caller's fetch only.
  * @param {Parameters<typeof resolveConfig>[0]} [raw]
  * @returns {ReturnType<typeof resolveConfig>["settings"]}
@@ -257,11 +292,21 @@ export function normalizeConfig(raw = {}) {
  *
  * @param {{ credentials?: { apiKey?: string, legacy?: { username?: string, password?: string } } }} raw
  * @returns {{ apiKey: string|null, legacy: { username: string|null, password: string|null } }}
+ * @throws {ConfigError} CONFIG_API_KEY_INVALID: the key holds a character a header value cannot carry (the message never holds the key)
  */
 export function normalizeCredentials(raw = {}) {
 	const legacy = raw?.credentials?.legacy ?? {};
+	const apiKey =
+		typeof raw?.credentials?.apiKey === "string" && raw.credentials.apiKey.trim() !== "" ? raw.credentials.apiKey.trim() : null;
+	// A key is a header value: tab, printable ASCII and the characters up to U+00FF. Anything else is refused, and never echoed.
+	if (apiKey !== null && /[^\t\x20-\x7e\x80-\xff]/.test(apiKey)) {
+		throw new ConfigError(
+			"CONFIG_API_KEY_INVALID",
+			"credentials.apiKey holds a character a header value cannot carry (the value is not echoed)"
+		);
+	}
 	return {
-		apiKey: typeof raw?.credentials?.apiKey === "string" && raw.credentials.apiKey.trim() !== "" ? raw.credentials.apiKey.trim() : null,
+		apiKey,
 		legacy: {
 			username: typeof legacy.username === "string" && legacy.username.trim() !== "" ? legacy.username.trim() : null,
 			password: typeof legacy.password === "string" ? legacy.password : null

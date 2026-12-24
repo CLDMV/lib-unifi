@@ -40,9 +40,9 @@ export const MANAGE_PATH = "/manage";
  * answer's headers are read — the cookies and the CSRF token — and the body is released unread. The attempt holds no state: the closure
  * stores what it returns.
  * @param {{ fetch: typeof fetch, baseUrl: string, username: string, password: string, loginTimeoutMs: number, userAgent: string }} input
- * @returns {Promise<{ session: object } | { error: unknown, pinError: unknown }>} the session fields on success, else the error the
- *   caller reports (its own `AUTH_LOGIN_FAILED` for a refused login, the thrown error for a failed request) and a remembered pin
- *   mismatch (null when the failure was not one)
+ * @returns {Promise<{ session: object } | { error: unknown, pinError: unknown, url?: string }>} the session fields on success, else the error the
+ *   caller reports (its own `AUTH_LOGIN_FAILED` for a refused login, the thrown error for a failed request, with the `url` it was sent to)
+ *   and a remembered pin mismatch (null when the failure was not one)
  */
 export async function loginAttempt({ fetch, baseUrl, username, password, loginTimeoutMs, userAgent }) {
 	// The legacy fallback port is explicit: unifi-cli's legacy controllers answer on :8443.
@@ -87,6 +87,6 @@ export async function loginAttempt({ fetch, baseUrl, username, password, loginTi
 			pinError: null
 		};
 	} catch (err) {
-		return { error: err, pinError: findTlsPinError(err) };
+		return { error: err, pinError: findTlsPinError(err), url: loginUrl.toString() };
 	}
 }

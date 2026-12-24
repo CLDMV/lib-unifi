@@ -2,12 +2,12 @@
  *
  *	@Project: @cldmv/lib-unifi
  *	@Filename: tests/config-redaction.test.vitest.mjs
- *	@Date: 2026-12-09T14:30:00-08:00 (1796855400)
+ *	@Date: 2026-12-09T14:20:05-08:00 (1796854805)
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-12-09T14:30:00-08:00 (1796855400)
+ *	@Last modified time: 2026-12-19T18:02:23-08:00 (1797732143)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *

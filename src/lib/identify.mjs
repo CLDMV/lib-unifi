@@ -74,6 +74,7 @@
 
 import { resolveConfig } from "./config.mjs";
 import { findTlsPinError } from "./errors.mjs";
+import { failureName } from "./safe-text.mjs";
 import {
 	isConsoleSystemInfo,
 	isManagePage,
@@ -89,20 +90,6 @@ import { pinnedFetchFor } from "./tls/pinned-fetch.mjs";
 
 /** The most bytes read from any one response body. */
 const MAX_BODY_BYTES = 65536;
-/** A failure name is echoed only when it is plain letters (it comes from the injected fetch, not the server). */
-const SAFE_NAME = /^[A-Za-z]{1,64}$/;
-
-/**
- * The failure class to report: the error's `name` when it is 1-64 plain letters, otherwise "Error".
- * (`discoverController` shares the request plumbing below — the same bounded reads, deadline races and
- * release discipline — so a check of one address answers the same way in both.)
- * @param {unknown} err
- * @returns {string}
- */
-export function failureName(err) {
-	const name = err?.name;
-	return typeof name === "string" && SAFE_NAME.test(name) ? name : "Error";
-}
 
 /**
  * Releases a response body without waiting for it: the cancel is started in a microtask and any failure

@@ -15,7 +15,6 @@
 
 import { createHash } from "node:crypto";
 import { ConfigError } from "../errors.mjs";
-import { redactUserinfo } from "../redact.mjs";
 
 /**
  * @fileoverview SPKI pins: parsing, formatting and the `tls.spkiPins` option. A pin is the SHA-256 of a
@@ -103,7 +102,7 @@ export function parseSpkiPinList(list) {
 	copy.forEach((entry, index) => {
 		const digest = parseSpkiPin(entry);
 		if (digest === null) {
-			const shown = typeof entry === "string" ? JSON.stringify(redactUserinfo(entry.slice(0, 80))) : `a ${typeof entry}`;
+			const shown = typeof entry === "string" ? `a string of ${entry.length} characters (not shown)` : `a ${typeof entry}`;
 			throw new ConfigError(
 				"CONFIG_TLS_PIN_INVALID",
 				`tls.spkiPins[${index}] is not an SPKI pin (sha256/<base64>, bare base64, or 64 hex digits): ${shown}`

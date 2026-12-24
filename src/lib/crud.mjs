@@ -225,14 +225,17 @@ export async function officialPages(leafName, options = {}) {
 		if (body.data.length === 0 && offset < total) {
 			throw new TransportError("TRANSPORT_PAGE_INCOMPLETE", `empty page at offset ${offset} of ${total} while paging ${leafName}`);
 		}
-		for (const item of body.data) {
+		for (const [position, item] of body.data.entries()) {
 			if (idOf) {
 				const id = idOf(item);
 				if (id === undefined || id === null || id === "") {
 					throw new TransportError("TRANSPORT_PAGE_INCOMPLETE", `page at offset ${offset} of ${leafName} contains an item without an id`);
 				}
 				if (seen.has(id)) {
-					throw new TransportError("TRANSPORT_PAGE_REPEAT", `page at offset ${offset} of ${leafName} repeats id ${id}`);
+					throw new TransportError(
+						"TRANSPORT_PAGE_REPEAT",
+						`page at offset ${offset} of ${leafName} repeats an id (item ${position + 1} of the page)`
+					);
 				}
 				seen.add(id);
 			}
@@ -506,7 +509,7 @@ const slotsOf = (vars) => ({
  *   `stat/sta` or `rest/user` fields, like the fixed-IP write's id resolution)
  * @param {boolean} [options.keepBody] also answer `body`, the parsed body as the transport returned it, before the legacy envelope is unwrapped
  *   (`envelopeData` turns a `null` body into `[]`, so a caller that must tell a real empty list from no list reads `body`). Only
- *   `devices.ip.apply` passes it; without it the answer has no `body` key
+ *   `devices.ip.apply` and the RADIUS sync's reads (`listUsers` with `strict`) pass it; without it the answer has no `body` key
  * @returns {Promise<{ data: any, body?: any, lane: "official"|"legacy", row: { id: string, reason: string }, attempts: object[], skipped: object[], order: string[] }>}
  *   `data` is the answer after the row's handler (a legacy envelope unwrapped to its data array, official pages joined); a row with no
  *   handler, or a `raw` read, gives it as it came

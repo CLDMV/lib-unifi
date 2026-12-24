@@ -2,12 +2,12 @@
  *
  *	@Project: @cldmv/lib-unifi
  *	@Filename: tests/connection-cache-sources.test.vitest.mjs
- *	@Date: 2026-12-11T21:30:00-08:00 (1797053400)
+ *	@Date: 2026-12-11T20:59:27-08:00 (1797051567)
  *	@Author: Shinrai <CLDMV>
  *	@Email: <git+npm@cldmv.net>
  *	-----
  *	@Last modified by: Shinrai <CLDMV> (git+npm@cldmv.net)
- *	@Last modified time: 2026-12-11T21:30:00-08:00 (1797053400)
+ *	@Last modified time: 2026-12-19T18:02:23-08:00 (1797732143)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *

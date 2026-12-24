@@ -130,6 +130,7 @@ export { readSpkiPin } from "./lib/tls/read-pin.mjs";
  *   `capabilities()`, `networks.list()/.update()`, `clients.list()/
  *   clients.fixed.ip.set()`, `dns.records.list()`, `dns.forward.list()/.set()`.
  * @throws {ConfigError} (before `credentials` is resolved: a getter is never called for a refused config) on a missing baseUrl, a missing or non-function fetch with no `tls.spkiPins` (CONFIG_FETCH_REQUIRED), both a fetch and pins (CONFIG_TLS_PINS_WITH_FETCH), a bad `tls` or pin (CONFIG_TLS_INVALID, CONFIG_TLS_PINS_INVALID, CONFIG_TLS_PIN_INVALID), CONFIG_TIMEOUT_INVALID for a non-integer or above-2147483647 `timeoutMs` / `loginTimeoutMs`, or CONFIG_ENRICH_INVALID for an `enrich` that is not a boolean
+ * @throws {ConfigError} CONFIG_API_KEY_INVALID, once the credentials are resolved, for an `apiKey` that holds a character a header value cannot carry
  *
  * @example
  * import { createUnifi } from "@cldmv/lib-unifi";

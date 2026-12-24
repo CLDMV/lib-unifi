@@ -47,8 +47,19 @@ const DECODERS = {
 	"br": () => zlib.createBrotliDecompress()
 };
 
+/**
+ * The cause to pass on. A cause that holds the bytes received (`rawPacket`) is replaced by a new error with the same `code` and fixed
+ * text; every other cause is passed on as it is.
+ */
+function causeFor(cause) {
+	if (cause === null || typeof cause !== "object" || !("rawPacket" in cause)) return cause;
+	const safe = new Error("the answer is not valid HTTP (the bytes received are not kept)");
+	if (typeof cause.code === "string") safe.code = cause.code;
+	return safe;
+}
+
 /** A network failure in real fetch's shape. */
-const failed = (cause) => new TypeError("fetch failed", { cause });
+const failed = (cause) => new TypeError("fetch failed", { cause: causeFor(cause) });
 
 /**
  * What a request rejects with for an error from `https.request`: a pin error as a fresh copy of itself (a
@@ -195,8 +206,9 @@ function prepare(input, init) {
 	let url;
 	try {
 		url = new URL(input);
-	} catch (cause) {
-		throw new TypeError("Failed to parse URL", { cause });
+	} catch {
+		// The address is not passed on.
+		throw new TypeError("Failed to parse URL");
 	}
 	// As real fetch does: a URL with userinfo is refused (it would otherwise send Basic auth). The value is not echoed.
 	if (url.username !== "" || url.password !== "") {
@@ -223,8 +235,13 @@ function prepare(input, init) {
 	if (body !== undefined && body !== null && (method === "GET" || method === "HEAD")) {
 		throw new TypeError("Request with GET/HEAD method cannot have body");
 	}
-	// `Headers` validates names and values and joins duplicates.
-	const headers = Object.fromEntries(new Headers(init.headers).entries());
+	// `Headers` validates names and values and joins duplicates. A refusal says so without showing the name or the value.
+	let headers;
+	try {
+		headers = Object.fromEntries(new Headers(init.headers).entries());
+	} catch {
+		throw new TypeError("a request header is not valid: a name or a value is refused (it is not shown)");
+	}
 	// Only a real AbortSignal: a look-alike would pass here and then fail inside an event handler once a request exists.
 	const signal = init.signal ?? null;
 	if (signal !== null && !(signal instanceof AbortSignal)) {
@@ -268,7 +285,7 @@ function buildResponse(res, method, redirect, signal) {
 		let source = res;
 		if (encoding !== "" && encoding !== "identity") {
 			const make = DECODERS[encoding];
-			if (!make) throw failed(new TypeError(`unsupported content-encoding: ${encoding.slice(0, 40)}`));
+			if (!make) throw failed(new TypeError("unsupported content-encoding (the value is not shown)"));
 			// pipeline() carries a destroy-with-error on `res` to the decoder, and a cancel on the decoder back to `res`.
 			source = pipeline(res, make(), () => {});
 		}
