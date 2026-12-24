@@ -50,7 +50,12 @@ import { epochToken, rowCache, walkLog } from "./session.mjs";
 import { BatchError, CapabilityError, ValidationError, isUnifiError } from "./errors.mjs";
 
 /** The failures whose whole message the library writes (the request, the failure's class and code): a batch's error may quote these. */
-const OWN_TEXT_FAILURES = ["TRANSPORT_REQUEST_FAILED", "TRANSPORT_BODY_READ_FAILED"];
+const OWN_TEXT_FAILURES = [
+	"TRANSPORT_REQUEST_FAILED",
+	"TRANSPORT_BODY_READ_FAILED",
+	"TRANSPORT_BODY_TOO_LARGE",
+	"TRANSPORT_BODY_UNPARSEABLE"
+];
 
 /** Whether a row is a read (anything else is a write whose state can be unknown after a failure). */
 const isRead = (row) => row.kind === "read" || row.kind === "read-command";

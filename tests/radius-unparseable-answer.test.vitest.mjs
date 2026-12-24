@@ -198,7 +198,7 @@ describe("the answers a RADIUS batch reports (lib-unifi#68)", () => {
 		expect(err).toMatchObject({ code: "BATCH_PARTIAL", failedIndex: 1, total: 4 });
 		expect(err.message).not.toContain("CTRLTEXT");
 		expect(err.cause.message).not.toContain("CTRLTEXT");
-		expect(err.cause.message).toMatch(/answered 400 with a body that is not JSON\b/);
+		expect(err.cause.message).toMatch(/answered 400, response body is not JSON: a web page, \d+ characters \(not shown\)/);
 		expect(err.cause.stack).not.toContain("CTRLTEXT");
 		expect(inspect(err.cause, { showHidden: true, depth: 6 })).not.toContain("CTRLTEXT");
 		expect(err.answers).toHaveLength(2);

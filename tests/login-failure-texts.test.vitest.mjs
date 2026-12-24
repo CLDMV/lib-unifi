@@ -16,7 +16,7 @@
 /**
  * @fileoverview An answer that is not JSON and a login that fails name the request, the class and the code, and quote nothing that came from
  * outside: not in the message, `attempts`, `toString()`, the stack, `util.inspect` or JSON. One row per place that builds such a text,
- * and one for a batch's own message, which quotes a transport failure.
+ * and rows for a batch's own message, which quotes a transport failure the library words and never a refusal by the console.
  * Made-up secrets and documentation addresses only.
  */
 
@@ -163,5 +163,58 @@ describe("a batch that stops on a failed transport", () => {
 		);
 		expectClean(err);
 		await unifi.slothlet.shutdown();
+	});
+});
+
+/**
+ * Creates two RADIUS users on a standalone console, the second POST answering as given.
+ * @param {() => Response} second the second row's answer
+ * @returns {Promise<Error>} the batch's error
+ */
+async function stoppedBatch(second) {
+	const base = mockFetch(legacyRoutes({ login: "legacy", sysinfo: null, sites: false }));
+	let posts = 0;
+	const fetch = async (url, init = {}) => {
+		if ((init.method ?? "GET") === "POST" && !new URL(url).pathname.endsWith("/login")) {
+			posts += 1;
+			if (posts === 2) return second();
+		}
+		return base(url, init);
+	};
+	const unifi = await createUnifi({
+		baseUrl: CONTROLLER,
+		fetch,
+		credentials: { legacy: { username: "digby", password: "doc-password" } }
+	});
+	const err = await rejection(
+		unifi.radius.users.create([
+			{ name: "doc-user-1", x_password: "example-pass-1" },
+			{ name: "doc-user-2", x_password: "example-pass-2" }
+		])
+	);
+	expect(err).toMatchObject({ name: "BatchError", code: "BATCH_PARTIAL", failedIndex: 1 });
+	await unifi.slothlet.shutdown();
+	return err;
+}
+
+describe("what a stopped batch says about why", () => {
+	test("an answer over the size limit is named", async () => {
+		const err = await stoppedBatch(() => new Response("{}", { status: 200, headers: { "content-length": "999999999999" } }));
+		expect(err.message).toMatch(/stopped at row 2 of 2 \(response body is over \d+ bytes\); created before it: doc-user-1$/);
+		expectClean(err);
+	});
+
+	test("an answer that is not JSON is named by its request, status, kind and length", async () => {
+		const err = await stoppedBatch(() => new Response(PAGE, { status: 200 }));
+		expect(err.message).toMatch(
+			/stopped at row 2 of 2 \(POST \S+ answered 200, response body is not JSON: a web page, \d+ characters \(not shown\)\); created before it: doc-user-1$/
+		);
+		expect(err.message).not.toContain(SECRET);
+	});
+
+	test("a refusal by the console is not quoted", async () => {
+		const err = await stoppedBatch(() => new Response(JSON.stringify({ meta: { rc: "error", msg: SECRET }, data: [] }), { status: 403 }));
+		expect(err.message).toBe("RADIUS create stopped at row 2 of 2; created before it: doc-user-1");
+		expect(err.message).not.toContain(SECRET);
 	});
 });
